@@ -484,4 +484,21 @@ public sealed class MusicEditorTests
         ui.Press("right");
         ui.Expect("double barline");
     }
+
+    [Fact]
+    public void WhereAmISaysThePlayheadWhileSomethingPlays()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "e", "f", "g", "ctrl+home", "space");
+        ui.Wait(1100);
+        ui.Press("ctrl+shift+j");
+        ui.Expect("playing, measure 1, beat 3");
+        ui.Wait(1000);
+        ui.Press("ctrl+shift+j");
+        ui.Expect("playing, measure 2, beat 1");
+        // Stopped, it is the cursor again, which has not moved.
+        ui.Press("space");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("measure 1, beat 1. C major, 4 4 time, tempo 120");
+    }
 }

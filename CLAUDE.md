@@ -204,7 +204,16 @@ setting, defaulting to `C:\Program Files\MuseScore 4\bin`. MuseScore
 
 `Playback.Perform` turns the score into timed MIDI messages from a
 place: ties merged, tempo followed, one channel per part (stepping
-over channel 10). `Playback` sends them from the instance's 5 ms
+over channel 10). Repeats are taken: `Playback.Route` is the measures
+in the order they are played, read from the repeat signs and numbered
+endings on the barlines a file carried, which are passengers and not
+part of the model, so they can be heard and kept but not yet written
+from the keyboard. A repeat with no start sign goes back to the
+beginning; an ending is played only on its own time through. Segno,
+coda, and da capo are not followed. Playing from the cursor starts at
+the first time its measure comes up. `Playback.Playhead` is the
+measure and beat being played, and Control+Shift+J says it ("playing,
+measure 20, beat 2") while something plays, in place of the cursor. `Playback` sends them from the instance's 5 ms
 ticker, on the app's clock, so the tests drive it with `Wait`. A note
 is also sounded as it is typed and as the cursor lands on it (a
 setting). `WindowsMidiOut` is winmm's default output, which is the

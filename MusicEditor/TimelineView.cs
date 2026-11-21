@@ -217,8 +217,15 @@ public sealed class TimelineView : Widget, ICommandOwner
         return true;
     }
 
+    /// <summary>Where playback has got to, while something is playing.</summary>
+    public Func<Pos?>? Playhead { get; init; }
+
+    /// <summary>Where the cursor is; while something is playing, where
+    /// the playhead is, which is what the user is hearing.</summary>
     public string WhereAmI()
     {
+        if (Playhead?.Invoke() is { } playing)
+            return $"playing, measure {playing.Bar + 1}, {Words.Beat(playing.Offset, Score.TimeAt(playing.Bar))}";
         var pos = _session.Pos;
         var time = Score.TimeAt(pos.Bar);
         var where = pos.Bar >= Score.Bars.Count ? "double barline" : $"measure {pos.Bar + 1}, {Words.Beat(pos.Offset, time)}";

@@ -1,4 +1,4 @@
-using Lightspeed.MusicEditor;
+﻿using Lightspeed.MusicEditor;
 using Xunit;
 
 namespace MusicEditor.Tests;
@@ -202,5 +202,59 @@ public sealed class ModelTests
         Assert.Equal(new[] { (1500.0, 60), (2500.0, 64) }, notes.Select(n => (n.Time, n.Data1)));
         var off = Playback.Perform(score, new Pos(0, Fraction.Zero)).First(e => (e.Status & 0xF0) == 0x80);
         Assert.InRange(off.Time, 2400, 2500);
+    }
+
+    private static Score WithBarlines(int bars, params (int Bar, string Xml)[] barlines)
+    {
+        var score = Score.New();
+        score.EnsureBars(bars);
+        foreach (var (bar, xml) in barlines)
+        {
+            if (!score.Passengers.TryGetValue((0, bar), out var kept))
+                score.Passengers[(0, bar)] = kept = new List<(Fraction, string)>();
+            kept.Add((Fraction.Zero, xml));
+        }
+        return score;
+    }
+
+    [Fact]
+    public void PlaybackTakesRepeatsAndTheirEndings()
+    {
+        // Measures 2 to 4 repeat; measure 4 is the first ending and
+        // measure 5 the second.
+        var score = WithBarlines(6,
+            (1, "<barline location=\"left\"><repeat direction=\"forward\" /></barline>"),
+            (3, "<barline location=\"left\"><ending number=\"1\" type=\"start\" /></barline>"),
+            (3, "<barline location=\"right\"><ending number=\"1\" type=\"stop\" /><repeat direction=\"backward\" /></barline>"),
+            (4, "<barline location=\"left\"><ending number=\"2\" type=\"start\" /></barline>"),
+            (4, "<barline location=\"right\"><ending number=\"2\" type=\"discontinue\" /></barline>"));
+        Assert.Equal(new[] { 0, 1, 2, 3, 1, 2, 4, 5 }, Playback.Route(score));
+    }
+
+    [Fact]
+    public void ARepeatWithNoStartGoesBackToTheBeginning()
+    {
+        var score = WithBarlines(3, (1, "<barline location=\"right\"><repeat direction=\"backward\" /></barline>"));
+        Assert.Equal(new[] { 0, 1, 0, 1, 2 }, Playback.Route(score));
+    }
+
+    [Fact]
+    public void TwoRepeatedSectionsInARowEachPlayTwice()
+    {
+        var score = WithBarlines(4,
+            (1, "<barline location=\"right\"><repeat direction=\"backward\" /></barline>"),
+            (2, "<barline location=\"left\"><repeat direction=\"forward\" /></barline>"),
+            (3, "<barline location=\"right\"><repeat direction=\"backward\" /></barline>"));
+        Assert.Equal(new[] { 0, 1, 0, 1, 2, 3, 2, 3 }, Playback.Route(score));
+    }
+
+    [Fact]
+    public void ARepeatedNoteIsPlayedEachTimeThrough()
+    {
+        var score = WithBarlines(2, (0, "<barline location=\"right\"><repeat direction=\"backward\" /></barline>"));
+        score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), Quarter, new[] { P("C4") });
+        score.Place(score.Tracks[0], new Pos(1, Fraction.Zero), Quarter, new[] { P("E4") });
+        var notes = Playback.Perform(score, new Pos(0, Fraction.Zero)).Where(e => (e.Status & 0xF0) == 0x90).ToList();
+        Assert.Equal(new[] { (0.0, 60), (2000.0, 60), (4000.0, 64) }, notes.Select(n => (n.Time, n.Data1)));
     }
 }

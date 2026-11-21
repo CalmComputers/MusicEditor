@@ -134,6 +134,7 @@ public static class MusicEditorProgram
                 Sound = Audition,
                 SoundsMoves = () => _settings.SoundMoves,
                 TogglePlay = () => TogglePlay(fromStart: false),
+                Playhead = () => _playback.Playhead(_session.Score),
                 Jump = AskJump,
                 ScoreChanged = OnScoreChanged,
             };

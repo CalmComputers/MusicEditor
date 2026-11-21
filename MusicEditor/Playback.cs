@@ -96,29 +96,45 @@ public sealed class Playback
     /// <summary>The score as timed messages, from a place onward. Tied
     /// notes are one note; a note that started before the place is left
     /// out.</summary>
-    public static List<MidiEvent> Perform(Score score, Pos from)
-    {
-        var barStart = new double[score.Bars.Count + 1];
-        var perWhole = new double[score.Bars.Count + 1];
-        for (var b = 0; b < score.Bars.Count; b++)
-        {
-            perWhole[b] = 4 * 60000.0 / score.TempoAt(b);
-            barStart[b + 1] = barStart[b] + score.BarLength(b).ToDouble() * perWhole[b];
-        }
-        double TimeOf(int bar, Fraction offset) =>
-            bar >= score.Bars.Count ? barStart[score.Bars.Count] : barStart[bar] + offset.ToDouble() * perWhole[bar];
+    public static List<MidiEvent> Perform(Score score, Pos from) => Perform(score, from, out _);
 
-        var origin = TimeOf(from.Bar, from.Offset);
+    /// <summary>One measure as it is played: which measure, when it starts
+    /// from where playback began, and how long a whole note lasts in it.</summary>
+    public readonly record struct Played(int Bar, double Start, double PerWhole);
+
+    /// <summary>As <see cref="Perform(Score, Pos)"/>, also giving the
+    /// measures in the order they are played, repeats taken, which is
+    /// what says where the playhead is.</summary>
+    public static List<MidiEvent> Perform(Score score, Pos from, out List<Played> played)
+    {
+        played = new List<Played>();
         var events = new List<MidiEvent>();
+        if (from.Bar >= score.Bars.Count)
+            return events;
+        // The route from the first time the starting measure comes up.
+        var route = Route(score);
+        var first = route.IndexOf(from.Bar);
+        if (first < 0)
+            return events;
+        var clock = -from.Offset.ToDouble() * (4 * 60000.0 / score.TempoAt(from.Bar));
+        for (var k = first; k < route.Count; k++)
+        {
+            var perWhole = 4 * 60000.0 / score.TempoAt(route[k]);
+            played.Add(new Played(route[k], clock, perWhole));
+            clock += score.BarLength(route[k]).ToDouble() * perWhole;
+        }
+
         var parts = score.Tracks.Select(t => t.Part).Distinct().ToList();
         foreach (var track in score.Tracks)
         {
             var channel = ChannelFor(parts.IndexOf(track.Part));
             events.Add(new MidiEvent(0, 0xC0 | channel, track.Program, 0));
-            for (var b = from.Bar; b < score.Bars.Count; b++)
+            for (var k = 0; k < played.Count; k++)
+            {
+                var (b, start, perWhole) = played[k];
                 foreach (var element in track.Measures[b])
                 {
-                    if (element.IsRest || (b == from.Bar && element.Offset < from.Offset))
+                    if (element.IsRest || (k == 0 && element.Offset < from.Offset))
                         continue;
                     var previous = score.Preceding(track, b, element);
                     foreach (var note in element.Notes)
@@ -126,30 +142,144 @@ public sealed class Playback
                         // The second piece of a tie is already sounding.
                         if (previous is { } before && before.Element.Notes.Any(n => n.Tied && n.Pitch == note.Pitch))
                             continue;
+                        // A tied note lasts as long as its pieces do.
+                        var length = element.Duration.ToDouble() * perWhole;
                         var (endBar, end, tied) = (b, element, note.Tied);
                         while (tied && score.Following(track, endBar, end) is { } next
                             && next.Element.Notes.FirstOrDefault(n => n.Pitch == note.Pitch) is { } carried)
                         {
                             (endBar, end) = next;
                             tied = carried.Tied;
+                            length += end.Duration.ToDouble() * (4 * 60000.0 / score.TempoAt(endBar));
                         }
-                        var on = TimeOf(b, element.Offset) - origin;
-                        var off = TimeOf(endBar, end.Offset) + end.Duration.ToDouble() * perWhole[endBar] - origin;
-                        off -= Math.Min(20, (off - on) * 0.1);
+                        var on = start + element.Offset.ToDouble() * perWhole;
+                        var off = on + length - Math.Min(20, length * 0.1);
                         var midi = Math.Clamp(note.Pitch.Midi, 0, 127);
                         events.Add(new MidiEvent(on, 0x90 | channel, midi, 80));
                         events.Add(new MidiEvent(off, 0x80 | channel, midi, 0));
                     }
                 }
+            }
         }
         // Stable by time, with note-offs ahead of note-ons at the same instant.
         return events.OrderBy(e => e.Time).ThenBy(e => (e.Status & 0xF0) == 0x90 ? 1 : 0).ToList();
     }
 
+    /// <summary>The measures in the order they are played: repeat signs
+    /// send the music back, and a numbered ending is played only on its
+    /// own time through. The signs are read from the barlines a file
+    /// carried (they are passengers, not part of the model). Segno, coda,
+    /// and da capo are not followed.</summary>
+    public static List<int> Route(Score score)
+    {
+        var count = score.Bars.Count;
+        var forward = new bool[count];
+        var backward = new int[count];
+        var endings = new HashSet<int>?[count];
+        HashSet<int>? open = null;
+        for (var b = 0; b < count; b++)
+        {
+            var closes = false;
+            foreach (var xml in score.Passengers.Where(p => p.Key.Bar == b).SelectMany(p => p.Value).Select(v => v.Xml))
+            {
+                if (!xml.StartsWith("<barline", StringComparison.Ordinal))
+                    continue;
+                System.Xml.Linq.XElement barline;
+                try
+                {
+                    barline = System.Xml.Linq.XElement.Parse(xml);
+                }
+                catch (System.Xml.XmlException)
+                {
+                    continue;
+                }
+                if (barline.Element("repeat")?.Attribute("direction")?.Value is { } direction)
+                {
+                    if (direction == "forward")
+                        forward[b] = true;
+                    else
+                        backward[b] = Math.Max(backward[b],
+                            int.TryParse(barline.Element("repeat")?.Attribute("times")?.Value, out var times) ? times : 2);
+                }
+                if (barline.Element("ending") is { } ending)
+                {
+                    if (ending.Attribute("type")?.Value == "start")
+                        open = (ending.Attribute("number")?.Value ?? "1")
+                            .Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Select(n => int.TryParse(n, out var number) ? number : 1).ToHashSet();
+                    else
+                        closes = true;
+                }
+            }
+            endings[b] = open;
+            if (closes)
+                open = null;
+        }
+
+        var route = new List<int>();
+        var (i, sectionStart, pass) = (0, 0, 1);
+        while (i < count && route.Count < count * 32)
+        {
+            if (forward[i] && i != sectionStart)
+            {
+                sectionStart = i;
+                pass = 1;
+            }
+            if (endings[i] is { } numbers && !numbers.Contains(pass))
+            {
+                i++;
+                continue;
+            }
+            route.Add(i);
+            if (backward[i] > 0)
+            {
+                // An ending numbered up to 2 is played twice over: there
+                // is a third time through after it.
+                var times = endings[i] is { } own ? Math.Max(backward[i], own.Max() + 1) : backward[i];
+                if (pass < times)
+                {
+                    pass++;
+                    i = sectionStart;
+                    continue;
+                }
+                sectionStart = i + 1;
+                pass = 1;
+            }
+            else if (endings[i] is not null && (i + 1 >= count || !ReferenceEquals(endings[i + 1], endings[i])))
+            {
+                // The last ending: what follows is a new stretch.
+                sectionStart = i + 1;
+                pass = 1;
+            }
+            i++;
+        }
+        return route;
+    }
+
+    private List<Played> _played = new();
+
+    /// <summary>Where the playhead is: the measure being played and the
+    /// beat it is in, as a place at the start of that beat. Null when
+    /// nothing is playing.</summary>
+    public Pos? Playhead(Score score)
+    {
+        if (!Playing || _played.Count == 0)
+            return null;
+        var elapsed = _now() - _startedAt;
+        var index = _played.FindLastIndex(p => p.Start <= elapsed);
+        if (index < 0)
+            index = 0;
+        var (bar, start, perWhole) = _played[index];
+        var beat = score.TimeAt(bar).Beat;
+        var beats = (long)Math.Floor(Math.Max(0, elapsed - start) / (beat.ToDouble() * perWhole));
+        var offset = beat * beats;
+        return new Pos(bar, offset < score.BarLength(bar) ? offset : Fraction.Zero);
+    }
+
     public void Play(Score score, Pos from)
     {
         Stop();
-        _events = Perform(score, from);
+        _events = Perform(score, from, out _played);
         _next = 0;
         _startedAt = _now();
         Playing = _events.Any(e => (e.Status & 0xF0) == 0x90);
