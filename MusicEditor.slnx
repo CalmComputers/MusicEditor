@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="MusicEditor/Lightspeed.MusicEditor.csproj" />
+  <Project Path="MusicEditor.Tests/MusicEditor.Tests.csproj" />
+</Solution>

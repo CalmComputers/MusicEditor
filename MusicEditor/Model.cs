@@ -1,0 +1,570 @@
+namespace Lightspeed.MusicEditor;
+
+/// <summary>A spelled pitch: a letter (0 is C, 6 is B), an alteration in
+/// semitones (1 is a sharp, -1 a flat), and an octave (middle C is in
+/// octave 4). C sharp and D flat are different pitches that sound the
+/// same; print needs to know which was meant.</summary>
+public readonly record struct Pitch(int Step, int Alter, int Octave)
+{
+    internal static readonly int[] Semitones = { 0, 2, 4, 5, 7, 9, 11 };
+
+    /// <summary>The MIDI note number: 60 is middle C.</summary>
+    public int Midi => (Octave + 1) * 12 + Semitones[Step] + Alter;
+
+    /// <summary>The staff position: letters counted from C0, so one more
+    /// is one line or space higher.</summary>
+    public int Diatonic => Octave * 7 + Step;
+}
+
+/// <summary>One note of a chord. <see cref="Tied"/> ties it to the note of
+/// the same pitch in the element that follows; where a tie ends is worked
+/// out from where one starts.</summary>
+public sealed class Note
+{
+    public Pitch Pitch;
+    public bool Tied;
+
+    public Note Clone() => new() { Pitch = Pitch, Tied = Tied };
+}
+
+/// <summary>A chord or a rest: where it starts in its measure and how long
+/// it lasts, both exact. No notes is a rest; one note is a chord of one.
+/// A tuplet member keeps its ratio (3 in the time of 2), so its written
+/// value is its duration times actual over normal.</summary>
+public sealed class Element
+{
+    public Fraction Offset;
+    public Fraction Duration;
+    public List<Note> Notes = new();
+    public int TupletActual = 1;
+    public int TupletNormal = 1;
+
+    public bool IsRest => Notes.Count == 0;
+    public Fraction End => Offset + Duration;
+    public bool IsTuplet => TupletActual != TupletNormal;
+
+    /// <summary>The note value as written: for a triplet eighth, an eighth.</summary>
+    public Fraction Written => Duration * new Fraction(TupletActual, TupletNormal);
+
+    public bool Has(Pitch pitch) => Notes.Any(n => n.Pitch == pitch);
+
+    public bool SamePitches(Element other) =>
+        Notes.Count == other.Notes.Count && Notes.All(n => other.Has(n.Pitch));
+
+    public void Sort() => Notes.Sort((a, b) => a.Pitch.Midi != b.Pitch.Midi
+        ? a.Pitch.Midi.CompareTo(b.Pitch.Midi)
+        : a.Pitch.Diatonic.CompareTo(b.Pitch.Diatonic));
+
+    public Element Clone() => new()
+    {
+        Offset = Offset,
+        Duration = Duration,
+        Notes = Notes.Select(n => n.Clone()).ToList(),
+        TupletActual = TupletActual,
+        TupletNormal = TupletNormal,
+    };
+}
+
+public readonly record struct TimeSig(int Beats, int Unit)
+{
+    public Fraction Length => new(Beats, Unit);
+
+    /// <summary>One counted beat: the unit, or in compound time (6/8,
+    /// 9/8, 12/8) three of them.</summary>
+    public Fraction Beat => IsCompound ? new Fraction(3, Unit) : new Fraction(1, Unit);
+
+    public bool IsCompound => Beats > 3 && Beats % 3 == 0 && Unit >= 8;
+}
+
+/// <summary>A key signature: sharps counted up (flats down) the circle of
+/// fifths from C, and whether it is the minor key of that signature.</summary>
+public readonly record struct KeySig(int Fifths, bool Minor);
+
+/// <summary>What changes at the start of a measure, for every track: null
+/// means it carries on from before. <see cref="Length"/> is a measure's
+/// own length when that is not its time signature's: a pickup bar.</summary>
+public sealed class Bar
+{
+    public TimeSig? Time;
+    public KeySig? Key;
+    public double? Tempo;
+    public Fraction? Length;
+
+    public bool HasEvents => Time is not null || Key is not null || Tempo is not null;
+
+    public Bar Clone() => new() { Time = Time, Key = Key, Tempo = Tempo, Length = Length };
+}
+
+public enum Clef
+{
+    Treble,
+    Bass,
+    Alto,
+    Tenor,
+}
+
+/// <summary>One lane: one voice of one staff of one instrument. Tracks
+/// that share a <see cref="Part"/> are the same instrument and are written
+/// out as one MusicXML part. A track holds its elements measure by
+/// measure, in step with the score's bars.</summary>
+public sealed class Track
+{
+    public string Name = "";
+
+    /// <summary>The instrument's name, shared by the tracks of one part.</summary>
+    public string PartName = "";
+    public int Part;
+    public int Staff = 1;
+    public int Voice = 1;
+    public Clef Clef = Clef.Treble;
+
+    /// <summary>The General MIDI instrument, 0 to 127.</summary>
+    public int Program;
+
+    public List<List<Element>> Measures = new();
+
+    public Track Clone() => new()
+    {
+        Name = Name,
+        PartName = PartName,
+        Part = Part,
+        Staff = Staff,
+        Voice = Voice,
+        Clef = Clef,
+        Program = Program,
+        Measures = Measures.Select(m => m.Select(e => e.Clone()).ToList()).ToList(),
+    };
+}
+
+/// <summary>A place in a track: a measure, counted from 0, and an exact
+/// offset from its start. A time, not an element.</summary>
+public readonly record struct Pos(int Bar, Fraction Offset);
+
+/// <summary>What is at a place.</summary>
+public abstract record At
+{
+    /// <summary>An element starts exactly here.</summary>
+    public sealed record On(Element Element) : At;
+
+    /// <summary>The place is part way through an element.</summary>
+    public sealed record Inside(Element Element) : At;
+
+    /// <summary>Empty space, from Start to End within the measure.</summary>
+    public sealed record Gap(Fraction Start, Fraction End) : At;
+
+    /// <summary>Past the last measure.</summary>
+    public sealed record PastEnd : At;
+}
+
+/// <summary>The whole piece: the bars every track shares, and the tracks.
+/// Passengers are pieces of a MusicXML file this program does not model,
+/// kept by part and measure so they are written back out.</summary>
+public sealed class Score
+{
+    public string Title = "";
+    public List<Bar> Bars = new();
+    public List<Track> Tracks = new();
+    public Dictionary<(int Part, int Bar), List<(Fraction Offset, string Xml)>> Passengers = new();
+
+    /// <summary>The names refusals use for note values; the program sets
+    /// it from its settings.</summary>
+    public Names Names = Names.American;
+
+    /// <summary>A new piece: one track, one empty measure of 4/4.</summary>
+    public static Score New()
+    {
+        var score = new Score();
+        score.Bars.Add(new Bar { Time = new TimeSig(4, 4), Key = new KeySig(0, false), Tempo = 120 });
+        score.Tracks.Add(new Track { Name = "Track 1", PartName = "Track 1", Measures = { new List<Element>() } });
+        return score;
+    }
+
+    public Score Clone() => new()
+    {
+        Title = Title,
+        Bars = Bars.Select(b => b.Clone()).ToList(),
+        Tracks = Tracks.Select(t => t.Clone()).ToList(),
+        Passengers = Passengers.ToDictionary(p => p.Key, p => p.Value.ToList()),
+        Names = Names,
+    };
+
+    public TimeSig TimeAt(int bar)
+    {
+        for (var i = Math.Min(bar, Bars.Count - 1); i >= 0; i--)
+            if (Bars[i].Time is { } time)
+                return time;
+        return new TimeSig(4, 4);
+    }
+
+    public KeySig KeyAt(int bar)
+    {
+        for (var i = Math.Min(bar, Bars.Count - 1); i >= 0; i--)
+            if (Bars[i].Key is { } key)
+                return key;
+        return new KeySig(0, false);
+    }
+
+    public double TempoAt(int bar)
+    {
+        for (var i = Math.Min(bar, Bars.Count - 1); i >= 0; i--)
+            if (Bars[i].Tempo is { } tempo)
+                return tempo;
+        return 120;
+    }
+
+    /// <summary>A measure's length. One past the end has the length the
+    /// last time signature gives it.</summary>
+    public Fraction BarLength(int bar) =>
+        bar < Bars.Count && Bars[bar].Length is { } own ? own : TimeAt(bar).Length;
+
+    public void EnsureBars(int count)
+    {
+        while (Bars.Count < count)
+            Bars.Add(new Bar());
+        foreach (var track in Tracks)
+            while (track.Measures.Count < Bars.Count)
+                track.Measures.Add(new List<Element>());
+    }
+
+    /// <summary>Drops empty measures from the end: the piece ends where
+    /// the last measure with anything in it does. One measure always stays.</summary>
+    public void TrimEnd()
+    {
+        while (Bars.Count > 1 && !Bars[^1].HasEvents && Tracks.All(t => t.Measures[Bars.Count - 1].Count == 0))
+        {
+            Bars.RemoveAt(Bars.Count - 1);
+            foreach (var track in Tracks)
+                track.Measures.RemoveAt(track.Measures.Count - 1);
+        }
+    }
+
+    /// <summary>The time from the start of the piece to a place.</summary>
+    public Fraction Absolute(Pos pos)
+    {
+        var total = pos.Offset;
+        for (var i = 0; i < pos.Bar; i++)
+            total += BarLength(i);
+        return total;
+    }
+
+    /// <summary>The place a time from the start of the piece falls at,
+    /// in measures past the end when it is beyond them.</summary>
+    public Pos Locate(Fraction absolute)
+    {
+        var bar = 0;
+        while (absolute >= BarLength(bar))
+        {
+            absolute -= BarLength(bar);
+            bar++;
+        }
+        return new Pos(bar, absolute);
+    }
+
+    public At Lookup(Track track, Pos pos)
+    {
+        if (pos.Bar >= Bars.Count)
+            return new At.PastEnd();
+        var start = Fraction.Zero;
+        var end = BarLength(pos.Bar);
+        foreach (var element in track.Measures[pos.Bar])
+        {
+            if (element.Offset == pos.Offset)
+                return new At.On(element);
+            if (element.Offset < pos.Offset && pos.Offset < element.End)
+                return new At.Inside(element);
+            if (element.End <= pos.Offset)
+                start = Fraction.Max(start, element.End);
+            else if (element.Offset > pos.Offset)
+            {
+                end = element.Offset;
+                break;
+            }
+        }
+        return new At.Gap(start, end);
+    }
+
+    /// <summary>The places the cursor stops at in a measure: where each
+    /// element starts, and where each stretch of empty space starts.</summary>
+    public List<Fraction> Stops(Track track, int bar)
+    {
+        var stops = new List<Fraction>();
+        if (bar >= Bars.Count)
+        {
+            stops.Add(Fraction.Zero);
+            return stops;
+        }
+        var at = Fraction.Zero;
+        foreach (var element in track.Measures[bar])
+        {
+            if (element.Offset > at)
+                stops.Add(at);
+            stops.Add(element.Offset);
+            at = element.End;
+        }
+        if (at < BarLength(bar))
+            stops.Add(at);
+        return stops;
+    }
+
+    // -- Tied chains --
+
+    /// <summary>The element that starts exactly where this one ends, in
+    /// this measure or at the start of the next.</summary>
+    public (int Bar, Element Element)? Following(Track track, int bar, Element element)
+    {
+        if (element.End < BarLength(bar))
+        {
+            var next = track.Measures[bar].FirstOrDefault(e => e.Offset == element.End);
+            return next is null ? null : (bar, next);
+        }
+        if (bar + 1 >= Bars.Count)
+            return null;
+        var first = track.Measures[bar + 1].FirstOrDefault(e => e.Offset.IsZero);
+        return first is null ? null : (bar + 1, first);
+    }
+
+    public (int Bar, Element Element)? Preceding(Track track, int bar, Element element)
+    {
+        if (!element.Offset.IsZero)
+        {
+            var previous = track.Measures[bar].FirstOrDefault(e => e.End == element.Offset);
+            return previous is null ? null : (bar, previous);
+        }
+        if (bar == 0)
+            return null;
+        var length = BarLength(bar - 1);
+        var last = track.Measures[bar - 1].FirstOrDefault(e => e.End == length);
+        return last is null ? null : (bar - 1, last);
+    }
+
+    /// <summary>The run of tied pieces an element belongs to: one long
+    /// note as it is written. Pieces join when every note of one is tied
+    /// to the same pitches in the next.</summary>
+    public List<(int Bar, Element Element)> Chain(Track track, int bar, Element element)
+    {
+        var chain = new List<(int, Element)> { (bar, element) };
+        if (element.IsRest)
+            return chain;
+        var (b, e) = (bar, element);
+        while (Preceding(track, b, e) is { } previous && !previous.Element.IsRest
+            && previous.Element.Notes.All(n => n.Tied) && previous.Element.SamePitches(e))
+        {
+            chain.Insert(0, previous);
+            (b, e) = previous;
+        }
+        (b, e) = (bar, element);
+        while (e.Notes.All(n => n.Tied) && Following(track, b, e) is { } next
+            && !next.Element.IsRest && next.Element.SamePitches(e))
+        {
+            chain.Add(next);
+            (b, e) = next;
+        }
+        return chain;
+    }
+
+    // -- Edits --
+
+    /// <summary>Puts a chord or a rest (no pitches) at a place, for a
+    /// duration. It takes empty space and rests, never notes: a rest it
+    /// covers part of is left shorter. Across a barline, or for a length
+    /// no one note can write, it is made of tied pieces. Returns null, or
+    /// why it would not go; then nothing has changed.</summary>
+    public string? Place(Track track, Pos pos, Fraction duration, IReadOnlyList<Pitch> pitches, bool tiedOut = false,
+        List<(int Bar, Element Element)>? made = null)
+    {
+        // Where it falls, measure by measure.
+        var segments = new List<(int Bar, Fraction Start, Fraction Length)>();
+        var (bar, offset, left) = (pos.Bar, pos.Offset, duration);
+        while (left > Fraction.Zero)
+        {
+            var room = BarLength(bar) - offset;
+            var length = Fraction.Min(left, room);
+            segments.Add((bar, offset, length));
+            left -= length;
+            bar++;
+            offset = Fraction.Zero;
+        }
+        foreach (var (b, start, length) in segments)
+        {
+            if (b >= Bars.Count)
+                break;
+            foreach (var element in track.Measures[b])
+                if (!element.IsRest && element.Offset < start + length && element.End > start)
+                    return $"No room: {Words.Element(element, Names)} is in the way";
+        }
+        EnsureBars(segments[^1].Bar + 1);
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var (b, start, length) = segments[i];
+            var measure = track.Measures[b];
+            var time = TimeAt(b);
+            // Rests under it give up the space; what is left of one stays a rest.
+            foreach (var rest in measure.Where(e => e.IsRest && e.Offset < start + length && e.End > start).ToList())
+            {
+                measure.Remove(rest);
+                if (rest.Offset < start)
+                    AddPieces(measure, rest.Offset, start - rest.Offset, time, Array.Empty<Pitch>(), false, false, null, b);
+                if (rest.End > start + length)
+                    AddPieces(measure, start + length, rest.End - (start + length), time, Array.Empty<Pitch>(), false, false, null, b);
+            }
+            var last = i == segments.Count - 1;
+            AddPieces(measure, start, length, time, pitches, tiedWithin: true, tiedAtEnd: !last || tiedOut, made, b);
+            measure.Sort((x, y) => x.Offset.CompareTo(y.Offset));
+        }
+        return null;
+    }
+
+    private static void AddPieces(List<Element> measure, Fraction start, Fraction length, TimeSig time,
+        IReadOnlyList<Pitch> pitches, bool tiedWithin, bool tiedAtEnd, List<(int, Element)>? made, int bar)
+    {
+        var pieces = Durations.IsWritable(length) && pitches.Count > 0
+            ? new List<Fraction> { length }
+            : Durations.SplitByMetre(start, length, time);
+        var at = start;
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            var tied = i < pieces.Count - 1 ? tiedWithin : tiedAtEnd;
+            var element = new Element
+            {
+                Offset = at,
+                Duration = pieces[i],
+                Notes = pitches.Select(p => new Note { Pitch = p, Tied = tied }).ToList(),
+            };
+            element.Sort();
+            measure.Add(element);
+            made?.Add((bar, element));
+            at += pieces[i];
+        }
+    }
+
+    /// <summary>Moves or resizes a tied chain as the one note it is: the
+    /// pieces come out, and the note goes back in at its new place and
+    /// length, split and tied afresh. Returns null, or why not; then
+    /// nothing has changed.</summary>
+    public string? Retime(Track track, List<(int Bar, Element Element)> chain, Pos start, Fraction duration,
+        List<(int Bar, Element Element)>? made = null)
+    {
+        if (chain.Any(c => c.Element.IsTuplet))
+            return "Tuplets can't be moved or resized yet";
+        if (duration <= Fraction.Zero)
+            return "Can't be shorter";
+        var before = track.Measures.Select(m => m.Select(e => e.Clone()).ToList()).ToList();
+        var bars = Bars.Count;
+        var pitches = chain[0].Element.Notes.Select(n => n.Pitch).ToList();
+        var tiedOut = chain[^1].Element.Notes.Count > 0 && chain[^1].Element.Notes.All(n => n.Tied);
+        foreach (var (b, e) in chain)
+            track.Measures[b].Remove(e);
+        var refusal = Place(track, start, duration, pitches, tiedOut, made);
+        if (refusal is null)
+            return null;
+        track.Measures = before;
+        while (Bars.Count > bars)
+            Bars.RemoveAt(Bars.Count - 1);
+        foreach (var other in Tracks)
+            while (other.Measures.Count > Bars.Count)
+                other.Measures.RemoveAt(other.Measures.Count - 1);
+        return refusal;
+    }
+
+    /// <summary>The length of a chain, start to end.</summary>
+    public static Fraction Length(List<(int Bar, Element Element)> chain)
+    {
+        var total = Fraction.Zero;
+        foreach (var (_, e) in chain)
+            total += e.Duration;
+        return total;
+    }
+
+    /// <summary>What a time signature at this measure would cut off: true
+    /// when a measure it governs holds something past the new length.</summary>
+    public bool TimeWouldCut(int bar, TimeSig time)
+    {
+        for (var i = bar; i < Bars.Count; i++)
+        {
+            if (i > bar && Bars[i].Time is not null)
+                break;
+            if (Bars[i].Length is not null)
+                continue;
+            if (Tracks.Any(t => t.Measures[i].Any(e => e.End > time.Length)))
+                return true;
+        }
+        return false;
+    }
+}
+
+/// <summary>Note values: which lengths one note can write, and how a
+/// length that none can is split.</summary>
+public static class Durations
+{
+    /// <summary>Whether one note can write this length: a value from a
+    /// breve to a 64th, with up to two dots.</summary>
+    public static bool IsWritable(Fraction length) => TryWritten(length, out _, out _);
+
+    /// <summary>The value and dots that write a length. Value is a power
+    /// of two: 1 is a breve, 0 a whole note, -1 a half, down to -6.</summary>
+    public static bool TryWritten(Fraction length, out int value, out int dots)
+    {
+        for (dots = 0; dots <= 2; dots++)
+        {
+            // length = base * (2 - 1/2^dots) = base * (2^(dots+1) - 1) / 2^dots
+            var plain = length * new Fraction(1L << dots, (1L << (dots + 1)) - 1);
+            for (value = 1; value >= -6; value--)
+                if (plain == Value(value))
+                    return true;
+        }
+        value = 0;
+        dots = 0;
+        return false;
+    }
+
+    public static Fraction Value(int value) => value >= 0 ? new Fraction(1L << value) : new Fraction(1, 1L << -value);
+
+    /// <summary>A length as the values that fill it, from a place in a
+    /// measure, split where the metre splits: nothing crosses a beat it
+    /// does not start on, and in compound time a whole beat is a dotted
+    /// value. This is how rests are written, and how a note too odd for
+    /// one value is tied.</summary>
+    public static List<Fraction> SplitByMetre(Fraction start, Fraction length, TimeSig time)
+    {
+        var pieces = new List<Fraction>();
+        var at = start;
+        var end = start + length;
+        var beat = time.Beat;
+        var guard = 0;
+        while (at < end && guard++ < 512)
+        {
+            var left = end - at;
+            Fraction piece;
+            var onBeat = (at / beat).IsWhole;
+            if (time.IsCompound && onBeat && left >= beat)
+            {
+                // Whole beats of compound time: one, or two together.
+                var onPair = (at / (beat * 2)).IsWhole;
+                piece = onPair && left >= beat * 2 && IsWritable(beat * 2) ? beat * 2 : beat;
+            }
+            else
+            {
+                // The largest plain value that starts on its own grid and
+                // fits; inside a compound beat, not past the beat's end.
+                var limit = left;
+                if (time.IsCompound)
+                    limit = Fraction.Min(limit, beat * ((at / beat).Floor + 1) - at);
+                piece = Fraction.Zero;
+                for (var value = 1; value >= -6; value--)
+                {
+                    var v = Value(value);
+                    if (v <= limit && (at / v).IsWhole)
+                    {
+                        piece = v;
+                        break;
+                    }
+                }
+                if (piece.IsZero)
+                    piece = limit;
+            }
+            pieces.Add(piece);
+            at += piece;
+        }
+        return pieces;
+    }
+}

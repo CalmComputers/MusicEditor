@@ -1,0 +1,872 @@
+﻿using Lightspeed.Core;
+using Srui;
+
+namespace Lightspeed.MusicEditor;
+
+/// <summary>One track's lane, read and written in one place. The widget
+/// is named for its track; the item under its cursor is what is at the
+/// cursor's time: a note or chord, a rest, empty space, or the middle of
+/// one of them.
+///
+/// Moving. Left and Right go to the next place something starts - a
+/// note, a rest, a stretch of empty space - and a barline is always one.
+/// Up and Down pick one note of a chord. Page Up and Page Down go a
+/// measure back and on, keeping the beat. Home and End are the measure's
+/// first and last places, with Control the piece's. A jump lands exactly
+/// where it was sent, which can be inside a note; the reading says so.
+///
+/// Writing. A letter puts that note in at the cursor, for the current
+/// duration, and moves on; Shift with a letter puts it in and stays, so
+/// more letters build a chord. A digit sets the duration (5 is a quarter,
+/// 4 an eighth, 6 a half, as MuseScore has them), period dots it, 0 puts
+/// in a rest. A note goes in beside what is there and never over it.
+///
+/// Changing. Control with Up and Down change the note just typed, or the
+/// one under the cursor, by whatever the ring is set to (Control with
+/// Left and Right turn the ring: semitone, diatonic step, duration);
+/// Control Shift with Up and Down are octaves. The REAPER keys are here
+/// too: N, L, and P with Shift for the other way.</summary>
+public sealed class TimelineView : Widget, ICommandOwner
+{
+    private static readonly Role TimelineRole = new("timeline");
+    private static readonly string[] RingNames = { "semitone", "diatonic step", "duration" };
+
+    private readonly Session _session;
+    private ListItem _item = new("");
+    private int _saidBar = -1;
+
+    // The duration new notes get: a note value, and whether it is dotted.
+    private int _value = -2;
+    private bool _dotted;
+
+    // A chord being built with Shift: where it is, how long, and which
+    // hold of Shift made it.
+    private bool _pending;
+    private int _pendingHold;
+    private Pos _pendingStart;
+    private Fraction _pendingDuration;
+    private int _hold;
+
+    // The note just typed, which the nudges act on until the cursor moves.
+    private (Pos Pos, Pitch Pitch)? _entered;
+    private Pitch? _reference;
+    private int _ring;
+
+    public TimelineView(IWidgetContainer parent, Session session, CommandBindings? bindings = null)
+        : base(parent, session.Track.Name, TimelineRole)
+    {
+        _session = session;
+        Commands = new CommandSet(bindings, "Music");
+        // A hold of Shift ends when Shift comes up: the next chord is new.
+        BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Release, () => _hold++);
+        BuildCommands();
+        Refresh(landing: true, force: true);
+    }
+
+    public CommandSet Commands { get; }
+
+    /// <summary>Sounds pitches briefly: the program's, so the tests can listen.</summary>
+    public Action<IReadOnlyList<Pitch>>? Sound { get; init; }
+
+    /// <summary>Whether landing on a note sounds it.</summary>
+    public Func<bool>? SoundsMoves { get; init; }
+
+    public Action? TogglePlay { get; init; }
+    public Action? Jump { get; init; }
+
+    /// <summary>Raised after the score changes, at drain time.</summary>
+    public Action? ScoreChanged { get; init; }
+
+    protected override Srui.Element? CurrentItem => _item;
+
+    /// <summary>The length new notes get, and what a grid unit is.</summary>
+    public Fraction CurrentDuration =>
+        _dotted ? Durations.Value(_value) * new Fraction(3, 2) : Durations.Value(_value);
+
+    private Score Score => _session.Score;
+    private Track Track => _session.Track;
+    private Names Names => _session.Names;
+
+    // -- Reading --
+
+    /// <summary>The item follows the cursor. A move is a new item, read
+    /// in full as a landing; a change under a still cursor rewrites the
+    /// same item, so only the difference is read.</summary>
+    private void Refresh(bool landing = false, bool force = false)
+    {
+        var withMeasure = landing && (force || _session.Pos.Bar != _saidBar);
+        var text = Text(withMeasure);
+        if (landing)
+        {
+            _item = new ListItem(text);
+            _saidBar = _session.Pos.Bar;
+            Touch();
+        }
+        else
+            _item.Value = text;
+    }
+
+    private string Text(bool withMeasure)
+    {
+        var pos = _session.Pos;
+        var parts = new List<string>();
+        if (withMeasure && pos.Bar < Score.Bars.Count)
+        {
+            parts.Add($"measure {pos.Bar + 1}");
+            if (pos.Bar > 0 && Words.Events(Score.Bars[pos.Bar]) is { Length: > 0 } events)
+                parts.Add(events);
+        }
+        var time = Score.TimeAt(pos.Bar);
+        switch (_session.Here)
+        {
+            case At.PastEnd:
+                parts.Add("end");
+                break;
+            case At.On { Element: var element }:
+                if (_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count)
+                {
+                    var note = element.Notes[_session.ChordNote];
+                    parts.Add(Words.PitchName(note.Pitch) + (note.Tied ? " tied" : ""));
+                }
+                else
+                    parts.Add(Words.Element(element, Names));
+                break;
+            case At.Inside { Element: var element }:
+                parts.Add($"inside {Words.Element(element, Names)}, {Words.Beats(pos.Offset - element.Offset, time)} in");
+                break;
+            case At.Gap gap:
+                parts.Add($"empty, {Words.Beats(gap.End - pos.Offset, time)}");
+                break;
+        }
+        return string.Join(", ", parts);
+    }
+
+    /// <summary>Says an outcome in place of the reading: the key's own
+    /// word is the news. From the palette, the timeline is under it.</summary>
+    private void Say(string text)
+    {
+        if (IsFocused)
+        {
+            Announce(text);
+            Suppress();
+        }
+        else
+            App.Announce(text);
+    }
+
+    private void Edited() => Post(() => ScoreChanged?.Invoke());
+
+    private void Leave()
+    {
+        _pending = false;
+        _entered = null;
+        _reference = null;
+        _session.ChordNote = -1;
+    }
+
+    /// <summary>The cursor went somewhere: read it, and sound it.</summary>
+    private void Landed()
+    {
+        Refresh(landing: true);
+        if (SoundsMoves?.Invoke() == true && _session.Here is At.On { Element: { IsRest: false } element })
+            Sound?.Invoke(_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count
+                ? new[] { element.Notes[_session.ChordNote].Pitch }
+                : element.Notes.Select(n => n.Pitch).ToList());
+    }
+
+    // -- For the program --
+
+    /// <summary>The track, or the whole score, is another: read afresh.</summary>
+    public void Reset()
+    {
+        Leave();
+        _reference = null;
+        Name = Track.Name;
+        _saidBar = -1;
+        Refresh(landing: true, force: true);
+    }
+
+    /// <summary>The score changed under the cursor from outside the
+    /// timeline (a key signature, an undo of the program's).</summary>
+    public void Reread()
+    {
+        Leave();
+        Refresh(landing: true, force: true);
+    }
+
+    /// <summary>Goes exactly to a place. False when there is no such place.</summary>
+    public bool JumpTo(int bar, Fraction offset)
+    {
+        if (bar < 0 || bar > Score.Bars.Count || offset < Fraction.Zero)
+            return false;
+        if (bar == Score.Bars.Count ? !offset.IsZero : offset >= Score.BarLength(bar))
+            return false;
+        Leave();
+        _session.Pos = new Pos(bar, offset);
+        Refresh(landing: true, force: true);
+        return true;
+    }
+
+    public string WhereAmI()
+    {
+        var pos = _session.Pos;
+        var time = Score.TimeAt(pos.Bar);
+        var where = pos.Bar >= Score.Bars.Count ? "end" : $"measure {pos.Bar + 1}, {Words.Beat(pos.Offset, time)}";
+        return $"{where}. {Words.Key(Score.KeyAt(pos.Bar))}, {Words.Time(time)}, {Words.Tempo(Score.TempoAt(pos.Bar))}";
+    }
+
+    // -- Commands --
+
+    private void BuildCommands()
+    {
+        void Add(string name, string category, KeyCombo? binding, Action execute, string? description = null,
+            params KeyCombo[] more) =>
+            Commands.Add(new Command
+            {
+                Name = name,
+                Category = category,
+                Description = description,
+                Binding = binding,
+                DefaultBindings = more,
+                Execute = execute,
+            });
+
+        Add("Next Measure", "Move", KeyCombo.Plain(Key.PageDown), () => MoveMeasure(1),
+            "A measure on, at the same beat");
+        Add("Previous Measure", "Move", KeyCombo.Plain(Key.PageUp), () => MoveMeasure(-1),
+            "A measure back, at the same beat");
+        Add("Jump", "Move", KeyCombo.WithCtrl(Key.Char('j')), () => Post(() => Jump?.Invoke()),
+            "Goes to a measure and beat, exactly");
+        Add("Where Am I", "Move", KeyCombo.CtrlShift(Key.Char('j')), () => Say(WhereAmI()));
+
+        Add("Ring Up", "Change", KeyCombo.WithCtrl(Key.Up), () => Ring(1),
+            "Raises the note by what the ring is set to: a semitone, a diatonic step, or a longer duration");
+        Add("Ring Down", "Change", KeyCombo.WithCtrl(Key.Down), () => Ring(-1),
+            "Lowers the note by what the ring is set to");
+        Add("Next Ring Setting", "Change", KeyCombo.WithCtrl(Key.Right), () => TurnRing(1),
+            "What Ring Up and Ring Down change: semitone, diatonic step, duration");
+        Add("Previous Ring Setting", "Change", KeyCombo.WithCtrl(Key.Left), () => TurnRing(-1));
+        Add("Octave Up", "Change", KeyCombo.CtrlShift(Key.Up),
+            () => ChangePitch(p => p with { Octave = p.Octave + 1 }, "octave"), null, KeyCombo.WithAlt(Key.Char('n')));
+        Add("Octave Down", "Change", KeyCombo.CtrlShift(Key.Down),
+            () => ChangePitch(p => p with { Octave = p.Octave - 1 }, "octave"), null, KeyCombo.AltShift(Key.Char('n')));
+        Add("Semitone Up", "Change", KeyCombo.Plain(Key.Char('n')), () => Semitone(1));
+        Add("Semitone Down", "Change", KeyCombo.WithShift(Key.Char('n')), () => Semitone(-1));
+        Add("Respell", "Change", KeyCombo.Plain(Key.Char('r')), Respell,
+            "The other name for the same sound: C sharp for D flat");
+        Add("Lengthen", "Change", KeyCombo.Plain(Key.Char('l')), () => Resize(1),
+            "Longer by the current duration");
+        Add("Shorten", "Change", KeyCombo.WithShift(Key.Char('l')), () => Resize(-1),
+            "Shorter by the current duration");
+        Add("Nudge Later", "Change", KeyCombo.Plain(Key.Char('p')), () => NudgeTime(1),
+            "Later by the current duration; nothing else moves");
+        Add("Nudge Earlier", "Change", KeyCombo.WithShift(Key.Char('p')), () => NudgeTime(-1),
+            "Earlier by the current duration; nothing else moves");
+        Add("Tie", "Change", KeyCombo.Plain(Key.Char('t')), Tie,
+            "Ties the note to the same note straight after it, or unties it");
+        Add("Rest", "Insert", KeyCombo.Plain(Key.Char('0')), InsertRest);
+        Add("Dotted", "Insert", KeyCombo.Plain(Key.Char('.')), ToggleDot,
+            "Whether new notes are dotted");
+        Add("Play Or Stop", "Play", KeyCombo.Plain(Key.Space), () => Post(() => TogglePlay?.Invoke()),
+            "Plays from the cursor");
+    }
+
+    public override bool ReservesKey(KeyCombo combo)
+    {
+        if (Commands.Reserves(combo))
+            return true;
+        if (!combo.Ctrl && !combo.Alt)
+        {
+            if (combo.Key.IsChar(out var c) && ((c >= 'a' && c <= 'g') || (c >= '1' && c <= '8')))
+                return true;
+            if (!combo.Shift && (combo.Key == Key.Up || combo.Key == Key.Down || combo.Key == Key.Left
+                || combo.Key == Key.Right || combo.Key == Key.Home || combo.Key == Key.End
+                || combo.Key == Key.Delete || combo.Key == Key.Backspace))
+                return true;
+        }
+        if (combo.Ctrl && !combo.Alt && !combo.Shift && (combo.Key == Key.Home || combo.Key == Key.End
+            || combo.Key == Key.Char('z') || combo.Key == Key.Char('y')))
+            return true;
+        return base.ReservesKey(combo);
+    }
+
+    protected override bool OnInput(in InputEvent input)
+    {
+        if (Commands.TryHandle(input))
+            return true;
+        // Shift with a digit: the duration of the note that is there.
+        for (var digit = 1; digit <= 8; digit++)
+            if (input.Is(KeyCombo.WithShift(Key.Char((char)('0' + digit)))))
+            {
+                SetWritten(digit - 7);
+                return true;
+            }
+        switch (input.Kind)
+        {
+            case InputKind.TypeChar when input.Ch <= 0x7F:
+                {
+                    var c = (char)input.Ch;
+                    var lower = char.ToLowerInvariant(c);
+                    if (lower >= 'a' && lower <= 'g')
+                    {
+                        var shifted = input.Key != 0 ? (input.Mods & Mods.Shift) != 0 : char.IsUpper(c);
+                        // Letters to steps: C is 0, so A and B wrap round.
+                        TypeNote((lower - 'a' + 5) % 7, shifted);
+                        return true;
+                    }
+                    if (c >= '1' && c <= '8')
+                    {
+                        _value = c - '0' - 7;
+                        _dotted = false;
+                        Say(Words.Duration(CurrentDuration, Names));
+                        return true;
+                    }
+                    return false;
+                }
+            case InputKind.MoveLeft:
+                MoveStop(-1);
+                return true;
+            case InputKind.MoveRight:
+                MoveStop(1);
+                return true;
+            case InputKind.MoveUp:
+                MoveInChord(1);
+                return true;
+            case InputKind.MoveDown:
+                MoveInChord(-1);
+                return true;
+            case InputKind.MoveToLineStart:
+                GoTo(new Pos(_session.Pos.Bar, Fraction.Zero));
+                return true;
+            case InputKind.MoveToLineEnd:
+                GoTo(new Pos(_session.Pos.Bar, Score.Stops(Track, _session.Pos.Bar)[^1]));
+                return true;
+            case InputKind.MoveToDocStart:
+                GoTo(new Pos(0, Fraction.Zero));
+                return true;
+            case InputKind.MoveToDocEnd:
+                GoTo(EndOfTrack());
+                return true;
+            case InputKind.DeleteForward:
+                Delete();
+                return true;
+            case InputKind.DeleteBackward:
+                Backspace();
+                return true;
+            case InputKind.Undo:
+                UndoRedo(undo: true);
+                return true;
+            case InputKind.Redo:
+                UndoRedo(undo: false);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // -- Moving --
+
+    private void GoTo(Pos pos)
+    {
+        if (pos == _session.Pos && _session.ChordNote < 0)
+        {
+            Leave();
+            RereadItem();
+            return;
+        }
+        Leave();
+        _session.Pos = pos;
+        Landed();
+    }
+
+    private void MoveStop(int direction)
+    {
+        var pos = _session.Pos;
+        var stops = Score.Stops(Track, pos.Bar);
+        if (direction > 0)
+        {
+            var next = stops.Where(s => s > pos.Offset).Select(s => (Fraction?)s).FirstOrDefault();
+            if (next is { } offset)
+                GoTo(new Pos(pos.Bar, offset));
+            else if (pos.Bar >= Score.Bars.Count)
+            {
+                Leave();
+                AnnounceBoundary(Boundary.Right);
+            }
+            else
+                GoTo(new Pos(pos.Bar + 1, Fraction.Zero));
+            return;
+        }
+        var previous = stops.Where(s => s < pos.Offset).Select(s => (Fraction?)s).LastOrDefault();
+        if (previous is { } before)
+            GoTo(new Pos(pos.Bar, before));
+        else if (pos.Bar == 0)
+        {
+            Leave();
+            AnnounceBoundary(Boundary.Left);
+        }
+        else
+            GoTo(new Pos(pos.Bar - 1, Score.Stops(Track, pos.Bar - 1)[^1]));
+    }
+
+    private void MoveMeasure(int direction)
+    {
+        var pos = _session.Pos;
+        var bar = pos.Bar + direction;
+        if (bar < 0 || bar > Score.Bars.Count)
+        {
+            Leave();
+            if (IsFocused)
+                AnnounceBoundary(direction < 0 ? Boundary.Left : Boundary.Right);
+            return;
+        }
+        var offset = bar < Score.Bars.Count && pos.Offset < Score.BarLength(bar) ? pos.Offset : Fraction.Zero;
+        Leave();
+        _session.Pos = new Pos(bar, offset);
+        Landed();
+    }
+
+    /// <summary>Up and Down walk the notes of the chord under the cursor,
+    /// coming into it from the side the key is going away from.</summary>
+    private void MoveInChord(int direction)
+    {
+        if (_session.Here is not (At.On { Element: { IsRest: false } } or At.Inside { Element: { IsRest: false } }))
+        {
+            Announce("No notes here");
+            return;
+        }
+        var element = _session.Here is At.On on ? on.Element : ((At.Inside)_session.Here).Element;
+        if (_session.Here is At.Inside)
+        {
+            Announce("Move to the start of the note first");
+            return;
+        }
+        var count = element.Notes.Count;
+        var index = _session.ChordNote;
+        var next = index < 0 ? (direction > 0 ? 0 : count - 1) : index + direction;
+        _pending = false;
+        _entered = null;
+        if (next < 0 || next >= count)
+        {
+            AnnounceBoundary(direction > 0 ? Boundary.Top : Boundary.Bottom);
+            return;
+        }
+        _session.ChordNote = next;
+        Landed();
+    }
+
+    /// <summary>Where typing would carry on: straight after the last
+    /// thing in the track.</summary>
+    private Pos EndOfTrack()
+    {
+        for (var bar = Score.Bars.Count - 1; bar >= 0; bar--)
+            if (Track.Measures[bar].Count > 0)
+                return _session.After(new Pos(bar, Fraction.Zero), Track.Measures[bar][^1].End);
+        return new Pos(0, Fraction.Zero);
+    }
+
+    // -- Writing --
+
+    private Pitch Reference()
+    {
+        if (_reference is { } known)
+            return known;
+        // The chord the cursor is on; else the nearest note before the
+        // cursor; failing that, the middle of the staff the clef gives.
+        if (_session.Here is At.On { Element: { IsRest: false } here })
+            return here.Notes[^1].Pitch;
+        for (var bar = Math.Min(_session.Pos.Bar, Score.Bars.Count - 1); bar >= 0; bar--)
+        {
+            var before = Track.Measures[bar].LastOrDefault(e =>
+                !e.IsRest && (bar < _session.Pos.Bar || e.Offset < _session.Pos.Offset));
+            if (before is not null)
+                return before.Notes[^1].Pitch;
+        }
+        return Track.Clef switch
+        {
+            Clef.Bass => new Pitch(3, 0, 3),
+            Clef.Tenor => new Pitch(3, 0, 3),
+            _ => new Pitch(3, 0, 4),
+        };
+    }
+
+    private void TypeNote(int step, bool shifted)
+    {
+        var duration = CurrentDuration;
+        var pos = _session.Pos;
+        if (_pending)
+        {
+            if (shifted && _pendingHold == _hold)
+                duration = _pendingDuration;
+            else
+            {
+                // Past the chord first: a plain letter, or a new hold of Shift.
+                pos = _session.After(_pendingStart, _pendingDuration);
+                _pending = false;
+            }
+        }
+        var pitch = Spelling.FromLetter(step, Score.KeyAt(pos.Bar).Fifths, Reference());
+        _session.Remember("note");
+        if (_session.InsertNote(pos, duration, pitch) is { } refusal)
+        {
+            _session.Forget();
+            Say(refusal);
+            return;
+        }
+        _reference = pitch;
+        _entered = (pos, pitch);
+        _session.ChordNote = -1;
+        if (shifted)
+        {
+            _pending = true;
+            _pendingHold = _hold;
+            _pendingStart = pos;
+            _pendingDuration = duration;
+            _session.Pos = pos;
+        }
+        else
+            _session.Pos = _session.After(pos, duration);
+        Refresh();
+        Say(Words.PitchName(pitch));
+        Sound?.Invoke(new[] { pitch });
+        Edited();
+    }
+
+    private void InsertRest()
+    {
+        var pos = _pending ? _session.After(_pendingStart, _pendingDuration) : _session.Pos;
+        var duration = CurrentDuration;
+        _session.Remember("rest");
+        if (Score.Place(Track, pos, duration, Array.Empty<Pitch>()) is { } refusal)
+        {
+            _session.Forget();
+            Say(refusal);
+            return;
+        }
+        Leave();
+        _session.Pos = _session.After(pos, duration);
+        Refresh();
+        Say("rest");
+        Edited();
+    }
+
+    private void ToggleDot()
+    {
+        _dotted = !_dotted;
+        Say(Words.Duration(CurrentDuration, Names));
+    }
+
+    private void Delete()
+    {
+        var element = _session.Here switch
+        {
+            At.On on => on.Element,
+            At.Inside inside => inside.Element,
+            _ => null,
+        };
+        if (element is null)
+        {
+            Announce("Nothing to delete");
+            return;
+        }
+        _session.Remember("delete");
+        if (_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count && element.Notes.Count > 1)
+        {
+            var gone = element.Notes[_session.ChordNote].Pitch;
+            if (Score.Preceding(Track, _session.Pos.Bar, element) is { } before)
+                foreach (var note in before.Element.Notes.Where(n => n.Pitch == gone))
+                    note.Tied = false;
+            element.Notes.RemoveAt(_session.ChordNote);
+            _session.ChordNote = Math.Min(_session.ChordNote, element.Notes.Count - 1);
+        }
+        else
+        {
+            _session.RemoveElement(_session.Pos.Bar, element);
+            _session.ChordNote = -1;
+        }
+        _pending = false;
+        _entered = null;
+        Refresh();
+        Edited();
+    }
+
+    /// <summary>Takes out what ends at the cursor and goes back to where
+    /// it started; with nothing there, only goes back.</summary>
+    private void Backspace()
+    {
+        var pos = _session.Pos;
+        if (pos.Bar >= Score.Bars.Count && pos.Bar > 0)
+            pos = new Pos(pos.Bar - 1, Score.BarLength(pos.Bar - 1));
+        var before = pos.Bar < Score.Bars.Count
+            ? Track.Measures[pos.Bar].FirstOrDefault(e => e.End == pos.Offset)
+            : null;
+        if (before is null)
+        {
+            MoveStop(-1);
+            return;
+        }
+        _session.Remember("delete");
+        _session.RemoveElement(pos.Bar, before);
+        Leave();
+        _session.Pos = new Pos(pos.Bar, before.Offset);
+        Refresh(landing: true);
+        Edited();
+    }
+
+    private void UndoRedo(bool undo)
+    {
+        var what = undo ? _session.Undo() : _session.Redo();
+        if (what is null)
+        {
+            Announce(undo ? "Nothing to undo" : "Nothing to redo");
+            return;
+        }
+        Leave();
+        _reference = null;
+        Name = Track.Name;
+        Announce($"{(undo ? "Undid" : "Redid")} {what}");
+        Refresh(landing: true, force: true);
+        Edited();
+    }
+
+    // -- Changing what is there --
+
+    /// <summary>What a change acts on: the note just typed, while the
+    /// cursor has not moved since; otherwise what the cursor is on or
+    /// inside. Only is one pitch of it, when one note is meant.</summary>
+    private (int Bar, Element Element, Pitch? Only)? Target(bool rests = false)
+    {
+        if (_entered is { } entered && Score.Lookup(Track, entered.Pos) is At.On { Element: var typed }
+            && typed.Has(entered.Pitch))
+            return (entered.Pos.Bar, typed, entered.Pitch);
+        var element = _session.Here switch
+        {
+            At.On on => on.Element,
+            At.Inside inside => inside.Element,
+            _ => null,
+        };
+        if (element is null || (element.IsRest && !rests))
+            return null;
+        Pitch? only = _session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count
+            ? element.Notes[_session.ChordNote].Pitch
+            : null;
+        return (_session.Pos.Bar, element, only);
+    }
+
+    private void ChangePitch(Func<Pitch, Pitch> map, string what)
+    {
+        if (Target() is not { } target)
+        {
+            Say("No note here");
+            return;
+        }
+        var (bar, element, only) = target;
+        var from = only is { } one ? new List<Pitch> { one } : element.Notes.Select(n => n.Pitch).ToList();
+        var to = from.Select(map).ToList();
+        if (to.SequenceEqual(from))
+        {
+            Say("No change");
+            return;
+        }
+        if (to.Any(p => p.Midi < 0 || p.Midi > 127))
+        {
+            Say("Out of range");
+            return;
+        }
+        var staying = element.Notes.Select(n => n.Pitch).Except(from).ToList();
+        if (to.Distinct().Count() != to.Count || to.Any(staying.Contains))
+        {
+            Say("That note is already in the chord");
+            return;
+        }
+        _session.Remember(what);
+        var runs = from.Select(p => _session.TiedRun(bar, element, p)).ToList();
+        for (var i = 0; i < runs.Count; i++)
+            foreach (var (_, note) in runs[i])
+                note.Pitch = to[i];
+        foreach (var (piece, _) in runs.SelectMany(r => r))
+            piece.Sort();
+        if (only is not null)
+        {
+            if (_entered is { } entered)
+                _entered = (entered.Pos, to[0]);
+            else
+                _session.ChordNote = element.Notes.FindIndex(n => n.Pitch == to[0]);
+        }
+        _reference = to[^1];
+        Refresh();
+        Say(string.Join(", ", to.OrderBy(p => p.Midi).Select(p => Words.PitchName(p))));
+        Sound?.Invoke(to);
+        Edited();
+    }
+
+    private void Semitone(int direction)
+    {
+        var fifths = Score.KeyAt(_session.Pos.Bar).Fifths;
+        ChangePitch(p => Spelling.Semitone(p, direction, fifths), "semitone");
+    }
+
+    private void Respell() => ChangePitch(Spelling.Respell, "respell");
+
+    private void TurnRing(int direction)
+    {
+        _ring = (_ring + direction + RingNames.Length) % RingNames.Length;
+        Say(RingNames[_ring]);
+    }
+
+    private void Ring(int direction)
+    {
+        var fifths = Score.KeyAt(_session.Pos.Bar).Fifths;
+        switch (_ring)
+        {
+            case 0:
+                ChangePitch(p => Spelling.Semitone(p, direction, fifths), "semitone");
+                break;
+            case 1:
+                ChangePitch(p => Spelling.Diatonic(p, direction, fifths), "step");
+                break;
+            default:
+                StepValue(direction);
+                break;
+        }
+    }
+
+    /// <summary>The duration setting on the ring: the next note value up
+    /// or down, for the note there, or with none there for new notes.</summary>
+    private void StepValue(int direction)
+    {
+        if (Target(rests: true) is not { } target)
+        {
+            _value = Math.Clamp(_value + direction, -6, 1);
+            _dotted = false;
+            Say(Words.Duration(CurrentDuration, Names));
+            return;
+        }
+        var chain = Score.Chain(Track, target.Bar, target.Element);
+        var length = Score.Length(chain);
+        // The plain value it is, or the largest it holds, then one step.
+        var value = -6;
+        for (var v = 1; v >= -6; v--)
+            if (Durations.Value(v) <= length)
+            {
+                value = v;
+                break;
+            }
+        var stepped = Math.Clamp(value + direction, -6, 1);
+        if (Durations.Value(stepped) == length)
+        {
+            Say(direction > 0 ? "Longest" : "Shortest");
+            return;
+        }
+        SetLength(chain, Durations.Value(stepped), "duration");
+    }
+
+    private void SetWritten(int value)
+    {
+        if (Target(rests: true) is not { } target)
+        {
+            Say("Nothing here to change");
+            return;
+        }
+        SetLength(Score.Chain(Track, target.Bar, target.Element), Durations.Value(value), "duration");
+    }
+
+    private void Resize(int direction)
+    {
+        if (Target(rests: true) is not { } target)
+        {
+            Say("Nothing here to change");
+            return;
+        }
+        var chain = Score.Chain(Track, target.Bar, target.Element);
+        SetLength(chain, Score.Length(chain) + CurrentDuration * direction, direction > 0 ? "lengthen" : "shorten");
+    }
+
+    private void SetLength(List<(int Bar, Element Element)> chain, Fraction length, string what)
+    {
+        var start = new Pos(chain[0].Bar, chain[0].Element.Offset);
+        var oldEnd = _session.After(start, Score.Length(chain));
+        _session.Remember(what);
+        if (Score.Retime(Track, chain, start, length) is { } refusal)
+        {
+            _session.Forget();
+            Say(refusal);
+            return;
+        }
+        // Typing carries on after the note; otherwise the cursor is on it.
+        if (_entered is not null && _session.Pos == oldEnd)
+            _session.Pos = _session.After(start, length);
+        else if (_entered is null)
+            _session.Pos = start;
+        _pending = false;
+        Refresh();
+        Say(Durations.IsWritable(length)
+            ? Words.Duration(length, Names)
+            : Words.Beats(length, Score.TimeAt(start.Bar)));
+        Edited();
+    }
+
+    private void NudgeTime(int direction)
+    {
+        if (Target(rests: true) is not { } target)
+        {
+            Say("Nothing here to move");
+            return;
+        }
+        var chain = Score.Chain(Track, target.Bar, target.Element);
+        var start = new Pos(chain[0].Bar, chain[0].Element.Offset);
+        var length = Score.Length(chain);
+        var absolute = Score.Absolute(start) + CurrentDuration * direction;
+        if (absolute < Fraction.Zero)
+        {
+            Say("Start of the piece");
+            return;
+        }
+        var moved = Score.Locate(absolute);
+        _session.Remember("nudge");
+        if (Score.Retime(Track, chain, moved, length) is { } refusal)
+        {
+            _session.Forget();
+            Say(refusal);
+            return;
+        }
+        if (_entered is { } entered)
+        {
+            _entered = (moved, entered.Pitch);
+            _session.Pos = _session.After(moved, length);
+        }
+        else
+            _session.Pos = moved;
+        _pending = false;
+        Refresh();
+        var beat = Words.Beat(moved.Offset, Score.TimeAt(moved.Bar));
+        Say(moved.Bar != start.Bar ? $"measure {moved.Bar + 1}, {beat}" : beat);
+        Edited();
+    }
+
+    private void Tie()
+    {
+        if (Target() is not { } target)
+        {
+            Say("No note here");
+            return;
+        }
+        var (bar, element, only) = target;
+        var next = Score.Following(Track, bar, element);
+        var shared = next is null
+            ? new List<Note>()
+            : element.Notes.Where(n => next.Value.Element.Has(n.Pitch) && (only is null || n.Pitch == only)).ToList();
+        if (shared.Count == 0)
+        {
+            Say("Nothing to tie to: the same note has to come straight after");
+            return;
+        }
+        _session.Remember("tie");
+        var tie = !shared.All(n => n.Tied);
+        foreach (var note in shared)
+            note.Tied = tie;
+        Refresh();
+        Say(tie ? "tied" : "untied");
+        Edited();
+    }
+}

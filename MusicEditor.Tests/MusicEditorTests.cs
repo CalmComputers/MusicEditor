@@ -1,0 +1,398 @@
+﻿using Lightspeed.MusicEditor;
+using Srui;
+using Xunit;
+
+namespace MusicEditor.Tests;
+
+/// <summary>A MIDI output that writes down what it was sent.</summary>
+public sealed class RecordingMidi : IMidiOut
+{
+    public List<(int Status, int Data1, int Data2)> Sent { get; } = new();
+
+    public void Send(int status, int data1, int data2) => Sent.Add((status, data1, data2));
+
+    public void Dispose()
+    {
+    }
+
+    /// <summary>The MIDI notes turned on since the last call, in order.</summary>
+    public List<int> TakeNotesOn()
+    {
+        var notes = Sent.Where(m => (m.Status & 0xF0) == 0x90).Select(m => m.Data1).ToList();
+        Sent.Clear();
+        return notes;
+    }
+}
+
+/// <summary>The program as it is heard: every key is a step, and Expect
+/// is exactly what that step spoke.</summary>
+public sealed class MusicEditorTests
+{
+    private readonly RecordingMidi _midi = new();
+
+    private ShellTestUi Start(string? argument = null)
+    {
+        var ui = new ShellTestUi(MusicEditorProgram.Create(() => _midi));
+        ui.Spawn(MusicEditorProgram.ProgramName, argument);
+        return ui;
+    }
+
+    private static void Keys(ShellTestUi ui, params string[] combos)
+    {
+        foreach (var combo in combos)
+            ui.Press(combo);
+    }
+
+    private static void HoldShift(ShellTestUi ui) => ui.Down(KeyCombo.Plain(Key.Shift));
+
+    private static void ReleaseShift(ShellTestUi ui) => ui.Up(KeyCombo.Plain(Key.Shift));
+
+    [Fact]
+    public void ANewScoreOpensOnItsEmptyFirstMeasure()
+    {
+        using var ui = Start();
+        ui.Expect("Untitled, Music Editor", "Track 1 timeline measure 1, empty, 4 beats");
+    }
+
+    [Fact]
+    public void ALetterPutsTheNoteInSaysItAndMovesOn()
+    {
+        using var ui = Start();
+        ui.Press("c");
+        ui.Expect("C 4");
+        ui.Press("d");
+        ui.Expect("D 4");
+        Assert.Equal(new[] { 60, 62 }, _midi.TakeNotesOn());
+        ui.Press("left");
+        ui.Expect("D 4 quarter");
+        ui.Press("left");
+        ui.Expect("C 4 quarter");
+        ui.Press("left");
+        ui.Expect("left, C 4 quarter");
+        Keys(ui, "right", "right");
+        ui.Expect("empty, 2 beats");
+    }
+
+    [Fact]
+    public void ALetterIsTheNearestOneToTheNoteBefore()
+    {
+        using var ui = Start();
+        Keys(ui, "g", "c");
+        // Up a fourth from G, not down a fifth.
+        ui.Expect("C 5");
+        ui.Press("b");
+        ui.Expect("B 4");
+    }
+
+    [Fact]
+    public void ShiftBuildsAChordAndANewHoldStartsTheNext()
+    {
+        using var ui = Start();
+        HoldShift(ui);
+        ui.Press("shift+e");
+        ui.Expect("E 4");
+        ui.Press("shift+g");
+        ui.Expect("G 4");
+        ReleaseShift(ui);
+        // A new hold: past the first chord, then a chord of its own.
+        HoldShift(ui);
+        Keys(ui, "shift+b", "shift+d");
+        ui.Expect("D 5");
+        ReleaseShift(ui);
+        ui.Press("left");
+        ui.Expect("E 4, G 4 quarter");
+        ui.Press("right");
+        ui.Expect("B 4, D 5 quarter");
+        // A plain letter goes past the chord it was on.
+        ui.Press("left");
+        HoldShift(ui);
+        ui.Press("shift+c");
+        ReleaseShift(ui);
+        ui.Press("f");
+        // It lands on the second chord, which is the same length: it joins.
+        ui.Expect("F 5");
+        ui.Press("left");
+        ui.Expect("B 4, D 5, F 5 quarter");
+        ui.Press("left");
+        ui.Expect("E 4, G 4, C 5 quarter");
+    }
+
+    [Fact]
+    public void ANumberWhileAChordIsPendingAppliesFromTheNextNote()
+    {
+        using var ui = Start();
+        HoldShift(ui);
+        Keys(ui, "shift+c", "6", "shift+e");
+        ReleaseShift(ui);
+        ui.Press("g");
+        Keys(ui, "left", "left");
+        ui.Expect("C 4, E 4 quarter");
+        ui.Press("right");
+        ui.Expect("G 4 half");
+    }
+
+    [Fact]
+    public void UpAndDownWalkTheNotesOfAChord()
+    {
+        using var ui = Start();
+        HoldShift(ui);
+        Keys(ui, "shift+c", "shift+e", "shift+g");
+        ReleaseShift(ui);
+        ui.Press("up");
+        ui.Expect("C 4");
+        ui.Press("up");
+        ui.Expect("E 4");
+        Keys(ui, "up", "up");
+        ui.Expect("top, G 4");
+        // A nudge with one note picked moves that note alone.
+        ui.Press("ctrl+shift+up");
+        ui.Expect("G 5");
+        Keys(ui, "right", "left");
+        ui.Expect("C 4, E 4, G 5 quarter");
+        // Delete takes the picked note; with none picked, the chord.
+        Keys(ui, "down", "delete");
+        ui.Expect("E 4");
+        Keys(ui, "right", "left");
+        ui.Expect("C 4, E 4 quarter");
+        ui.Press("delete");
+        ui.Expect("empty, 4 beats");
+    }
+
+    [Fact]
+    public void TheNudgeActsOnTheNoteJustTyped()
+    {
+        using var ui = Start();
+        ui.Press("c");
+        ui.Press("ctrl+up");
+        ui.Expect("C sharp 4");
+        ui.Press("ctrl+shift+up");
+        ui.Expect("C sharp 5");
+        ui.Press("n");
+        ui.Expect("D 5");
+        ui.Press("shift+n");
+        ui.Expect("D flat 5");
+        ui.Press("r");
+        ui.Expect("C sharp 5");
+        ui.Press("alt+shift+n");
+        ui.Expect("C sharp 4");
+        // The cursor is still after the note: the next letter goes on.
+        ui.Press("d");
+        ui.Expect("D 4");
+        Keys(ui, "left", "left");
+        ui.Expect("C sharp 4 quarter");
+    }
+
+    [Fact]
+    public void TheRingChoosesWhatControlUpAndDownChange()
+    {
+        using var ui = Start();
+        ui.Press("e");
+        ui.Press("ctrl+right");
+        ui.Expect("diatonic step");
+        ui.Press("ctrl+up");
+        ui.Expect("F 4");
+        ui.Press("ctrl+right");
+        ui.Expect("duration");
+        ui.Press("ctrl+up");
+        ui.Expect("half");
+        // Typing carries on after the longer note.
+        ui.Press("g");
+        ui.Press("left");
+        ui.Expect("G 4 quarter");
+        ui.Press("ctrl+left");
+        ui.Expect("diatonic step");
+        Keys(ui, "ctrl+left", "ctrl+left");
+        ui.Expect("duration");
+    }
+
+    [Fact]
+    public void ANoteGoesInBesideWhatIsThereAndNeverOverIt()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "left", "e");
+        // The same length joins the chord.
+        ui.Expect("E 4");
+        Keys(ui, "left", "6");
+        ui.Expect("half");
+        ui.Press("g");
+        ui.Expect("Can't put a half note on a quarter note. Delete it first, or add a voice for it.");
+        ui.Press("left");
+        ui.Expect("left, C 4, E 4 quarter");
+        // A half before a quarter that is in its way.
+        Keys(ui, "delete", "5", "right");
+        ui.Press("left");
+        Keys(ui, "ctrl+z");
+        ui.Expect("Undid delete", "measure 1, C 4, E 4 quarter");
+    }
+
+    [Fact]
+    public void RestsAreRealAndEmptySpaceIsNot()
+    {
+        using var ui = Start();
+        ui.Press("0");
+        ui.Expect("rest");
+        ui.Press("c");
+        Keys(ui, "left", "left");
+        ui.Expect("quarter rest");
+        // Deleting leaves empty space, not a rest.
+        ui.Press("delete");
+        ui.Expect("empty, 1 beat");
+        // A note onto part of a rest leaves the rest shorter.
+        Keys(ui, "ctrl+end", "6", "0", "left", "5", "d", "left");
+        ui.Press("right");
+        ui.Expect("quarter rest");
+    }
+
+    [Fact]
+    public void AJumpLandsExactlyWhereItWasSent()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "6", "g");
+        ui.Press("ctrl+j");
+        ui.Expect("edit selected 1.4");
+        ui.Type("1 2.5");
+        ui.Press("enter");
+        ui.Expect("Track 1 timeline measure 1, inside G 3 half, half a beat in");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("measure 1, beat 2 and a half. C major, 4 4 time, tempo 120");
+        ui.Press("d");
+        ui.Expect("Inside G 3 half. Delete it first, or add a voice for it.");
+        // Left from inside goes to its start.
+        ui.Press("left");
+        ui.Expect("G 3 half");
+        // Into empty space: a note starts exactly there.
+        Keys(ui, "ctrl+j");
+        ui.Type("2 3");
+        ui.Press("enter");
+        ui.Expect("There is no such place");
+    }
+
+    [Fact]
+    public void PageKeysMoveAMeasureAndKeepTheBeat()
+    {
+        using var ui = Start();
+        Keys(ui, "7", "c", "5", "d", "e");
+        Keys(ui, "ctrl+home", "right");
+        ui.Expect("measure 2, D 4 quarter");
+        ui.Press("right");
+        ui.Expect("E 4 quarter");
+        ui.Press("pageup");
+        ui.Expect("measure 1, inside C 4 whole, 1 beat in");
+        ui.Press("pagedown");
+        ui.Expect("measure 2, E 4 quarter");
+        ui.Press("pagedown");
+        ui.Expect("end");
+        ui.Press("pagedown");
+        ui.Expect("right, end");
+    }
+
+    [Fact]
+    public void LengthenShortenAndNudgeMoveTheWholeNote()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "left");
+        ui.Press("l");
+        ui.Expect("half");
+        ui.Press("shift+l");
+        ui.Expect("quarter");
+        ui.Press("p");
+        ui.Expect("beat 2");
+        ui.Press("shift+6");
+        ui.Expect("half");
+        // To the last beat, a half note crosses the barline, tied.
+        Keys(ui, "p", "p");
+        ui.Expect("beat 4");
+        Keys(ui, "left", "right");
+        ui.Expect("C 4 quarter tied");
+        ui.Press("right");
+        ui.Expect("measure 2, C 4 quarter");
+        // Shortening the second piece shortens the note: one quarter.
+        ui.Press("shift+l");
+        ui.Expect("quarter");
+        Keys(ui, "left", "right");
+        ui.Expect("C 4 quarter");
+        Keys(ui, "shift+p", "shift+p", "shift+p", "shift+p");
+        ui.Expect("Start of the piece");
+    }
+
+    [Fact]
+    public void SpacePlaysFromTheCursorInTime()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "e", "ctrl+home");
+        _midi.TakeNotesOn();
+        ui.Press("space");
+        ui.ExpectNoSpeech();
+        Assert.Equal(new[] { 60 }, _midi.TakeNotesOn());
+        ui.Wait(510);
+        Assert.Equal(new[] { 62 }, _midi.TakeNotesOn());
+        ui.Wait(500);
+        Assert.Equal(new[] { 64 }, _midi.TakeNotesOn());
+        // Space again stops; with nothing ahead it says so.
+        Keys(ui, "ctrl+end");
+        ui.Wait(1000);
+        ui.Press("space");
+        ui.Expect("Nothing to play from here");
+    }
+
+    [Fact]
+    public void TracksAreAListBesideTheTimeline()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d");
+        ui.Press("ctrl+t");
+        ui.Expect("Track 2");
+        ui.Press("e");
+        ui.Expect("E 4");
+        ui.Press("tab");
+        ui.Expect("Tracks list Track 2");
+        ui.Press("up");
+        ui.Expect("Track 1");
+        // Back on the first track at the same time, which there is empty.
+        ui.Press("tab");
+        ui.Expect("Track 1 timeline measure 1, empty, 1 beat");
+        // A voice is another lane of the same instrument.
+        ui.Press("ctrl+shift+t");
+        ui.Expect("Track 1, voice 2");
+    }
+
+    [Fact]
+    public void UndoPutsTheScoreAndTheCursorBack()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid note", "measure 1, empty, 3 beats");
+        ui.Press("ctrl+y");
+        ui.Expect("Redid note", "measure 1, empty, 2 beats");
+        Keys(ui, "ctrl+z", "ctrl+z");
+        ui.Press("ctrl+z");
+        ui.Expect("Nothing to undo");
+    }
+
+    [Fact]
+    public void AFileOpensOnItsFirstNote()
+    {
+        var score = Score.New();
+        score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 4),
+            new[] { new Pitch(0, 0, 4), new Pitch(2, 0, 4) });
+        var folder = Directory.CreateTempSubdirectory("musiceditor");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "tune.musicxml");
+            File.WriteAllText(path, MusicXml.Write(score));
+            using var ui = Start(path);
+            ui.Expect("tune.musicxml, Music Editor", "Track 1 timeline measure 1, C 4, E 4 quarter");
+            // A change stars the task; saving takes the star off.
+            ui.Press("right");
+            ui.Press("g");
+            ui.Press("ctrl+s");
+            ui.Expect("Saved tune.musicxml");
+            Assert.Contains("<step>G</step>", File.ReadAllText(path));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+}
