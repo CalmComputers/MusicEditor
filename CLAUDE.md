@@ -212,8 +212,8 @@ from the keyboard. A repeat with no start sign goes back to the
 beginning; an ending is played only on its own time through. Segno,
 coda, and da capo are not followed. Playing from the cursor starts at
 the first time its measure comes up. `Playback.Playhead` is the
-measure and beat being played, and Control+Shift+J says it ("playing,
-measure 20, beat 2") while something plays, in place of the cursor. `Playback` sends them from the instance's 5 ms
+measure and beat being played, and Control+Shift+J says it ("bar 20
+beat 2 50%, playing") while something plays, in place of the cursor. `Playback` sends them from the instance's 5 ms
 ticker, on the app's clock, so the tests drive it with `Wait`. A note
 is also sounded as it is typed and as the cursor lands on it (a
 setting). `WindowsMidiOut` is winmm's default output, which is the
