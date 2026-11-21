@@ -641,11 +641,16 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     private static string Count(IEnumerable<Element> elements)
     {
+        // Every note is counted, and where some share a stem, the chords
+        // they are in: "12 notes in 4 chords".
         var list = elements.ToList();
-        var notes = list.Count(e => !e.IsRest);
-        var rests = list.Count - notes;
+        var chords = list.Count(e => !e.IsRest);
+        var notes = list.Sum(e => e.Notes.Count);
+        var rests = list.Count - chords;
         var parts = new List<string>();
-        if (notes > 0)
+        if (notes > chords)
+            parts.Add($"{notes} notes in {(chords == 1 ? "1 chord" : $"{chords} chords")}");
+        else if (notes > 0)
             parts.Add(notes == 1 ? "1 note" : $"{notes} notes");
         if (rests > 0)
             parts.Add(rests == 1 ? "1 rest" : $"{rests} rests");

@@ -361,6 +361,20 @@ public sealed class MusicEditorTests
     }
 
     [Fact]
+    public void ASelectionCountsEveryNoteOfItsChords()
+    {
+        using var ui = Start();
+        HoldShift(ui);
+        Keys(ui, "shift+c", "shift+e", "shift+g");
+        ReleaseShift(ui);
+        Keys(ui, "d", "0");
+        ui.Press("ctrl+a");
+        ui.Expect("4 notes in 2 chords, 1 rest selected");
+        ui.Press("ctrl+c");
+        ui.Expect("Copied 4 notes in 2 chords, 1 rest");
+    }
+
+    [Fact]
     public void AJumpLandsExactlyWhereItWasSent()
     {
         using var ui = Start();
