@@ -375,6 +375,37 @@ public sealed class MusicEditorTests
     }
 
     [Fact]
+    public void MarksGoOnANoteAreReadAndTravelWithIt()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "e");
+        ui.Press("s");
+        ui.Expect("staccato");
+        ui.Press("w");
+        ui.Expect("C 4 quarter");
+        ui.Press("v");
+        ui.Expect("accent");
+        Keys(ui, "right", "left");
+        ui.Expect("C 4 quarter, accent");
+        Keys(ui, "right", "right");
+        ui.Expect("E 4 quarter, staccato");
+        // Moved and resized, the note keeps its mark.
+        Keys(ui, "p", "shift+2", "left", "right");
+        ui.Expect("E 4 quarter tied, staccato");
+        ui.Press("ctrl+a");
+        ui.Press("s");
+        ui.Expect("staccato, 3 notes");
+        ui.Press("s");
+        ui.Expect("staccato off, 3 notes");
+        // A rest takes a fermata and nothing else.
+        Keys(ui, "ctrl+end", "0", "left");
+        ui.Press("s");
+        ui.Expect("No note here");
+        ui.Press("h");
+        ui.Expect("fermata");
+    }
+
+    [Fact]
     public void AJumpLandsExactlyWhereItWasSent()
     {
         using var ui = Start();

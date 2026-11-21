@@ -27,6 +27,19 @@ public sealed class Note
     public Note Clone() => new() { Pitch = Pitch, Tied = Tied };
 }
 
+/// <summary>What a note is marked with, apart from its pitch and length:
+/// how it is to be played.</summary>
+[Flags]
+public enum Marks
+{
+    None = 0,
+    Staccato = 1,
+    Tenuto = 2,
+    Accent = 4,
+    Marcato = 8,
+    Fermata = 16,
+}
+
 /// <summary>A chord or a rest: where it starts in its measure and how long
 /// it lasts, both exact. No notes is a rest; one note is a chord of one.
 /// A tuplet member keeps its ratio (3 in the time of 2), so its written
@@ -38,6 +51,10 @@ public sealed class Element
     public List<Note> Notes = new();
     public int TupletActual = 1;
     public int TupletNormal = 1;
+
+    /// <summary>The marks on the whole chord. On a note made of tied
+    /// pieces they are on the first piece, where the note begins.</summary>
+    public Marks Marks;
 
     public bool IsRest => Notes.Count == 0;
     public Fraction End => Offset + Duration;
@@ -62,6 +79,7 @@ public sealed class Element
         Notes = Notes.Select(n => n.Clone()).ToList(),
         TupletActual = TupletActual,
         TupletNormal = TupletNormal,
+        Marks = Marks,
     };
 }
 
@@ -495,13 +513,19 @@ public sealed class Score
         var bars = Bars.Count;
         var pitches = chain[0].Element.Notes.Select(n => n.Pitch).ToList();
         var tiedOut = chain[^1].Element.Notes.Count > 0 && chain[^1].Element.Notes.All(n => n.Tied);
+        var marks = chain[0].Element.Marks;
         foreach (var (b, e) in chain)
             track.Measures[b].Remove(e);
         var refusal = pitches.Count > 0 && made is null
             ? PlaceOrJoin(track, start, duration, pitches, tiedOut)
             : Place(track, start, duration, pitches, tiedOut, made);
         if (refusal is null)
+        {
+            // The note is made afresh: its marks go with it.
+            if (marks != Marks.None && Lookup(track, start) is At.On { Element: var remade })
+                remade.Marks |= marks;
             return null;
+        }
         track.Measures = before;
         while (Bars.Count > bars)
             Bars.RemoveAt(Bars.Count - 1);

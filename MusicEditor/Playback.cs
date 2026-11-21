@@ -153,9 +153,16 @@ public sealed class Playback
                             length += end.Duration.ToDouble() * (4 * 60000.0 / score.TempoAt(endBar));
                         }
                         var on = start + element.Offset.ToDouble() * perWhole;
-                        var off = on + length - Math.Min(20, length * 0.1);
+                        // The marks: staccato is half the note, tenuto all of
+                        // it, and the accents are louder.
+                        var marks = element.Marks;
+                        var sounding = (marks & Marks.Staccato) != 0 ? length * 0.5
+                            : (marks & Marks.Tenuto) != 0 ? length - 1
+                            : length - Math.Min(20, length * 0.1);
+                        var off = on + sounding;
+                        var velocity = (marks & Marks.Marcato) != 0 ? 118 : (marks & Marks.Accent) != 0 ? 104 : 80;
                         var midi = Math.Clamp(note.Pitch.Midi, 0, 127);
-                        events.Add(new MidiEvent(on, 0x90 | channel, midi, 80));
+                        events.Add(new MidiEvent(on, 0x90 | channel, midi, velocity));
                         events.Add(new MidiEvent(off, 0x80 | channel, midi, 0));
                     }
                 }

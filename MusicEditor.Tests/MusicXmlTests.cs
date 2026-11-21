@@ -67,6 +67,28 @@ public sealed class MusicXmlTests
     }
 
     [Fact]
+    public void MarksAreWrittenAndReadBackAndPlayed()
+    {
+        var score = Score.New();
+        var track = score.Tracks[0];
+        for (var i = 0; i < 4; i++)
+            score.Place(track, new Pos(0, Quarter * i), Quarter, new[] { new Pitch(i, 0, 4) });
+        track.Measures[0][0].Marks = Marks.Staccato | Marks.Accent;
+        track.Measures[0][1].Marks = Marks.Marcato | Marks.Fermata;
+        track.Measures[0][2].Marks = Marks.Tenuto;
+        var file = MusicXml.Write(score);
+        Assert.Contains("<strong-accent />", file);
+        Assert.Equal(Shape(score), Shape(MusicXml.Read(file)));
+        Assert.Contains("0:C 4 quarter, staccato, accent 1/4:D 4 quarter, marcato, fermata", Shape(score));
+        var events = Playback.Perform(score, new Pos(0, Fraction.Zero));
+        var on = events.Where(e => (e.Status & 0xF0) == 0x90).ToList();
+        var off = events.Where(e => (e.Status & 0xF0) == 0x80).ToList();
+        Assert.Equal(new[] { 104, 118, 80, 80 }, on.Select(e => e.Data2));
+        // At 120 a quarter is 500 ms: the staccato one stops at 250.
+        Assert.Equal(250, off.First(e => e.Data1 == 60).Time, 3);
+    }
+
+    [Fact]
     public void EmptySpaceIsAForwardInAFileAndRestsInPrint()
     {
         var score = Sample();

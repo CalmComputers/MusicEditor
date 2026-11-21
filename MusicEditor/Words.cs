@@ -157,10 +157,20 @@ public static class Words
         if (element.IsTuplet)
             duration += Tuplet(element.TupletActual, element.TupletNormal);
         if (element.IsRest)
-            return duration + " rest";
+            return duration + " rest" + MarkNames(element.Marks);
         var text = string.Join(", ", element.Notes.Select(n => PitchName(n.Pitch))) + " " + duration;
         if (element.Notes.All(n => n.Tied))
             text += " tied";
+        return text + MarkNames(element.Marks);
+    }
+
+    /// <summary>Marks as they follow a note: ", staccato, accent".</summary>
+    public static string MarkNames(Marks marks)
+    {
+        var text = "";
+        foreach (var mark in new[] { Marks.Staccato, Marks.Tenuto, Marks.Accent, Marks.Marcato, Marks.Fermata })
+            if ((marks & mark) != 0)
+                text += ", " + mark.ToString().ToLowerInvariant();
         return text;
     }
 

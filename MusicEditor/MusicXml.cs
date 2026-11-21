@@ -174,10 +174,11 @@ public static class MusicXml
                             var whole = element.Offset.IsZero && element.Duration == length;
                             var rest = RestNote(element.Written, Units(element.Duration), track, staves, whole);
                             AddTuplet(rest, element);
-                            if (bracket.Start || bracket.Stop)
+                            if (bracket.Start || bracket.Stop || element.Marks != Marks.None)
                             {
                                 var notations = new XElement("notations");
                                 AddBrackets(notations, bracket);
+                                AddMarks(notations, element.Marks);
                                 rest.Add(notations);
                             }
                             measure.Add(rest);
@@ -208,7 +209,8 @@ public static class MusicXml
                                 if (staves > 1)
                                     xml.Add(new XElement("staff", track.Staff));
                                 var bracketed = n == 0 && (bracket.Start || bracket.Stop);
-                                if (stops || note.Tied || bracketed)
+                                var marked = n == 0 && element.Marks != Marks.None;
+                                if (stops || note.Tied || bracketed || marked)
                                 {
                                     var notations = new XElement("notations");
                                     if (stops)
@@ -217,6 +219,8 @@ public static class MusicXml
                                         notations.Add(new XElement("tied", new XAttribute("type", "start")));
                                     if (bracketed)
                                         AddBrackets(notations, bracket);
+                                    if (marked)
+                                        AddMarks(notations, element.Marks);
                                     xml.Add(notations);
                                 }
                                 measure.Add(xml);
@@ -362,6 +366,38 @@ public static class MusicXml
             notations.Add(new XElement("tuplet", new XAttribute("type", "start")));
         if (bracket.Stop)
             notations.Add(new XElement("tuplet", new XAttribute("type", "stop")));
+    }
+
+    private static readonly (Marks Mark, string Name)[] Articulations =
+    {
+        (Marks.Accent, "accent"), (Marks.Marcato, "strong-accent"),
+        (Marks.Staccato, "staccato"), (Marks.Tenuto, "tenuto"),
+    };
+
+    private static void AddMarks(XElement notations, Marks marks)
+    {
+        var articulations = new XElement("articulations");
+        foreach (var (mark, name) in Articulations)
+            if ((marks & mark) != 0)
+                articulations.Add(new XElement(name));
+        if (articulations.HasElements)
+            notations.Add(articulations);
+        if ((marks & Marks.Fermata) != 0)
+            notations.Add(new XElement("fermata"));
+    }
+
+    private static Marks ReadMarks(XElement note)
+    {
+        var marks = Marks.None;
+        foreach (var notations in note.Elements("notations"))
+        {
+            foreach (var (mark, name) in Articulations)
+                if (notations.Elements("articulations").Any(a => a.Element(name) is not null))
+                    marks |= mark;
+            if (notations.Element("fermata") is not null)
+                marks |= Marks.Fermata;
+        }
+        return marks;
     }
 
     private static void AddTuplet(XElement note, Element element)
@@ -613,6 +649,7 @@ public static class MusicXml
                                     }
                                     measureElements.Add(element);
                                 }
+                                element.Marks |= ReadMarks(child);
                                 if (!isRest && child.Element("pitch") is { } pitch)
                                 {
                                     var step = Array.IndexOf(StepNames, pitch.Element("step")?.Value ?? "C");

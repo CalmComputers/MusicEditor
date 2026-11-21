@@ -32,7 +32,11 @@ namespace Lightspeed.MusicEditor;
 /// too: N, L, and P with Shift for the other way. For the right hand
 /// while the left types letters with Shift held: Shift with Comma and
 /// Period are a semitone down and up, with Semicolon and Apostrophe an
-/// octave down and up.</summary>
+/// octave down and up.
+///
+/// Marks. S, U, V, O, and H put staccato, tenuto, an accent, marcato,
+/// and a fermata on the note or on every note selected, or take them
+/// off. W goes to the start of the track.</summary>
 public sealed class TimelineView : Widget, ICommandOwner
 {
     private static readonly Role TimelineRole = new("timeline");
@@ -310,6 +314,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             "A bar back, at the same beat");
         Add("Jump", "Move", KeyCombo.WithCtrl(Key.Char('j')), () => Post(() => Jump?.Invoke()),
             "Goes to a bar and beat, exactly");
+        Add("Go To Start", "Move", KeyCombo.Plain(Key.Char('w')), () => GoTo(new Pos(0, Fraction.Zero)),
+            "The start of the track");
         Add("Where Am I", "Move", KeyCombo.CtrlShift(Key.Char('j')), () => Say(WhereAmI()));
 
         Add("Ring Up", "Change", KeyCombo.WithCtrl(Key.Up), () => Ring(1),
@@ -341,6 +347,16 @@ public sealed class TimelineView : Widget, ICommandOwner
             "Earlier by the current duration; nothing else moves");
         Add("Tie", "Change", KeyCombo.Plain(Key.Char('t')), Tie,
             "Ties the note to the same note straight after it, or unties it");
+        Add("Staccato", "Marks", KeyCombo.Plain(Key.Char('s')), () => ToggleMark(Marks.Staccato),
+            "Short and detached: played for half its length");
+        Add("Tenuto", "Marks", KeyCombo.Plain(Key.Char('u')), () => ToggleMark(Marks.Tenuto),
+            "Held for its full length");
+        Add("Accent", "Marks", KeyCombo.Plain(Key.Char('v')), () => ToggleMark(Marks.Accent),
+            "Louder than the notes around it");
+        Add("Marcato", "Marks", KeyCombo.Plain(Key.Char('o')), () => ToggleMark(Marks.Marcato),
+            "A strong accent");
+        Add("Fermata", "Marks", KeyCombo.Plain(Key.Char('h')), () => ToggleMark(Marks.Fermata),
+            "A pause: held longer than written, as long as the player likes");
         Add("Rest", "Insert", KeyCombo.Plain(Key.Char('0')), InsertRest);
         Add("Dotted", "Insert", KeyCombo.Plain(Key.Char('.')), ToggleDot,
             "Whether new notes are dotted");
@@ -662,7 +678,7 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// <summary>One note as it is copied: where it starts from the start
     /// of what was copied, how long it lasts with its ties joined up, and
     /// its pitches (none is a rest).</summary>
-    private sealed record ClipNote(Fraction Start, Fraction Length, Pitch[] Pitches);
+    private sealed record ClipNote(Fraction Start, Fraction Length, Pitch[] Pitches, Marks Marks);
 
     private sealed record Clip(Fraction Span, List<ClipNote> Notes);
 
@@ -715,7 +731,7 @@ public sealed class TimelineView : Widget, ICommandOwner
                 (b, e) = next;
             }
             notes.Add(new ClipNote(Score.Absolute(new Pos(bar, element.Offset)) - origin, length,
-                element.Notes.Select(n => n.Pitch).ToArray()));
+                element.Notes.Select(n => n.Pitch).ToArray(), element.Marks));
         }
         return new Clip(span, notes);
     }
@@ -772,6 +788,7 @@ public sealed class TimelineView : Widget, ICommandOwner
                 Say(refusal);
                 return;
             }
+            Remark(pos, note.Marks);
         }
         var landed = Score.Locate(at + clip.Span);
         Leave();
@@ -1283,6 +1300,7 @@ public sealed class TimelineView : Widget, ICommandOwner
                 Say(refusal);
                 return;
             }
+            Remark(pos, note.Marks);
         }
         Settle();
         _session.Anchor = Score.Locate(anchor);
@@ -1334,6 +1352,52 @@ public sealed class TimelineView : Widget, ICommandOwner
         Refresh();
         var beat = Words.Beat(moved.Offset, Score.TimeAt(moved.Bar));
         Say(moved.Bar != start.Bar ? $"bar {moved.Bar + 1} {beat}" : beat);
+        Edited();
+    }
+
+    /// <summary>Puts a copied note's marks on it where it has landed.</summary>
+    private void Remark(Pos pos, Marks marks)
+    {
+        if (marks != Marks.None && Score.Lookup(Track, pos) is At.On { Element: var landed })
+            landed.Marks |= marks;
+    }
+
+    /// <summary>Puts a mark on the note, or takes it off: on a selection,
+    /// on every note in it, off only when they all have it. A fermata
+    /// goes on a rest too.</summary>
+    private void ToggleMark(Marks mark)
+    {
+        var name = mark.ToString().ToLowerInvariant();
+        var rests = mark == Marks.Fermata;
+        List<Element> elements;
+        if (_session.HasSelection)
+        {
+            // The start of each note: a tied piece carries no mark of its own.
+            elements = _session.Selected()
+                .Where(s => (rests || !s.Element.IsRest) && Score.Chain(Track, s.Bar, s.Element)[0].Element == s.Element)
+                .Select(s => s.Element).ToList();
+            if (elements.Count == 0)
+            {
+                Say("No notes selected");
+                return;
+            }
+        }
+        else
+        {
+            if (Target(rests) is not { } target)
+            {
+                Say("No note here");
+                return;
+            }
+            elements = new List<Element> { Score.Chain(Track, target.Bar, target.Element)[0].Element };
+        }
+        var off = elements.All(e => (e.Marks & mark) != 0);
+        _session.Remember(name);
+        foreach (var element in elements)
+            element.Marks = off ? element.Marks & ~mark : element.Marks | mark;
+        Refresh();
+        var said = off ? $"{name} off" : name;
+        Say(elements.Count == 1 ? said : $"{said}, {Count(elements)}");
         Edited();
     }
 

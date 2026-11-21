@@ -154,6 +154,15 @@ heard in place of the reading.
   nothing else; T ties; R respells. A semitone is named as the key
   names it, else a natural, else a sharp going up and a flat going
   down (`Spelling`).
+- Marks (`Marks`, flags on an element): S staccato, U tenuto, V
+  accent, O marcato, H fermata, each a toggle on the note or on every
+  note selected; a fermata goes on a rest too. They are read after
+  the note ("C 4 quarter, staccato"), written as MusicXML
+  articulations and read back, and go with a note when it is moved,
+  resized, or copied. On a tied note they are on its first piece.
+  Playback halves a staccato, holds a tenuto, and plays the accents
+  louder; a fermata is not played yet.
+- W goes to the start of the track, as Control+Home does.
 - Shift with a move selects, from where the cursor was to where the
   move goes: Left and Right, Page Up and Page Down, Home and End (End
   to the barline), with Control the piece's ends, and Control+A the
