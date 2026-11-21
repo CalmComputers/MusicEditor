@@ -146,7 +146,9 @@ heard in place of the reading.
   ring is set to, and Control+Left and Control+Right turn the ring:
   semitone, diatonic step, duration. Control+Shift+Up and Down are
   octaves. N and Shift+N are a semitone up and down, Alt+N and
-  Alt+Shift+N an octave; L and Shift+L lengthen and shorten by the
+  Alt+Shift+N an octave; Shift+Period and Shift+Comma are a semitone
+  too, and Shift+Apostrophe and Shift+Semicolon an octave, for the
+  right hand while the left builds a chord with Shift held; L and Shift+L lengthen and shorten by the
   grid unit; P and Shift+P nudge later and earlier by it, moving
   nothing else; T ties; R respells. A semitone is named as the key
   names it, else a natural, else a sharp going up and a flat going

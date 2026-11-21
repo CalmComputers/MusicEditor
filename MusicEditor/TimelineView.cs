@@ -29,7 +29,10 @@ namespace Lightspeed.MusicEditor;
 /// one under the cursor, by whatever the ring is set to (Control with
 /// Left and Right turn the ring: semitone, diatonic step, duration);
 /// Control Shift with Up and Down are octaves. The REAPER keys are here
-/// too: N, L, and P with Shift for the other way.</summary>
+/// too: N, L, and P with Shift for the other way. For the right hand
+/// while the left types letters with Shift held: Shift with Comma and
+/// Period are a semitone down and up, with Semicolon and Apostrophe an
+/// octave down and up.</summary>
 public sealed class TimelineView : Widget, ICommandOwner
 {
     private static readonly Role TimelineRole = new("timeline");
@@ -317,11 +320,15 @@ public sealed class TimelineView : Widget, ICommandOwner
             "What Ring Up and Ring Down change: semitone, diatonic step, duration");
         Add("Previous Ring Setting", "Change", KeyCombo.WithCtrl(Key.Left), () => TurnRing(-1));
         Add("Octave Up", "Change", KeyCombo.CtrlShift(Key.Up),
-            () => ChangePitch(p => p with { Octave = p.Octave + 1 }, "octave"), null, KeyCombo.WithAlt(Key.Char('n')));
+            () => ChangePitch(p => p with { Octave = p.Octave + 1 }, "octave"), null, KeyCombo.WithAlt(Key.Char('n')),
+            KeyCombo.WithShift(Key.Char('\'')));
         Add("Octave Down", "Change", KeyCombo.CtrlShift(Key.Down),
-            () => ChangePitch(p => p with { Octave = p.Octave - 1 }, "octave"), null, KeyCombo.AltShift(Key.Char('n')));
-        Add("Semitone Up", "Change", KeyCombo.Plain(Key.Char('n')), () => Semitone(1));
-        Add("Semitone Down", "Change", KeyCombo.WithShift(Key.Char('n')), () => Semitone(-1));
+            () => ChangePitch(p => p with { Octave = p.Octave - 1 }, "octave"), null, KeyCombo.AltShift(Key.Char('n')),
+            KeyCombo.WithShift(Key.Char(';')));
+        Add("Semitone Up", "Change", KeyCombo.Plain(Key.Char('n')), () => Semitone(1), null,
+            KeyCombo.WithShift(Key.Char('.')));
+        Add("Semitone Down", "Change", KeyCombo.WithShift(Key.Char('n')), () => Semitone(-1), null,
+            KeyCombo.WithShift(Key.Char(',')));
         Add("Respell", "Change", KeyCombo.Plain(Key.Char('r')), Respell,
             "The other name for the same sound: C sharp for D flat");
         Add("Lengthen", "Change", KeyCombo.Plain(Key.Char('l')), () => Resize(1),

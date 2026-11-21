@@ -174,7 +174,7 @@ public sealed class Score
     public static Score New()
     {
         var score = new Score();
-        score.Bars.Add(new Bar { Time = new TimeSig(4, 4), Key = new KeySig(0, false), Tempo = 120 });
+        score.Bars.Add(new Bar { Time = new TimeSig(4, 4), Key = new KeySig(0, false, Paired: true), Tempo = 120 });
         score.Tracks.Add(new Track { Name = "Track 1", PartName = "Track 1", Measures = { new List<Element>() } });
         return score;
     }
@@ -201,7 +201,7 @@ public sealed class Score
         for (var i = Math.Min(bar, Bars.Count - 1); i >= 0; i--)
             if (Bars[i].Key is { } key)
                 return key;
-        return new KeySig(0, false);
+        return new KeySig(0, false, Paired: true);
     }
 
     public double TempoAt(int bar)

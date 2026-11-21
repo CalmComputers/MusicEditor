@@ -293,7 +293,7 @@ public sealed class MusicEditorTests
         ui.Press("f");
         ui.Expect("F 4");
         ui.Press("ctrl+shift+j");
-        ui.Expect("bar 1 beat 3 0%. C major, 4 4 time, tempo 120");
+        ui.Expect("bar 1 beat 3 0%. C major, eigh minor, 4 4 time, tempo 120");
         Keys(ui, "ctrl+home");
         ui.Press("right");
         ui.Expect("D 4 eighth triplet");
@@ -323,6 +323,27 @@ public sealed class MusicEditorTests
     }
 
     [Fact]
+    public void TheRightHandShapesAChordWhileTheLeftBuildsIt()
+    {
+        using var ui = Start();
+        HoldShift(ui);
+        Keys(ui, "shift+c", "shift+e");
+        ui.Press("shift+,");
+        ui.Expect("E flat 4");
+        ui.Press("shift+g");
+        ui.Expect("G 4");
+        ui.Press("shift+'");
+        ui.Expect("G 5");
+        ui.Press("shift+;");
+        ui.Expect("G 4");
+        ui.Press("shift+.");
+        ui.Expect("G sharp 4");
+        ReleaseShift(ui);
+        Keys(ui, "right", "left");
+        ui.Expect("C 4, E flat 4, G sharp 4 quarter");
+    }
+
+    [Fact]
     public void AJumpLandsExactlyWhereItWasSent()
     {
         using var ui = Start();
@@ -333,7 +354,7 @@ public sealed class MusicEditorTests
         ui.Press("enter");
         ui.Expect("Track 1 timeline bar 1, inside G 3 half, half a beat in");
         ui.Press("ctrl+shift+j");
-        ui.Expect("bar 1 beat 2 50%. C major, 4 4 time, tempo 120");
+        ui.Expect("bar 1 beat 2 50%. C major, eigh minor, 4 4 time, tempo 120");
         ui.Press("d");
         ui.Expect("Inside G 3 half. Delete it first, or add a voice for it.");
         // Left from inside goes to its start.
@@ -552,7 +573,7 @@ public sealed class MusicEditorTests
         ui.Expect("empty, 3 beats");
         Keys(ui, "ctrl+home");
         ui.Press("ctrl+shift+j");
-        ui.Expect("bar 1 beat 1 0%. C major, 4 4 time, tempo 120");
+        ui.Expect("bar 1 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
         // With the measure empty, the next stop is the end of the piece.
         ui.Press("right");
         ui.Expect("double barline");
@@ -572,6 +593,6 @@ public sealed class MusicEditorTests
         // Stopped, it is the cursor again, which has not moved.
         ui.Press("space");
         ui.Press("ctrl+shift+j");
-        ui.Expect("bar 1 beat 1 0%. C major, 4 4 time, tempo 120");
+        ui.Expect("bar 1 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
     }
 }

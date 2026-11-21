@@ -672,7 +672,7 @@ public static class MusicXml
         if (score.Bars.Count == 0)
             score.Bars.Add(new Bar());
         score.Bars[0].Time ??= new TimeSig(4, 4);
-        score.Bars[0].Key ??= new KeySig(0, false);
+        score.Bars[0].Key ??= new KeySig(0, false, Paired: true);
         score.Bars[0].Tempo ??= 120;
         score.EnsureBars(score.Bars.Count);
         foreach (var track in score.Tracks)
