@@ -344,6 +344,23 @@ public sealed class MusicEditorTests
     }
 
     [Fact]
+    public void ALetterTheChordHasGoesInAtAnotherOctave()
+    {
+        using var ui = Start();
+        HoldShift(ui);
+        ui.Press("shift+c");
+        ui.Expect("C 4");
+        ui.Press("shift+c");
+        ui.Expect("C 5");
+        // The nearest C to the C just typed is itself; then up again.
+        ui.Press("shift+c");
+        ui.Expect("C 6");
+        ReleaseShift(ui);
+        Keys(ui, "right", "left");
+        ui.Expect("C 4, C 5, C 6 quarter");
+    }
+
+    [Fact]
     public void AJumpLandsExactlyWhereItWasSent()
     {
         using var ui = Start();

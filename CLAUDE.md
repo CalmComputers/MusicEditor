@@ -124,7 +124,8 @@ heard in place of the reading.
   remembers which hold of Shift made it (the widget counts Shift's
   releases on the physical key stream): another Shift letter in the
   same hold joins it, one in a new hold starts the next chord, and a
-  plain letter goes past it. A letter is the nearest one to the note
+  plain letter goes past it. A letter the chord already has goes in
+  at the nearest octave it does not have, then on up. A letter is the nearest one to the note
   before it, as the key signature has it.
 - Digits set the grid, the length new notes get and the unit of the
   nudges: 1 a whole note, 2 a half, 4 a quarter, 8 an eighth, 6 a

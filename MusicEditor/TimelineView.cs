@@ -840,6 +840,28 @@ public sealed class TimelineView : Widget, ICommandOwner
         };
     }
 
+    /// <summary>A letter the chord already has goes in at another
+    /// octave: the nearer of the two beside it, the upper when both are
+    /// free, then on up until one is free. With none free it is left as
+    /// it is, to be refused.</summary>
+    private Pitch FreeOctave(Pitch pitch, Element chord)
+    {
+        if (!chord.Has(pitch))
+            return pitch;
+        var reference = Reference();
+        var above = pitch with { Octave = pitch.Octave + 1 };
+        var below = pitch with { Octave = pitch.Octave - 1 };
+        var first = Math.Abs(below.Diatonic - reference.Diatonic) < Math.Abs(above.Diatonic - reference.Diatonic)
+            ? below
+            : above;
+        if (!chord.Has(first) && first.Midi is >= 0 and <= 127)
+            return first;
+        for (var candidate = above; candidate.Midi <= 127; candidate = candidate with { Octave = candidate.Octave + 1 })
+            if (!chord.Has(candidate))
+                return candidate;
+        return pitch;
+    }
+
     private void TypeNote(int step, bool shifted)
     {
         var duration = CurrentDuration;
@@ -856,6 +878,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             }
         }
         var pitch = Spelling.FromLetter(step, Score.KeyAt(pos.Bar).Fifths, Reference());
+        if (Score.Lookup(Track, pos) is At.On { Element: { IsRest: false } chord })
+            pitch = FreeOctave(pitch, chord);
         _session.Remember("note");
         if (_session.InsertNote(pos, duration, pitch) is { } refusal)
         {
