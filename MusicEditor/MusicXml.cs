@@ -32,7 +32,7 @@ public sealed class Unreadable : Exception
 public static class MusicXml
 {
     private static readonly string[] TypeNames =
-        { "breve", "whole", "half", "quarter", "eighth", "16th", "32nd", "64th" };
+        { "breve", "whole", "half", "quarter", "eighth", "16th", "32nd", "64th", "128th" };
 
     private static readonly string[] StepNames = { "C", "D", "E", "F", "G", "A", "B" };
 
@@ -86,9 +86,11 @@ public static class MusicXml
                     if (b == 0 || bar.Key is not null)
                     {
                         var key = score.KeyAt(b);
-                        attributes.Add(new XElement("key",
-                            new XElement("fifths", key.Fifths),
-                            new XElement("mode", key.Minor ? "minor" : "major")));
+                        var keyXml = new XElement("key", new XElement("fifths", key.Fifths));
+                        // A key set as the pair it is has no mode to state.
+                        if (!key.Paired)
+                            keyXml.Add(new XElement("mode", key.Minor ? "minor" : "major"));
+                        attributes.Add(keyXml);
                     }
                     if (b == 0 || bar.Time is not null)
                     {
@@ -152,21 +154,16 @@ public static class MusicXml
                             measure.Add(new XElement("forward", new XElement("duration", Units(until - at))));
                         else if (at.IsZero && until == length)
                             measure.Add(RestNote(null, Units(length), track, staves, wholeMeasure: true));
-                        else
-                        {
-                            var start = at;
-                            foreach (var piece in Durations.SplitByMetre(at, until - at, time2))
-                            {
-                                measure.Add(RestNote(piece, Units(piece), track, staves, wholeMeasure: false));
-                                start += piece;
-                            }
-                        }
                         at = until;
                     }
 
-                    var elements = track.Measures[b];
+                    // For print the gaps are rests like any other, so a
+                    // tuplet left unfinished is filled out and bracketed.
+                    var elements = fill ? Filled(track.Measures[b], length, time2) : track.Measures[b];
+                    var brackets = TupletBrackets(elements);
                     foreach (var element in elements)
                     {
+                        brackets.TryGetValue(element, out var bracket);
                         if (t == 0)
                             Flush(Fraction.Min(at, element.Offset));
                         Space(element.Offset);
@@ -177,6 +174,12 @@ public static class MusicXml
                             var whole = element.Offset.IsZero && element.Duration == length;
                             var rest = RestNote(element.Written, Units(element.Duration), track, staves, whole);
                             AddTuplet(rest, element);
+                            if (bracket.Start || bracket.Stop)
+                            {
+                                var notations = new XElement("notations");
+                                AddBrackets(notations, bracket);
+                                rest.Add(notations);
+                            }
                             measure.Add(rest);
                         }
                         else
@@ -204,13 +207,16 @@ public static class MusicXml
                                 AddTuplet(xml, element);
                                 if (staves > 1)
                                     xml.Add(new XElement("staff", track.Staff));
-                                if (stops || note.Tied)
+                                var bracketed = n == 0 && (bracket.Start || bracket.Stop);
+                                if (stops || note.Tied || bracketed)
                                 {
                                     var notations = new XElement("notations");
                                     if (stops)
                                         notations.Add(new XElement("tied", new XAttribute("type", "stop")));
                                     if (note.Tied)
                                         notations.Add(new XElement("tied", new XAttribute("type", "start")));
+                                    if (bracketed)
+                                        AddBrackets(notations, bracket);
                                     xml.Add(notations);
                                 }
                                 measure.Add(xml);
@@ -270,6 +276,92 @@ public static class MusicXml
         note.Add(new XElement("type", TypeNames[1 - value]));
         for (var i = 0; i < dots; i++)
             note.Add(new XElement("dot"));
+    }
+
+    /// <summary>A measure with its empty space as rests, split as the
+    /// metre splits them. An empty measure stays empty: it is one rest.</summary>
+    private static List<Element> Filled(List<Element> elements, Fraction length, TimeSig time)
+    {
+        if (elements.Count == 0)
+            return elements;
+        var filled = new List<Element>();
+        var at = Fraction.Zero;
+        void Rest(Fraction until)
+        {
+            if (until <= at)
+                return;
+            var start = at;
+            foreach (var piece in Durations.SplitByMetre(at, until - at, time))
+            {
+                var rest = new Element { Offset = start, Duration = piece };
+                if (Durations.TryTuplet(piece, out _, out var actual, out var normal))
+                {
+                    rest.TupletActual = actual;
+                    rest.TupletNormal = normal;
+                }
+                filled.Add(rest);
+                start += piece;
+            }
+        }
+        foreach (var element in elements)
+        {
+            Rest(element.Offset);
+            filled.Add(element);
+            at = Fraction.Max(at, element.End);
+        }
+        Rest(length);
+        return filled;
+    }
+
+    /// <summary>Where each tuplet in a measure starts and stops: a run
+    /// of tuplet notes, one straight after another, is over when it is
+    /// back on the plain grid, or when something else follows.</summary>
+    private static Dictionary<Element, (bool Start, bool Stop)> TupletBrackets(List<Element> elements)
+    {
+        var marks = new Dictionary<Element, (bool Start, bool Stop)>();
+        Element? last = null;
+        var begun = Fraction.Zero;
+        void Close()
+        {
+            if (last is not null)
+                marks[last] = (marks[last].Start, true);
+            last = null;
+        }
+        foreach (var element in elements)
+        {
+            if (!element.IsTuplet)
+            {
+                Close();
+                continue;
+            }
+            if (last is not null && (last.End != element.Offset || last.TupletActual != element.TupletActual
+                || last.TupletNormal != element.TupletNormal))
+                Close();
+            if (last is null)
+            {
+                begun = element.Offset;
+                marks[element] = (true, false);
+            }
+            else
+                marks[element] = (false, false);
+            last = element;
+            var span = element.End - begun;
+            var den = span.Den;
+            while (den % 2 == 0)
+                den /= 2;
+            if (den == 1)
+                Close();
+        }
+        Close();
+        return marks;
+    }
+
+    private static void AddBrackets(XElement notations, (bool Start, bool Stop) bracket)
+    {
+        if (bracket.Start)
+            notations.Add(new XElement("tuplet", new XAttribute("type", "start")));
+        if (bracket.Stop)
+            notations.Add(new XElement("tuplet", new XAttribute("type", "stop")));
     }
 
     private static void AddTuplet(XElement note, Element element)
@@ -420,7 +512,8 @@ public static class MusicXml
                                 if (partIndex == 0 && child.Element("key") is { } key
                                     && ParseInt(key.Element("fifths")?.Value) is { } fifths)
                                 {
-                                    var sig = new KeySig(Math.Clamp(fifths, -7, 7), key.Element("mode")?.Value == "minor");
+                                    var sig = new KeySig(Math.Clamp(fifths, -7, 7), key.Element("mode")?.Value == "minor",
+                                        Paired: key.Element("mode") is null);
                                     if (barIndex == 0 || score.KeyAt(barIndex) != sig)
                                         bar.Key = sig;
                                 }

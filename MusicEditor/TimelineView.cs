@@ -17,9 +17,13 @@ namespace Lightspeed.MusicEditor;
 ///
 /// Writing. A letter puts that note in at the cursor, for the current
 /// duration, and moves on; Shift with a letter puts it in and stays, so
-/// more letters build a chord. A digit sets the duration (5 is a quarter,
-/// 4 an eighth, 6 a half, as MuseScore has them), period dots it, 0 puts
-/// in a rest. A note goes in beside what is there and never over it.
+/// more letters build a chord. A digit sets the grid, the length new
+/// notes get: 1 a whole note, 2 a half, 4 a quarter, 8 an eighth, 6 a
+/// 16th, 3 a 32nd, as REAPER has them, then 5 a 64th, 7 a 128th, 9 a
+/// double whole. Dash and Equals step it shorter and longer within its
+/// type; with Shift they change the type: plain, dotted, triplet. Period
+/// dots it, Backspace asks for any length, 0 puts in a rest. A note goes
+/// in beside what is there and never over it.
 ///
 /// Changing. Control with Up and Down change the note just typed, or the
 /// one under the cursor, by whatever the ring is set to (Control with
@@ -35,9 +39,14 @@ public sealed class TimelineView : Widget, ICommandOwner
     private ListItem _item = new("");
     private int _saidBar = -1;
 
-    // The duration new notes get: a note value, and whether it is dotted.
+    // The grid, the length new notes get: a note value and its type, or
+    // a length typed that is neither.
+    private enum GridType { Plain, Dotted, Triplet }
+    private static readonly string[] GridTypeNames = { "plain", "dotted", "triplet" };
+    private const string DigitValues = "912486357"; // by value, 1 down to -7
     private int _value = -2;
-    private bool _dotted;
+    private GridType _type;
+    private Fraction? _custom;
 
     // A chord being built with Shift: where it is, how long, and which
     // hold of Shift made it.
@@ -73,6 +82,7 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     public Action? TogglePlay { get; init; }
     public Action? Jump { get; init; }
+    public Action? AskGrid { get; init; }
 
     /// <summary>Raised after the score changes, at drain time.</summary>
     public Action? ScoreChanged { get; init; }
@@ -80,8 +90,51 @@ public sealed class TimelineView : Widget, ICommandOwner
     protected override Srui.Element? CurrentItem => _item;
 
     /// <summary>The length new notes get, and what a grid unit is.</summary>
-    public Fraction CurrentDuration =>
-        _dotted ? Durations.Value(_value) * new Fraction(3, 2) : Durations.Value(_value);
+    public Fraction CurrentDuration => _custom ?? Durations.Value(_value) * _type switch
+    {
+        GridType.Dotted => new Fraction(3, 2),
+        GridType.Triplet => new Fraction(2, 3),
+        _ => Fraction.One,
+    };
+
+    /// <summary>The grid as it is typed: "1/8".</summary>
+    public string GridText => $"{CurrentDuration.Num}/{CurrentDuration.Den}";
+
+    /// <summary>Sets the grid to any length that can be written: one
+    /// note, a tuplet's note, or notes tied. Returns null, or why not.</summary>
+    public string? SetGrid(Fraction length)
+    {
+        var odd = length.Den;
+        while (odd % 2 == 0)
+            odd /= 2;
+        if (length <= Fraction.Zero || length > new Fraction(4) || length.Den > 1024
+            || (odd != 1 && !Durations.TryTuplet(length, out _, out _, out _)))
+            return "That length can't be written";
+        _custom = null;
+        for (var value = 1; value >= Durations.Shortest; value--)
+            foreach (var type in new[] { GridType.Plain, GridType.Dotted, GridType.Triplet })
+            {
+                (_value, _type) = (value, type);
+                if (CurrentDuration == length)
+                    return null;
+            }
+        (_value, _type) = (NearestValue(length), GridType.Plain);
+        _custom = length;
+        return null;
+    }
+
+    /// <summary>What the grid is, said.</summary>
+    public string GridName => Durations.IsOneNote(CurrentDuration)
+        ? Words.Duration(CurrentDuration, Names)
+        : Words.Beats(CurrentDuration, Score.TimeAt(_session.Pos.Bar));
+
+    private static int NearestValue(Fraction length)
+    {
+        for (var value = 1; value >= Durations.Shortest; value--)
+            if (Durations.Value(value) <= length)
+                return value;
+        return Durations.Shortest;
+    }
 
     private Score Score => _session.Score;
     private Track Track => _session.Track;
@@ -284,6 +337,15 @@ public sealed class TimelineView : Widget, ICommandOwner
         Add("Rest", "Insert", KeyCombo.Plain(Key.Char('0')), InsertRest);
         Add("Dotted", "Insert", KeyCombo.Plain(Key.Char('.')), ToggleDot,
             "Whether new notes are dotted");
+        Add("Longer Grid", "Insert", KeyCombo.Plain(Key.Char('=')), () => StepGrid(1),
+            "The next note value up, of the same type: dotted eighth to dotted quarter");
+        Add("Shorter Grid", "Insert", KeyCombo.Plain(Key.Char('-')), () => StepGrid(-1),
+            "The next note value down, of the same type");
+        Add("Next Grid Type", "Insert", KeyCombo.WithShift(Key.Char('=')), () => TurnGridType(1),
+            "Plain, dotted, triplet");
+        Add("Previous Grid Type", "Insert", KeyCombo.WithShift(Key.Char('-')), () => TurnGridType(-1));
+        Add("Grid Length", "Insert", KeyCombo.Plain(Key.Backspace), () => Post(() => AskGrid?.Invoke()),
+            "Any length, typed as a fraction of a whole note: 1/8, or 1/12 for a triplet eighth");
         Add("Play Or Stop", "Play", KeyCombo.Plain(Key.Space), () => Post(() => TogglePlay?.Invoke()),
             "Plays from the cursor");
     }
@@ -294,11 +356,11 @@ public sealed class TimelineView : Widget, ICommandOwner
             return true;
         if (!combo.Ctrl && !combo.Alt)
         {
-            if (combo.Key.IsChar(out var c) && ((c >= 'a' && c <= 'g') || (c >= '1' && c <= '8')))
+            if (combo.Key.IsChar(out var c) && ((c >= 'a' && c <= 'g') || (c >= '1' && c <= '9')))
                 return true;
             if (!combo.Shift && (combo.Key == Key.Up || combo.Key == Key.Down || combo.Key == Key.Left
                 || combo.Key == Key.Right || combo.Key == Key.Home || combo.Key == Key.End
-                || combo.Key == Key.Delete || combo.Key == Key.Backspace))
+                || combo.Key == Key.Delete))
                 return true;
         }
         if (combo.Ctrl && !combo.Alt && !combo.Shift && (combo.Key == Key.Home || combo.Key == Key.End
@@ -317,10 +379,10 @@ public sealed class TimelineView : Widget, ICommandOwner
         if (Commands.TryHandle(input))
             return true;
         // Shift with a digit: the duration of the note that is there.
-        for (var digit = 1; digit <= 8; digit++)
+        for (var digit = 1; digit <= 9; digit++)
             if (input.Is(KeyCombo.WithShift(Key.Char((char)('0' + digit)))))
             {
-                SetWritten(digit - 7);
+                SetWritten(1 - DigitValues.IndexOf((char)('0' + digit)));
                 return true;
             }
         if (input.Is(KeyCombo.WithShift(Key.PageDown)))
@@ -380,11 +442,12 @@ public sealed class TimelineView : Widget, ICommandOwner
                         TypeNote((lower - 'a' + 5) % 7, shifted);
                         return true;
                     }
-                    if (c >= '1' && c <= '8')
+                    if (c >= '1' && c <= '9')
                     {
-                        _value = c - '0' - 7;
-                        _dotted = false;
-                        Say(Words.Duration(CurrentDuration, Names));
+                        _value = 1 - DigitValues.IndexOf(c);
+                        _type = GridType.Plain;
+                        _custom = null;
+                        Say(GridName);
                         return true;
                     }
                     return false;
@@ -415,9 +478,6 @@ public sealed class TimelineView : Widget, ICommandOwner
                 return true;
             case InputKind.DeleteForward:
                 Delete();
-                return true;
-            case InputKind.DeleteBackward:
-                Backspace();
                 return true;
             case InputKind.Undo:
                 UndoRedo(undo: true);
@@ -626,8 +686,6 @@ public sealed class TimelineView : Widget, ICommandOwner
             start = new Pos(_session.Pos.Bar, element.Offset);
             span = element.Duration;
         }
-        if (taken.Any(t => t.Element.IsTuplet))
-            return null;
         var origin = Score.Absolute(start);
         var notes = new List<ClipNote>();
         var used = new HashSet<Element>();
@@ -837,8 +895,42 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     private void ToggleDot()
     {
-        _dotted = !_dotted;
-        Say(Words.Duration(CurrentDuration, Names));
+        _custom = null;
+        _type = _type == GridType.Dotted ? GridType.Plain : GridType.Dotted;
+        Say(GridName);
+    }
+
+    /// <summary>The grid a note value up or down, keeping its type. A
+    /// typed length that has no type doubles or halves.</summary>
+    private void StepGrid(int direction)
+    {
+        if (_custom is { } custom)
+        {
+            var stepped = direction > 0 ? custom * 2 : custom * new Fraction(1, 2);
+            if (SetGrid(stepped) is not null)
+            {
+                Say(direction > 0 ? "Longest" : "Shortest");
+                return;
+            }
+        }
+        else
+        {
+            var value = _value + direction;
+            if (value > 1 || value < Durations.Shortest)
+            {
+                Say(direction > 0 ? "Longest" : "Shortest");
+                return;
+            }
+            _value = value;
+        }
+        Say(GridName);
+    }
+
+    private void TurnGridType(int direction)
+    {
+        _custom = null;
+        _type = (GridType)(((int)_type + direction + 3) % 3);
+        Say(_type == GridType.Plain ? $"plain, {GridName}" : GridName);
     }
 
     private void Delete()
@@ -890,29 +982,6 @@ public sealed class TimelineView : Widget, ICommandOwner
         _pending = false;
         _entered = null;
         Refresh();
-        Edited();
-    }
-
-    /// <summary>Takes out what ends at the cursor and goes back to where
-    /// it started; with nothing there, only goes back.</summary>
-    private void Backspace()
-    {
-        var pos = _session.Pos;
-        if (pos.Bar >= Score.Bars.Count && pos.Bar > 0)
-            pos = new Pos(pos.Bar - 1, Score.BarLength(pos.Bar - 1));
-        var before = pos.Bar < Score.Bars.Count
-            ? Track.Measures[pos.Bar].FirstOrDefault(e => e.End == pos.Offset)
-            : null;
-        if (before is null)
-        {
-            MoveStop(-1);
-            return;
-        }
-        _session.Remember("delete");
-        _session.RemoveElement(pos.Bar, before);
-        Leave();
-        _session.Pos = new Pos(pos.Bar, before.Offset);
-        Refresh(landing: true);
         Edited();
     }
 
@@ -1082,22 +1151,14 @@ public sealed class TimelineView : Widget, ICommandOwner
     {
         if (Target(rests: true) is not { } target)
         {
-            _value = Math.Clamp(_value + direction, -6, 1);
-            _dotted = false;
-            Say(Words.Duration(CurrentDuration, Names));
+            StepGrid(direction);
             return;
         }
         var chain = Score.Chain(Track, target.Bar, target.Element);
         var length = Score.Length(chain);
         // The plain value it is, or the largest it holds, then one step.
-        var value = -6;
-        for (var v = 1; v >= -6; v--)
-            if (Durations.Value(v) <= length)
-            {
-                value = v;
-                break;
-            }
-        var stepped = Math.Clamp(value + direction, -6, 1);
+        var value = NearestValue(length);
+        var stepped = Math.Clamp(value + direction, Durations.Shortest, 1);
         if (Durations.Value(stepped) == length)
         {
             Say(direction > 0 ? "Longest" : "Shortest");
@@ -1145,7 +1206,7 @@ public sealed class TimelineView : Widget, ICommandOwner
             _session.Pos = start;
         _pending = false;
         Refresh();
-        Say(Durations.IsWritable(length)
+        Say(Durations.IsOneNote(length)
             ? Words.Duration(length, Names)
             : Words.Beats(length, Score.TimeAt(start.Bar)));
         Edited();

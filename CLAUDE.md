@@ -126,10 +126,20 @@ heard in place of the reading.
   same hold joins it, one in a new hold starts the next chord, and a
   plain letter goes past it. A letter is the nearest one to the note
   before it, as the key signature has it.
-- Digits set the duration, as MuseScore has them (5 a quarter, 4 an
-  eighth, 6 a half, 7 a whole, down to 1 a 64th, 8 a breve); period
-  dots it; 0 puts in a rest. Shift with a digit changes the note that
-  is there. The current duration is also the grid unit.
+- Digits set the grid, the length new notes get and the unit of the
+  nudges: 1 a whole note, 2 a half, 4 a quarter, 8 an eighth, 6 a
+  16th, 3 a 32nd, as REAPER has them, then 5 a 64th, 7 a 128th, 9 a
+  double whole. Shift with a digit changes the note that is there.
+  Equals and Dash step the grid a note value longer and shorter
+  within its type (dotted eighth to dotted quarter); with Shift they
+  turn the type: plain, dotted, triplet. Period dots it. Backspace
+  asks for any length as a fraction of a whole note ("1/8", "1 12");
+  0 puts in a rest.
+- A tuplet is nothing but its length: a twelfth is a triplet eighth.
+  `Durations.TryTuplet` reads the tuplet off the odd part of the
+  length (3 in 2, 5 in 4, 7 in 4), and whatever makes an element
+  (`Score.Place`) sets its ratio from that, so tuplets are typed,
+  moved, resized, and copied as any note is.
 - The changes act on the note just typed while the cursor has not
   moved since, otherwise on what the cursor is on, or the one note
   picked in it. Control+Up and Control+Down change it by what the
@@ -159,8 +169,8 @@ heard in place of the reading.
 - A note moved or pasted onto a chord that starts at the same place
   and lasts the same time joins it (`Score.PlaceOrJoin`); onto notes
   of another length it is refused.
-- Delete takes what is under the cursor and leaves empty space;
-  Backspace takes what ends at the cursor and goes back. Control+Z
+- Delete takes what is under the cursor and leaves empty space.
+  Control+Z
   and Control+Y. Space plays from the cursor, and stops.
 
 All of these but the letters and digits are commands of the widget
@@ -171,7 +181,9 @@ lane and keeps the time.
 
 The program's own commands: New, Open, Save, Save As, Export PDF, Play
 From Start, New Track, New Voice, Rename Track, Delete Track,
-Instrument, a Key command for each of the thirty keys, Time commands
+Instrument, a Key command for each of the fifteen signatures (the
+major and minor that share one are one command, said as the pair:
+`KeySig.Paired`; a file that states a mode keeps it), Time commands
 for the common signatures and Time Signature for any, Tempo, and a
 Clef command for each clef. Key, time, and tempo go on the measure
 the cursor is in; a time signature that would cut notes off is
@@ -185,8 +197,10 @@ and chord flag); writing works them out again. Each staff and voice
 of a part with notes in it becomes a track. What is not modelled -
 dynamics, text, chord symbols, barlines, layout, grace notes - is
 kept as XML by part, measure, and offset (`Score.Passengers`) and
-written back where it was. Tuplets are read and kept (an element's
-ratio) but cannot yet be typed or retimed. A compressed `.mxl` is
+written back where it was. Tuplets are written with their brackets,
+worked out from where a run of them is back on the plain grid
+(`TupletBrackets`); for print the rests that fill a gap finish an
+unfinished tuplet. A compressed `.mxl` is
 read; it is saved as plain `.musicxml`.
 
 Empty space is written as a `forward` element, so a saved file reads

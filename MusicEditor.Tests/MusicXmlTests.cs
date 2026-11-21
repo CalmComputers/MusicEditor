@@ -47,6 +47,26 @@ public sealed class MusicXmlTests
     }
 
     [Fact]
+    public void TupletsAreBracketedAndFilledOutInPrint()
+    {
+        var score = Score.New();
+        var track = score.Tracks[0];
+        var twelfth = new Fraction(1, 12);
+        // A whole triplet on beat 1; on beat 2, only its first note.
+        for (var i = 0; i < 4; i++)
+            score.Place(track, new Pos(0, twelfth * i), twelfth, new[] { new Pitch(i, 0, 4) });
+        // A quintuplet 16th on beat 4.
+        score.Place(track, new Pos(0, new Fraction(3, 4)), new Fraction(1, 20), new[] { new Pitch(4, 0, 4) });
+        var file = MusicXml.Write(score);
+        Assert.Equal(Shape(score), Shape(MusicXml.Read(file)));
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(file, "<tuplet type=\"start\"").Count);
+        var print = MusicXml.Read(MusicXml.Write(score, fillGaps: true));
+        Assert.Equal("0:C 4 eighth triplet 1/12:D 4 eighth triplet 1/6:E 4 eighth triplet 1/4:F 4 eighth triplet "
+            + "1/3:quarter triplet rest 1/2:quarter rest 3/4:G 4 16th, 5 in 4 4/5:quarter, 5 in 4 rest",
+            string.Join(" ", print.Tracks[0].Measures[0].Select(e => $"{e.Offset}:{Words.Element(e, Names.American)}")));
+    }
+
+    [Fact]
     public void EmptySpaceIsAForwardInAFileAndRestsInPrint()
     {
         var score = Sample();
@@ -113,7 +133,7 @@ public sealed class MusicXmlTests
             "Piano, staff 1 [0/1/1 Treble 0]: 0:C 5 quarter | 0:B flat 4 eighth triplet 1/12:eigh 4 eighth triplet "
             + "1/6:G 4 eighth triplet 1/2:quarter rest\n"
             + "Piano, staff 2 [0/2/5 Bass 0]:  | 0:F 2, C 3 dotted half\n"
-            + "F major, 3 4 time, tempo 120 1/4 |  ",
+            + "F major, D minor, 3 4 time, tempo 120 1/4 |  ",
             Shape(score));
     }
 

@@ -136,6 +136,7 @@ public static class MusicEditorProgram
                 TogglePlay = () => TogglePlay(fromStart: false),
                 Playhead = () => _playback.Playhead(_session.Score),
                 Jump = AskJump,
+                AskGrid = AskGrid,
                 ScoreChanged = OnScoreChanged,
             };
             _tracks = new ListBox(_app, "Tracks", TrackNames());
@@ -436,6 +437,23 @@ public static class MusicEditorProgram
             });
         }
 
+        /// <summary>The grid, typed as a fraction of a whole note: two
+        /// numbers with anything between them, or one for one over it.</summary>
+        private void AskGrid() => Ask(_timeline.GridText, text =>
+        {
+            var numbers = text.Split(new[] { ' ', '/', ':', ',', '.', '-' }, StringSplitOptions.RemoveEmptyEntries);
+            if (numbers.Length is < 1 or > 2 || numbers.Any(n => n.Length > 4 || !n.All(char.IsAsciiDigit)))
+                return "Type a length as a fraction of a whole note, like 1/8";
+            var top = numbers.Length == 2 ? long.Parse(numbers[0]) : 1;
+            var bottom = long.Parse(numbers[^1]);
+            if (top == 0 || bottom == 0)
+                return "Type a length as a fraction of a whole note, like 1/8";
+            if (_timeline.SetGrid(new Fraction(top, bottom)) is { } problem)
+                return problem;
+            _app.Announce(_timeline.GridName);
+            return null;
+        });
+
         /// <summary>A decimal as an exact fraction: 2.5 is 5 over 2.</summary>
         private static Fraction? ParseDecimal(string text)
         {
@@ -660,8 +678,9 @@ public static class MusicEditorProgram
             for (var fifths = -7; fifths <= 7; fifths++)
             {
                 var f = fifths;
-                Add($"Key {MajorKeyNames[f + 7]} Major", "Key", null, () => SetKey(new KeySig(f, false)));
-                Add($"Key {MinorKeyNames[f + 7]} Minor", "Key", null, () => SetKey(new KeySig(f, true)));
+                // One command for the pair that shares a signature.
+                Add($"Key {MajorKeyNames[f + 7]} Major, {MinorKeyNames[f + 7]} Minor", "Key", null,
+                    () => SetKey(new KeySig(f, false, Paired: true)));
             }
             foreach (var (beats, unit) in CommonTimes)
                 Add($"Time {beats} {unit}", "Time", null, () => SetTime(new TimeSig(beats, unit)));

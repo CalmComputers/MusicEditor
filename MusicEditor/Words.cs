@@ -103,10 +103,10 @@ public static class Words
     private static readonly string[] Letters = { "C", "D", "E", "F", "G", "eigh", "B" };
 
     private static readonly string[] American =
-        { "double whole", "whole", "half", "quarter", "eighth", "16th", "32nd", "64th" };
+        { "double whole", "whole", "half", "quarter", "eighth", "16th", "32nd", "64th", "128th" };
 
     private static readonly string[] British =
-        { "breve", "semibreve", "minim", "crotchet", "quaver", "semiquaver", "demisemiquaver", "hemidemisemiquaver" };
+        { "breve", "semibreve", "minim", "crotchet", "quaver", "semiquaver", "demisemiquaver", "hemidemisemiquaver", "128th" };
 
     private static readonly string[] MajorKeys =
         { "C flat", "G flat", "D flat", "eigh flat", "E flat", "B flat", "F", "C", "G", "D", "eigh", "E", "B", "F sharp", "C sharp" };
@@ -130,11 +130,16 @@ public static class Words
     }
 
     /// <summary>A note value by name: "dotted quarter". A length no one
-    /// value writes is said as a fraction of a whole note.</summary>
+    /// value writes is said as a fraction of a whole note; a tuplet's
+    /// note, as its value and the tuplet: "eighth triplet".</summary>
     public static string Duration(Fraction written, Names names)
     {
         if (!Durations.TryWritten(written, out var value, out var dots))
+        {
+            if (Durations.TryTuplet(written, out var inside, out var actual, out var normal))
+                return Duration(inside, names) + Tuplet(actual, normal);
             return $"{written.Num} over {written.Den}";
+        }
         var name = (names == Names.British ? British : American)[1 - value];
         return dots switch
         {
@@ -150,9 +155,7 @@ public static class Words
     {
         var duration = Duration(element.Written, names);
         if (element.IsTuplet)
-            duration += element.TupletActual == 3 && element.TupletNormal == 2
-                ? " triplet"
-                : $", {element.TupletActual} in {element.TupletNormal}";
+            duration += Tuplet(element.TupletActual, element.TupletNormal);
         if (element.IsRest)
             return duration + " rest";
         var text = string.Join(", ", element.Notes.Select(n => PitchName(n.Pitch))) + " " + duration;
@@ -160,6 +163,9 @@ public static class Words
             text += " tied";
         return text;
     }
+
+    private static string Tuplet(int actual, int normal) =>
+        actual == 3 && normal == 2 ? " triplet" : $", {actual} in {normal}";
 
     /// <summary>A length in beats: "2 beats", "half a beat", "1 and a
     /// half beats".</summary>
@@ -212,6 +218,7 @@ public static class Words
         $"bar {bar + 1} {Beat(offset, time, percent: true)}";
 
     public static string Key(KeySig key) =>
+        key.Paired ? $"{MajorKeys[key.Fifths + 7]} major, {MinorKeys[key.Fifths + 7]} minor" :
         key.Minor ? MinorKeys[key.Fifths + 7] + " minor" : MajorKeys[key.Fifths + 7] + " major";
 
     public static string Time(TimeSig time) => $"{time.Beats} {time.Unit} time";

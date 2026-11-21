@@ -134,7 +134,7 @@ public sealed class MusicEditorTests
     {
         using var ui = Start();
         HoldShift(ui);
-        Keys(ui, "shift+c", "6", "shift+e");
+        Keys(ui, "shift+c", "2", "shift+e");
         ReleaseShift(ui);
         ui.Press("g");
         Keys(ui, "left", "left");
@@ -224,14 +224,14 @@ public sealed class MusicEditorTests
         Keys(ui, "c", "left", "e");
         // The same length joins the chord.
         ui.Expect("E 4");
-        Keys(ui, "left", "6");
+        Keys(ui, "left", "2");
         ui.Expect("half");
         ui.Press("g");
         ui.Expect("Can't put a half note on a quarter note. Delete it first, or add a voice for it.");
         ui.Press("left");
         ui.Expect("left, C 4, E 4 quarter");
         // A half before a quarter that is in its way.
-        Keys(ui, "delete", "5", "right");
+        Keys(ui, "delete", "4", "right");
         ui.Press("left");
         Keys(ui, "ctrl+z");
         ui.Expect("Undid delete", "bar 1, C 4, E 4 quarter");
@@ -250,16 +250,83 @@ public sealed class MusicEditorTests
         ui.Press("delete");
         ui.Expect("empty, 1 beat");
         // A note onto part of a rest leaves the rest shorter.
-        Keys(ui, "ctrl+end", "6", "0", "left", "5", "d", "left");
+        Keys(ui, "ctrl+end", "2", "0", "left", "4", "d", "left");
         ui.Press("right");
         ui.Expect("quarter rest");
+    }
+
+    [Fact]
+    public void TheGridStepsWithinItsTypeAndChangesType()
+    {
+        using var ui = Start();
+        ui.Press("8");
+        ui.Expect("eighth");
+        ui.Press(".");
+        ui.Expect("dotted eighth");
+        ui.Press("=");
+        ui.Expect("dotted quarter");
+        ui.Press("-");
+        ui.Expect("dotted eighth");
+        ui.Press("shift+=");
+        ui.Expect("eighth triplet");
+        ui.Press("=");
+        ui.Expect("quarter triplet");
+        ui.Press("shift+=");
+        ui.Expect("plain, quarter");
+        ui.Press("shift+-");
+        ui.Expect("quarter triplet");
+        Keys(ui, "6");
+        ui.Expect("16th");
+        Keys(ui, "3");
+        ui.Expect("32nd");
+        Keys(ui, "9", "=");
+        ui.Expect("Longest");
+    }
+
+    [Fact]
+    public void TripletsAreTypedAndTheBeatComesOutWhole()
+    {
+        using var ui = Start();
+        Keys(ui, "8", "shift+-", "c", "d", "e");
+        ui.Press("4");
+        ui.Expect("quarter");
+        ui.Press("f");
+        ui.Expect("F 4");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("bar 1 beat 3 0%. C major, 4 4 time, tempo 120");
+        Keys(ui, "ctrl+home");
+        ui.Press("right");
+        ui.Expect("D 4 eighth triplet");
+        // A triplet moves and resizes as any note does.
+        ui.Press("shift+4");
+        ui.Expect("No room: E 4 eighth triplet is in the way");
+    }
+
+    [Fact]
+    public void BackspaceAsksForAnyGridLength()
+    {
+        using var ui = Start();
+        ui.Press("backspace");
+        ui.Expect("edit selected 1/4");
+        ui.Type("1 12");
+        ui.Press("enter");
+        ui.Expect("eighth triplet", "Track 1 timeline bar 1, empty, 4 beats");
+        ui.Press("backspace");
+        ui.Expect("edit selected 1/12");
+        ui.Type("3/16");
+        ui.Press("enter");
+        ui.Expect("dotted eighth", "Track 1 timeline bar 1, empty, 4 beats");
+        ui.Press("backspace");
+        ui.Type("1/9");
+        ui.Press("enter");
+        ui.Expect("That length can't be written");
     }
 
     [Fact]
     public void AJumpLandsExactlyWhereItWasSent()
     {
         using var ui = Start();
-        Keys(ui, "c", "6", "g");
+        Keys(ui, "c", "2", "g");
         ui.Press("ctrl+j");
         ui.Expect("edit selected 1.4");
         ui.Type("1 2.5");
@@ -283,7 +350,7 @@ public sealed class MusicEditorTests
     public void PageKeysMoveAMeasureAndKeepTheBeat()
     {
         using var ui = Start();
-        Keys(ui, "7", "c", "5", "d", "e");
+        Keys(ui, "1", "c", "4", "d", "e");
         Keys(ui, "ctrl+home", "right");
         ui.Expect("bar 2, D 4 quarter");
         ui.Press("right");
@@ -309,7 +376,7 @@ public sealed class MusicEditorTests
         ui.Expect("quarter");
         ui.Press("p");
         ui.Expect("beat 2");
-        ui.Press("shift+6");
+        ui.Press("shift+2");
         ui.Expect("half");
         // To the last beat, a half note crosses the barline, tied.
         Keys(ui, "p", "p");
@@ -452,7 +519,7 @@ public sealed class MusicEditorTests
         ui.Press("left");
         ui.Expect("C 4, D 4 quarter");
         // Onto a note of another length it does not go, and nothing changes.
-        Keys(ui, "ctrl+end", "6", "g", "left");
+        Keys(ui, "ctrl+end", "2", "g", "left");
         ui.Press("ctrl+v");
         ui.Expect("No room: G 4 half is in the way");
     }
@@ -467,7 +534,7 @@ public sealed class MusicEditorTests
         ui.Press("left");
         ui.Expect("left, C 4, D 4 quarter");
         // A half note cannot share a start with them.
-        Keys(ui, "end", "6", "e", "left", "5");
+        Keys(ui, "end", "2", "e", "left", "4");
         ui.Press("shift+p");
         ui.Expect("No room: C 4, D 4 quarter is in the way");
     }

@@ -78,7 +78,7 @@ public readonly record struct TimeSig(int Beats, int Unit)
 
 /// <summary>A key signature: sharps counted up (flats down) the circle of
 /// fifths from C, and whether it is the minor key of that signature.</summary>
-public readonly record struct KeySig(int Fifths, bool Minor);
+public readonly record struct KeySig(int Fifths, bool Minor, bool Paired = false);
 
 /// <summary>What changes at the start of a measure, for every track: null
 /// means it carries on from before. <see cref="Length"/> is a measure's
@@ -457,7 +457,7 @@ public sealed class Score
     private static void AddPieces(List<Element> measure, Fraction start, Fraction length, TimeSig time,
         IReadOnlyList<Pitch> pitches, bool tiedWithin, bool tiedAtEnd, List<(int, Element)>? made, int bar)
     {
-        var pieces = Durations.IsWritable(length) && pitches.Count > 0
+        var pieces = Durations.IsOneNote(length) && pitches.Count > 0
             ? new List<Fraction> { length }
             : Durations.SplitByMetre(start, length, time);
         var at = start;
@@ -470,6 +470,11 @@ public sealed class Score
                 Duration = pieces[i],
                 Notes = pitches.Select(p => new Note { Pitch = p, Tied = tied }).ToList(),
             };
+            if (Durations.TryTuplet(pieces[i], out _, out var actual, out var normal))
+            {
+                element.TupletActual = actual;
+                element.TupletNormal = normal;
+            }
             element.Sort();
             measure.Add(element);
             made?.Add((bar, element));
@@ -484,8 +489,6 @@ public sealed class Score
     public string? Retime(Track track, List<(int Bar, Element Element)> chain, Pos start, Fraction duration,
         List<(int Bar, Element Element)>? made = null)
     {
-        if (chain.Any(c => c.Element.IsTuplet))
-            return "Tuplets can't be moved or resized yet";
         if (duration <= Fraction.Zero)
             return "Can't be shorter";
         var before = track.Measures.Select(m => m.Select(e => e.Clone()).ToList()).ToList();
@@ -539,18 +542,76 @@ public sealed class Score
 public static class Durations
 {
     /// <summary>Whether one note can write this length: a value from a
-    /// breve to a 64th, with up to two dots.</summary>
+    /// breve to a 128th, with up to two dots.</summary>
     public static bool IsWritable(Fraction length) => TryWritten(length, out _, out _);
 
     /// <summary>The value and dots that write a length. Value is a power
-    /// of two: 1 is a breve, 0 a whole note, -1 a half, down to -6.</summary>
+    /// of two: 1 is a breve, 0 a whole note, -1 a half, down to -7.</summary>
+    public const int Shortest = -7;
+
+    /// <summary>A length that is one note of a tuplet: a third of a
+    /// quarter is an eighth, three in the time of two. The odd part of
+    /// the length says which tuplet: 3 in 2, 5 in 4, 7 in 4.</summary>
+    public static bool TryTuplet(Fraction length, out Fraction written, out int actual, out int normal)
+    {
+        written = length;
+        actual = normal = 1;
+        var odd = length.Den;
+        while (odd % 2 == 0)
+            odd /= 2;
+        if (odd != 3 && odd != 5 && odd != 7)
+            return false;
+        var candidate = length * new Fraction(odd, odd == 3 ? 2 : 4);
+        if (!IsWritable(candidate))
+            return false;
+        written = candidate;
+        actual = (int)odd;
+        normal = odd == 3 ? 2 : 4;
+        return true;
+    }
+
+    /// <summary>Whether one note writes this length, plainly or in a tuplet.</summary>
+    public static bool IsOneNote(Fraction length) => IsWritable(length) || TryTuplet(length, out _, out _, out _);
+
+    private static bool IsBinary(Fraction x)
+    {
+        var den = x.Den;
+        while (den % 2 == 0)
+            den /= 2;
+        return den == 1;
+    }
+
+    /// <summary>The next piece of a split that is off the plain grid, or
+    /// ends off it: a tuplet's note. Zero when plain values will do.</summary>
+    private static Fraction TupletPiece(Fraction at, Fraction left, Fraction beat)
+    {
+        if (IsBinary(at))
+            return !IsBinary(left) && TryTuplet(left, out _, out _, out _) ? left : Fraction.Zero;
+        // Inside a tuplet: up to the end of the beat, in one note if one
+        // will do, else the largest of the tuplet's notes that starts here.
+        var limit = Fraction.Min(left, beat * ((at / beat).Floor + 1) - at);
+        if (TryTuplet(limit, out _, out _, out _))
+            return limit;
+        var odd = at.Den;
+        while (odd % 2 == 0)
+            odd /= 2;
+        if (odd == 3 || odd == 5 || odd == 7)
+            for (var value = 1; value >= Shortest; value--)
+            {
+                var t = Value(value) * new Fraction(odd == 3 ? 2 : 4, odd);
+                if (t <= limit && (at / t).IsWhole)
+                    return t;
+            }
+        return limit;
+    }
+
     public static bool TryWritten(Fraction length, out int value, out int dots)
     {
         for (dots = 0; dots <= 2; dots++)
         {
             // length = base * (2 - 1/2^dots) = base * (2^(dots+1) - 1) / 2^dots
             var plain = length * new Fraction(1L << dots, (1L << (dots + 1)) - 1);
-            for (value = 1; value >= -6; value--)
+            for (value = 1; value >= Shortest; value--)
                 if (plain == Value(value))
                     return true;
         }
@@ -578,7 +639,9 @@ public static class Durations
             var left = end - at;
             Fraction piece;
             var onBeat = (at / beat).IsWhole;
-            if (time.IsCompound && onBeat && left >= beat)
+            if (TupletPiece(at, left, beat) is { IsZero: false } tuplet)
+                piece = tuplet;
+            else if (time.IsCompound && onBeat && left >= beat)
             {
                 // Whole beats of compound time: one, or two together.
                 var onPair = (at / (beat * 2)).IsWhole;
@@ -592,7 +655,7 @@ public static class Durations
                 if (time.IsCompound)
                     limit = Fraction.Min(limit, beat * ((at / beat).Floor + 1) - at);
                 piece = Fraction.Zero;
-                for (var value = 1; value >= -6; value--)
+                for (var value = 1; value >= Shortest; value--)
                 {
                     var v = Value(value);
                     if (v <= limit && (at / v).IsWhole)
