@@ -106,7 +106,9 @@ cursor rewrites the item, and what the key says (the note's name) is
 heard in place of the reading.
 
 - Left and Right go to the next note or rest, passing over empty
-  space, and Right from the last goes to the double barline. Empty
+  space. The one exception is the space after the last thing in the
+  track, which is a stop of its own between that thing and the double
+  barline: it is where the piece carries on. Other empty
   space is reached by Home and End (the measure's first and last
   places), the page keys, Jump, and Control+End, and is where the
   cursor is left after a note is typed; landed in, it is one stop

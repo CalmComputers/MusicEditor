@@ -69,10 +69,16 @@ public sealed class MusicEditorTests
         ui.Expect("C 4 quarter");
         ui.Press("left");
         ui.Expect("left, C 4 quarter");
-        // Right passes over empty space, to the end of the piece.
+        // The space after the last note is a stop: the piece carries on there.
         ui.Press("right");
+        ui.Press("right");
+        ui.Expect("empty, 2 beats");
         ui.Press("right");
         ui.Expect("double barline");
+        ui.Press("left");
+        ui.Expect("bar 1, empty, 2 beats");
+        ui.Press("left");
+        ui.Expect("D 4 quarter");
         // End is the way into the empty space after the last note.
         Keys(ui, "left");
         ui.Press("end");
@@ -154,12 +160,12 @@ public sealed class MusicEditorTests
         ui.Press("ctrl+shift+up");
         ui.Expect("G 5");
         Keys(ui, "right", "left");
-        ui.Expect("bar 1, C 4, E 4, G 5 quarter");
+        ui.Expect("C 4, E 4, G 5 quarter");
         // Delete takes the picked note; with none picked, the chord.
         Keys(ui, "down", "delete");
         ui.Expect("E 4");
         Keys(ui, "right", "left");
-        ui.Expect("bar 1, C 4, E 4 quarter");
+        ui.Expect("C 4, E 4 quarter");
         ui.Press("delete");
         ui.Expect("empty, 4 beats");
     }

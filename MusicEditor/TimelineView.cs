@@ -452,8 +452,13 @@ public sealed class TimelineView : Widget, ICommandOwner
         // Notes and rests are the stops; empty space is passed over, as
         // far as the next thing or the double barline. Home, End, the
         // page keys, and Jump are the ways into empty space.
+        // The one exception is the space after the last thing in the
+        // track: that is where the piece carries on, so it is a stop.
         var pos = _session.Pos;
         var bars = Score.Bars.Count;
+        var end = EndOfTrack();
+        var before = pos.Bar < end.Bar || (pos.Bar == end.Bar && pos.Offset < end.Offset);
+        var after = pos.Bar > end.Bar || (pos.Bar == end.Bar && pos.Offset > end.Offset);
         if (direction > 0)
         {
             for (var bar = pos.Bar; bar < bars; bar++)
@@ -462,8 +467,12 @@ public sealed class TimelineView : Widget, ICommandOwner
                 if (next is not null)
                     return new Pos(bar, next.Offset);
             }
+            if (before && end.Bar < bars)
+                return end;
             return pos.Bar >= bars ? null : new Pos(bars, Fraction.Zero);
         }
+        if (after && end.Bar < bars)
+            return end;
         for (var bar = Math.Min(pos.Bar, bars - 1); bar >= 0; bar--)
         {
             var previous = Track.Measures[bar].LastOrDefault(e => bar < pos.Bar || e.Offset < pos.Offset);
