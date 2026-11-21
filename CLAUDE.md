@@ -1,73 +1,216 @@
-# MusicEditor
+# Music Editor
 
-A Lightspeed program: Write music in notation by ear: notes, chords, MusicXML, print. It ships as a signed
-assembly the Lightspeed shell loads at startup, reloads when a new
-version is installed, and refuses if it does not verify. Lightspeed's
-own project guide (`CLAUDE.md` in the Lightspeed checkout, section 4) is the
-contract; this file covers what is specific to this repository.
+A Lightspeed program for writing music in notation by ear: a list of
+tracks and a timeline, notes typed by letter as MuseScore has it,
+MusicXML as the file format, playback through MIDI, and print through
+MuseScore. The repository, the namespace, and the package key are
+`musiceditor`; the name the user hears is Music Editor, a working name.
+
+It ships as a signed assembly the Lightspeed shell loads at startup,
+reloads when a new version is installed, and refuses if it does not
+verify. Lightspeed's own project guide (`CLAUDE.md` in the Lightspeed
+checkout, section 4) is the contract; this file covers what is
+specific to this repository.
 
 It is GPL-3.0-only (`LICENSE`), as Lightspeed and every program it
-loads are.
+loads are. MuseScore is GPL too, and is only ever run as a separate
+program.
 
 # 1. Layout
 
-- `MusicEditor\` - the program: `Lightspeed.MusicEditor.csproj` and
-  `MusicEditorProgram.cs`, which holds the entry point (what the loader
-  builds), the definition (what the launcher lists), and the instance
-  (what one open window is).
-- `MusicEditor.Tests\` - xUnit, headless, through Lightspeed's harness;
-  `scenarios\` holds recorded exchanges the tests replay.
+- `MusicEditor\` - the program, `Lightspeed.MusicEditor.csproj`:
+  - `Fraction.cs` - an exact fraction. Every time in the score is one,
+    as a fraction of a whole note, so tuplets never round; divisions
+    exist only in a file.
+  - `Model.cs` - the score (section 2), and the edits that keep its
+    rules: `Score.Place`, `Score.Retime`, `Score.Chain`, `Score.Lookup`,
+    `Score.Stops`; and `Durations`, which says what one note can write
+    and splits what it cannot.
+  - `Session.cs` - one open score with where the user is in it, and
+    undo, which is whole copies of the score.
+  - `Words.cs` - everything said about music: pitch names (the letter
+    A is spoken "eigh"), note values in American or British names,
+    lengths in beats, keys. Also `Spelling`: which name a pitch gets.
+  - `TimelineView.cs` - the timeline widget (section 3).
+  - `MusicXml.cs` - reading and writing (section 4).
+  - `Playback.cs` - the performance pass, the player, and the MIDI
+    output behind `IMidiOut` (section 5).
+  - `MusicEditorProgram.cs` - the entry point, the definition, the
+    instance (files, tracks, the event commands, the dialogs), and
+    `MuseScore`, which runs the engraver.
+- `MusicEditor.Tests\` - xUnit, headless, through Lightspeed's
+  harness. `ModelTests` hold the score's rules, `MusicXmlTests` the
+  files (and print, on a machine with MuseScore 4), `MusicEditorTests`
+  what is heard key by key, with a MIDI output that records.
 - `MusicEditor.slnx` - both.
 
 Lightspeed is a separate checkout, found through the `LIGHTSPEED_ROOT`
 environment variable - read live by `Directory.Build.props` on every
 build, `c:\CalmcomputersCentral\repos\lscs` when unset - and reached
-from both project files as
-`LightspeedRoot`. SRUI must sit beside it, as Lightspeed expects.
-`Lightspeed.Core` is a project reference with
-`Private=false`: it is the shell's, shared with every program, and
-never copied beside this one. The same goes for `Lightspeed.Files`,
-`Srui`, and `Srui.Audio`.
+from both project files as `LightspeedRoot`. SRUI must sit beside it.
+`Lightspeed.Core` and `Lightspeed.Files` are project references with
+`Private=false`: they are the shell's, shared with every program.
 
-# 2. Build, Test, Publish
+# 2. The Score
 
-- `dotnet build` - builds the program and, because
-  `Lightspeed.Core` is a project reference, whatever of Lightspeed it
-  needs. A Debug build also packs and signs the program into
-  Lightspeed's `artifacts\dev\`, which a Debug Lightspeed shell
-  installs from at startup and while it runs: build here, and the
-  program is there, in a shell already running too. Packing needs this
-  machine's signing key (`Pack keygen` in Lightspeed's `Tools\Pack`).
+A `Score` is bars and tracks. A `Bar` holds what changes at the start
+of a measure for every track - time signature, key, tempo - and a
+length of its own when it is not its time signature's (a pickup bar).
+A `Track` is one lane: one voice of one staff of one instrument, with
+its elements measure by measure. Tracks that share a `Part` are one
+instrument, so a piano's two staves, or a second voice, are further
+tracks, and the timeline only ever shows one voice.
+
+An `Element` is a chord or a rest: an exact offset in its measure, an
+exact duration, and its notes (none is a rest). A `Note` is a spelled
+pitch - letter, alteration, octave - and whether it is tied to the
+same pitch in the element that follows.
+
+The rules, which every edit keeps or is refused:
+
+1. Within a track's measure, elements are in order, never overlap,
+   and never cross the measure's end.
+2. Rests are real but not required. Empty space is allowed, and is
+   nothing: playback ignores rests and empty space alike.
+3. A note crossing a barline, or of a length no one note can write
+   (five sixteenths), is tied pieces. Ties are stored on the pieces,
+   so the writer's choice between a dotted quarter and a quarter tied
+   to an eighth is kept. `Score.Chain` finds the pieces of one note,
+   and the time commands work on the chain as the one note it is:
+   `Score.Retime` takes the pieces out and puts the note back, split
+   afresh, or changes nothing.
+4. A note goes in beside what is there and never over it
+   (`Score.Place`, `Session.InsertNote`): it takes empty space and
+   rests, and a rest it covers part of is left shorter; onto a chord
+   of the same length it joins the chord; onto notes of another
+   length it is refused, with what to do instead (delete, or another
+   voice).
+
+The cursor is a time, not an element (`Pos`: a measure and an offset),
+and what is there is looked up each time (`Score.Lookup`: an element
+starting there, the inside of one, empty space, or past the end).
+Nothing holds a reference to an element across edits. One past the
+last measure is a place, and writing there makes the measure.
+
+# 3. The Timeline
+
+`TimelineView` is the one editing widget, role "timeline", named for
+its track. Its item is what is at the cursor, read as "C 4, E 4
+quarter", "half rest", "empty, 2 beats" (what is left of the space
+from the cursor), or "inside G 4 half, 1 beat in"; "measure 3" leads
+when the measure is not the one last read, with what changes there.
+A move makes a new item, which is read whole; an edit under a still
+cursor rewrites the item, and what the key says (the note's name) is
+heard in place of the reading.
+
+- Left and Right go to the next place something starts: a note, a
+  rest, a stretch of empty space (one stop, ending at the barline).
+  Up and Down pick one note of a chord, coming in from the bottom
+  going up. Page Up and Page Down move a measure and keep the beat.
+  Home and End are the measure's ends; with Control, the piece's
+  start and the place after its last element. Control+J jumps to a
+  measure and beat exactly, which can be inside a note; Control+
+  Shift+J says where the cursor is.
+- A letter puts the note in for the current duration and moves on;
+  Shift with a letter puts it in and stays, building a chord. A chord
+  remembers which hold of Shift made it (the widget counts Shift's
+  releases on the physical key stream): another Shift letter in the
+  same hold joins it, one in a new hold starts the next chord, and a
+  plain letter goes past it. A letter is the nearest one to the note
+  before it, as the key signature has it.
+- Digits set the duration, as MuseScore has them (5 a quarter, 4 an
+  eighth, 6 a half, 7 a whole, down to 1 a 64th, 8 a breve); period
+  dots it; 0 puts in a rest. Shift with a digit changes the note that
+  is there. The current duration is also the grid unit.
+- The changes act on the note just typed while the cursor has not
+  moved since, otherwise on what the cursor is on, or the one note
+  picked in it. Control+Up and Control+Down change it by what the
+  ring is set to, and Control+Left and Control+Right turn the ring:
+  semitone, diatonic step, duration. Control+Shift+Up and Down are
+  octaves. N and Shift+N are a semitone up and down, Alt+N and
+  Alt+Shift+N an octave; L and Shift+L lengthen and shorten by the
+  grid unit; P and Shift+P nudge later and earlier by it, moving
+  nothing else; T ties; R respells. A semitone is named as the key
+  names it, else a natural, else a sharp going up and a flat going
+  down (`Spelling`).
+- Delete takes what is under the cursor and leaves empty space;
+  Backspace takes what ends at the cursor and goes back. Control+Z
+  and Control+Y. Space plays from the cursor, and stops.
+
+All of these but the letters and digits are commands of the widget
+(`ICommandOwner`), so they are in the palette while the timeline is
+where the user is, and can be rebound. The track list is a list beside
+the timeline, reached with Tab; choosing a track there changes the
+lane and keeps the time.
+
+The program's own commands: New, Open, Save, Save As, Export PDF, Play
+From Start, New Track, New Voice, Rename Track, Delete Track,
+Instrument, a Key command for each of the thirty keys, Time commands
+for the common signatures and Time Signature for any, Tempo, and a
+Clef command for each clef. Key, time, and tempo go on the measure
+the cursor is in; a time signature that would cut notes off is
+refused.
+
+# 4. MusicXML
+
+The partwise form, as the file format and never the model. Reading
+makes positions exact (the format's running cursor, backup, forward,
+and chord flag); writing works them out again. Each staff and voice
+of a part with notes in it becomes a track. What is not modelled -
+dynamics, text, chord symbols, barlines, layout, grace notes - is
+kept as XML by part, measure, and offset (`Score.Passengers`) and
+written back where it was. Tuplets are read and kept (an element's
+ratio) but cannot yet be typed or retimed. A compressed `.mxl` is
+read; it is saved as plain `.musicxml`.
+
+Empty space is written as a `forward` element, so a saved file reads
+back exactly; another program shows it as nothing. For print
+(`fillGaps`), the first voice of each staff has its empty space
+written as rests split by the metre (`Durations.SplitByMetre`), an
+empty measure as a whole-measure rest. An invisible rest read from a
+file is empty space.
+
+Print is MuseScore 4 run as a program: `MuseScore.Render` writes the
+print form to a temporary file and runs `MuseScore4.exe -o out.pdf
+in.musicxml`, on a worker; the outcome is announced. Its place is a
+setting, defaulting to `C:\Program Files\MuseScore 4\bin`. MuseScore
+4.7.6 does not export braille from the command line.
+
+# 5. Playback
+
+`Playback.Perform` turns the score into timed MIDI messages from a
+place: ties merged, tempo followed, one channel per part (stepping
+over channel 10). `Playback` sends them from the instance's 5 ms
+ticker, on the app's clock, so the tests drive it with `Wait`. A note
+is also sounded as it is typed and as the cursor lands on it (a
+setting). `WindowsMidiOut` is winmm's default output, which is the
+Microsoft GS Wavetable Synth unless the machine is set up otherwise:
+about a tenth of a second late. Lightspeed's audio service is not
+used; a soundfont synth behind `IMidiOut` is the way to it later.
+
+# 6. Build, Test, Publish
+
+- `dotnet build` - builds the program and, because `Lightspeed.Core`
+  is a project reference, whatever of Lightspeed it needs. A Debug
+  build also packs and signs the program into Lightspeed's
+  `artifacts\dev\`, which a Debug Lightspeed shell installs from at
+  startup and while it runs. Packing needs this machine's signing key
+  (`Pack keygen` in Lightspeed's `Tools\Pack`).
 - `dotnet test` - the whole suite, headless, in a few seconds.
-  `SRUI_RECORD=1 dotnet test` re-records every scenario file a run
-  touches, for re-approving an intentional speech change as a diff.
+  `MUSICEDITOR_PDF=<path>` keeps the PDF the print test makes.
 - `dotnet publish MusicEditor` - packs a signed
   `artifacts\musiceditor-<version>.lsi` in the Lightspeed checkout.
-  Packing needs
-  the machine's signing key (Lightspeed's `Tools\Pack keygen`, once);
-  without it the publish fails rather than producing a package a
-  shell would refuse.
 
-Bump `Version` in `Lightspeed.MusicEditor.csproj` for a release; the key
-(`musiceditor`) never changes.
+Bump `Version` in `Lightspeed.MusicEditor.csproj` for a release; the
+key (`musiceditor`) never changes.
 
-# 3. Conventions
+# 7. Conventions
 
 - Speech follows `c:\CalmcomputersCentral\guidelines\screen-reader.md`.
   Terse; never repeat what was just spoken.
-- Tests assert what a reader hears, through SRUI's harness
-  (`Srui.Testing`; SRUI's `docs/architecture.md`, section 12).
-  `ShellTestUi` is a headless shell; `Spawn`, every `Press`, `Type`,
-  `Tick`, and `Wait` is a step, and `Expect` asserts exactly what the
-  last step spoke, in order - `ExpectNoSpeech` that it spoke nothing.
-  Speech a test does not ask about is out of its scope. `Wait` moves
-  the clock; `Until` is the one wait on real time, for work on another
-  thread. A scenario file freezes a whole exchange.
-- A program-defined type never leaves the instance that made it. The
-  launch argument and search results are strings; the settings
-  document crosses a reload as JSON. Lightspeed's guide, section 4.7,
-  says why.
-- The instance may hold the shell and its services directly. It never
-  pushes a delegate of its own into them - no subscribing to shell
-  events. Shell-owned state it watches is a version counter or a drain
-  queue, read from the instance's own ticker.
+- Tests assert what a reader hears, through SRUI's harness. In a
+  test, Shift is a key of its own: `Down` it before the Shift letters
+  of a chord and `Up` it after, as a keyboard does.
+- A program-defined type never leaves the instance that made it, and
+  the instance never pushes a delegate into the shell (Lightspeed's
+  guide, section 4.7). The print worker holds strings only.
