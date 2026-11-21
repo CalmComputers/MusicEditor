@@ -105,8 +105,12 @@ A move makes a new item, which is read whole; an edit under a still
 cursor rewrites the item, and what the key says (the note's name) is
 heard in place of the reading.
 
-- Left and Right go to the next place something starts: a note, a
-  rest, a stretch of empty space (one stop, ending at the barline).
+- Left and Right go to the next note or rest, passing over empty
+  space, and Right from the last goes to the double barline. Empty
+  space is reached by Home and End (the measure's first and last
+  places), the page keys, Jump, and Control+End, and is where the
+  cursor is left after a note is typed; landed in, it is one stop
+  that ends at the barline.
   Up and Down pick one note of a chord, coming in from the bottom
   going up. Page Up and Page Down move a measure and keep the beat.
   Home and End are the measure's ends; with Control, the piece's

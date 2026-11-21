@@ -69,7 +69,13 @@ public sealed class MusicEditorTests
         ui.Expect("C 4 quarter");
         ui.Press("left");
         ui.Expect("left, C 4 quarter");
-        Keys(ui, "right", "right");
+        // Right passes over empty space, to the end of the piece.
+        ui.Press("right");
+        ui.Press("right");
+        ui.Expect("double barline");
+        // End is the way into the empty space after the last note.
+        Keys(ui, "left");
+        ui.Press("end");
         ui.Expect("empty, 2 beats");
     }
 
@@ -148,12 +154,12 @@ public sealed class MusicEditorTests
         ui.Press("ctrl+shift+up");
         ui.Expect("G 5");
         Keys(ui, "right", "left");
-        ui.Expect("C 4, E 4, G 5 quarter");
+        ui.Expect("measure 1, C 4, E 4, G 5 quarter");
         // Delete takes the picked note; with none picked, the chord.
         Keys(ui, "down", "delete");
         ui.Expect("E 4");
         Keys(ui, "right", "left");
-        ui.Expect("C 4, E 4 quarter");
+        ui.Expect("measure 1, C 4, E 4 quarter");
         ui.Press("delete");
         ui.Expect("empty, 4 beats");
     }
@@ -302,14 +308,14 @@ public sealed class MusicEditorTests
         // To the last beat, a half note crosses the barline, tied.
         Keys(ui, "p", "p");
         ui.Expect("beat 4");
-        Keys(ui, "left", "right");
+        Keys(ui, "home", "right");
         ui.Expect("C 4 quarter tied");
         ui.Press("right");
         ui.Expect("measure 2, C 4 quarter");
         // Shortening the second piece shortens the note: one quarter.
         ui.Press("shift+l");
         ui.Expect("quarter");
-        Keys(ui, "left", "right");
+        Keys(ui, "home", "right");
         ui.Expect("C 4 quarter");
         Keys(ui, "shift+p", "shift+p", "shift+p", "shift+p");
         ui.Expect("Start of the piece");
@@ -431,8 +437,7 @@ public sealed class MusicEditorTests
         Keys(ui, "ctrl+home", "shift+right");
         ui.Press("ctrl+x");
         ui.Expect("Cut 1 note");
-        Keys(ui, "right");
-        ui.Press("left");
+        ui.Press("home");
         ui.Expect("empty, 1 beat");
         // Pasted onto a note of the same length, it joins the chord.
         Keys(ui, "right");
@@ -456,7 +461,7 @@ public sealed class MusicEditorTests
         ui.Press("left");
         ui.Expect("left, C 4, D 4 quarter");
         // A half note cannot share a start with them.
-        Keys(ui, "right", "6", "e", "left", "5");
+        Keys(ui, "end", "6", "e", "left", "5");
         ui.Press("shift+p");
         ui.Expect("No room: C 4, D 4 quarter is in the way");
     }

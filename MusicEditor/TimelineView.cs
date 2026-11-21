@@ -442,19 +442,28 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// either end of the piece.</summary>
     private Pos? StopAway(int direction)
     {
+        // Notes and rests are the stops; empty space is passed over, as
+        // far as the next thing or the double barline. Home, End, the
+        // page keys, and Jump are the ways into empty space.
         var pos = _session.Pos;
-        var stops = Score.Stops(Track, pos.Bar);
+        var bars = Score.Bars.Count;
         if (direction > 0)
         {
-            var next = stops.Where(s => s > pos.Offset).Select(s => (Fraction?)s).FirstOrDefault();
-            if (next is { } offset)
-                return new Pos(pos.Bar, offset);
-            return pos.Bar >= Score.Bars.Count ? null : new Pos(pos.Bar + 1, Fraction.Zero);
+            for (var bar = pos.Bar; bar < bars; bar++)
+            {
+                var next = Track.Measures[bar].FirstOrDefault(e => bar > pos.Bar || e.Offset > pos.Offset);
+                if (next is not null)
+                    return new Pos(bar, next.Offset);
+            }
+            return pos.Bar >= bars ? null : new Pos(bars, Fraction.Zero);
         }
-        var previous = stops.Where(s => s < pos.Offset).Select(s => (Fraction?)s).LastOrDefault();
-        if (previous is { } before)
-            return new Pos(pos.Bar, before);
-        return pos.Bar == 0 ? null : new Pos(pos.Bar - 1, Score.Stops(Track, pos.Bar - 1)[^1]);
+        for (var bar = Math.Min(pos.Bar, bars - 1); bar >= 0; bar--)
+        {
+            var previous = Track.Measures[bar].LastOrDefault(e => bar < pos.Bar || e.Offset < pos.Offset);
+            if (previous is not null)
+                return new Pos(bar, previous.Offset);
+        }
+        return null;
     }
 
     /// <summary>The same beat a measure on or back; null past either end.</summary>
