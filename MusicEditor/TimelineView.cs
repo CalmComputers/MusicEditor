@@ -99,7 +99,8 @@ public sealed class TimelineView : Widget, ICommandOwner
         if (landing)
         {
             _item = new ListItem(text);
-            _saidBar = _session.Pos.Bar;
+            // The double barline is in no measure: the next landing says its own.
+            _saidBar = _session.Pos.Bar < Score.Bars.Count ? _session.Pos.Bar : -1;
             Touch();
         }
         else
@@ -120,7 +121,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         switch (_session.Here)
         {
             case At.PastEnd:
-                parts.Add("end");
+                parts.Add("double barline");
                 break;
             case At.On { Element: var element }:
                 if (_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count)
@@ -156,7 +157,16 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     private void Edited() => Post(() => ScoreChanged?.Invoke());
 
+    /// <summary>The cursor is moving: what hung on where it was is over,
+    /// and so is the selection.</summary>
     private void Leave()
+    {
+        _session.Anchor = null;
+        Settle();
+    }
+
+    /// <summary>As <see cref="Leave"/>, keeping the selection.</summary>
+    private void Settle()
     {
         _pending = false;
         _entered = null;
@@ -211,7 +221,7 @@ public sealed class TimelineView : Widget, ICommandOwner
     {
         var pos = _session.Pos;
         var time = Score.TimeAt(pos.Bar);
-        var where = pos.Bar >= Score.Bars.Count ? "end" : $"measure {pos.Bar + 1}, {Words.Beat(pos.Offset, time)}";
+        var where = pos.Bar >= Score.Bars.Count ? "double barline" : $"measure {pos.Bar + 1}, {Words.Beat(pos.Offset, time)}";
         return $"{where}. {Words.Key(Score.KeyAt(pos.Bar))}, {Words.Time(time)}, {Words.Tempo(Score.TempoAt(pos.Bar))}";
     }
 
@@ -285,7 +295,12 @@ public sealed class TimelineView : Widget, ICommandOwner
                 return true;
         }
         if (combo.Ctrl && !combo.Alt && !combo.Shift && (combo.Key == Key.Home || combo.Key == Key.End
-            || combo.Key == Key.Char('z') || combo.Key == Key.Char('y')))
+            || combo.Key == Key.Char('z') || combo.Key == Key.Char('y') || combo.Key == Key.Char('c')
+            || combo.Key == Key.Char('x') || combo.Key == Key.Char('v') || combo.Key == Key.Char('a')))
+            return true;
+        // Shift with a move selects.
+        if (combo.Shift && !combo.Alt && (combo.Key == Key.Left || combo.Key == Key.Right || combo.Key == Key.Home
+            || combo.Key == Key.End || combo.Key == Key.PageUp || combo.Key == Key.PageDown))
             return true;
         return base.ReservesKey(combo);
     }
@@ -301,8 +316,52 @@ public sealed class TimelineView : Widget, ICommandOwner
                 SetWritten(digit - 7);
                 return true;
             }
+        if (input.Is(KeyCombo.WithShift(Key.PageDown)))
+        {
+            Extend(MeasureAway(1));
+            return true;
+        }
+        if (input.Is(KeyCombo.WithShift(Key.PageUp)))
+        {
+            Extend(MeasureAway(-1));
+            return true;
+        }
         switch (input.Kind)
         {
+            case InputKind.SelectRight:
+                Extend(StopAway(1));
+                return true;
+            case InputKind.SelectLeft:
+                Extend(StopAway(-1));
+                return true;
+            case InputKind.SelectToLineStart:
+                Extend(new Pos(_session.Pos.Bar, Fraction.Zero));
+                return true;
+            case InputKind.SelectToLineEnd:
+                Extend(_session.Pos.Bar + 1 >= Score.Bars.Count
+                    ? new Pos(Score.Bars.Count, Fraction.Zero)
+                    : new Pos(_session.Pos.Bar + 1, Fraction.Zero));
+                return true;
+            case InputKind.SelectToDocStart:
+                Extend(new Pos(0, Fraction.Zero));
+                return true;
+            case InputKind.SelectToDocEnd:
+                Extend(new Pos(Score.Bars.Count, Fraction.Zero));
+                return true;
+            case InputKind.SelectAll:
+                Leave();
+                _session.Pos = new Pos(0, Fraction.Zero);
+                Extend(new Pos(Score.Bars.Count, Fraction.Zero));
+                return true;
+            case InputKind.Copy:
+                Copy(cut: false);
+                return true;
+            case InputKind.Cut:
+                Copy(cut: true);
+                return true;
+            case InputKind.Paste:
+                Paste();
+                return true;
             case InputKind.TypeChar when input.Ch <= 0x7F:
                 {
                     var c = (char)input.Ch;
@@ -379,7 +438,9 @@ public sealed class TimelineView : Widget, ICommandOwner
         Landed();
     }
 
-    private void MoveStop(int direction)
+    /// <summary>The next or previous place something starts; null at
+    /// either end of the piece.</summary>
+    private Pos? StopAway(int direction)
     {
         var pos = _session.Pos;
         var stops = Score.Stops(Track, pos.Bar);
@@ -387,43 +448,242 @@ public sealed class TimelineView : Widget, ICommandOwner
         {
             var next = stops.Where(s => s > pos.Offset).Select(s => (Fraction?)s).FirstOrDefault();
             if (next is { } offset)
-                GoTo(new Pos(pos.Bar, offset));
-            else if (pos.Bar >= Score.Bars.Count)
-            {
-                Leave();
-                AnnounceBoundary(Boundary.Right);
-            }
-            else
-                GoTo(new Pos(pos.Bar + 1, Fraction.Zero));
-            return;
+                return new Pos(pos.Bar, offset);
+            return pos.Bar >= Score.Bars.Count ? null : new Pos(pos.Bar + 1, Fraction.Zero);
         }
         var previous = stops.Where(s => s < pos.Offset).Select(s => (Fraction?)s).LastOrDefault();
         if (previous is { } before)
-            GoTo(new Pos(pos.Bar, before));
-        else if (pos.Bar == 0)
-        {
-            Leave();
-            AnnounceBoundary(Boundary.Left);
-        }
-        else
-            GoTo(new Pos(pos.Bar - 1, Score.Stops(Track, pos.Bar - 1)[^1]));
+            return new Pos(pos.Bar, before);
+        return pos.Bar == 0 ? null : new Pos(pos.Bar - 1, Score.Stops(Track, pos.Bar - 1)[^1]);
     }
 
-    private void MoveMeasure(int direction)
+    /// <summary>The same beat a measure on or back; null past either end.</summary>
+    private Pos? MeasureAway(int direction)
     {
         var pos = _session.Pos;
         var bar = pos.Bar + direction;
         if (bar < 0 || bar > Score.Bars.Count)
+            return null;
+        return new Pos(bar, bar < Score.Bars.Count && pos.Offset < Score.BarLength(bar) ? pos.Offset : Fraction.Zero);
+    }
+
+    private void MoveStop(int direction)
+    {
+        if (StopAway(direction) is { } pos)
+            GoTo(pos);
+        else
+        {
+            Leave();
+            AnnounceBoundary(direction > 0 ? Boundary.Right : Boundary.Left);
+        }
+    }
+
+    private void MoveMeasure(int direction)
+    {
+        if (MeasureAway(direction) is { } pos)
+        {
+            Leave();
+            _session.Pos = pos;
+            Landed();
+        }
+        else
         {
             Leave();
             if (IsFocused)
                 AnnounceBoundary(direction < 0 ? Boundary.Left : Boundary.Right);
+        }
+    }
+
+    // -- Selecting --
+
+    /// <summary>Shift with a move: the selection grows or shrinks to
+    /// where the move goes, and what it took in or let go is said, as a
+    /// text editor says the character.</summary>
+    private void Extend(Pos? to)
+    {
+        if (to is not { } target)
+        {
+            AnnounceBoundary(Boundary.Right);
             return;
         }
-        var offset = bar < Score.Bars.Count && pos.Offset < Score.BarLength(bar) ? pos.Offset : Fraction.Zero;
+        var from = _session.Pos;
+        if (target == from)
+            return;
+        Settle();
+        _session.Anchor ??= from;
+        var anchor = Score.Absolute(_session.Anchor.Value);
+        var a = Score.Absolute(from);
+        var b = Score.Absolute(target);
+        var growing = Distance(b, anchor) > Distance(a, anchor);
+        _session.Pos = target;
+        // What lies between where the cursor was and where it is now.
+        var (low, high) = a <= b ? (a, b) : (b, a);
+        var crossed = Spanned(low, high);
+        string what;
+        if (crossed.Count == 1)
+            what = Words.Element(crossed[0].Element, Names);
+        else if (crossed.Count == 0)
+            what = "empty, " + Words.Beats(high - low, Score.TimeAt(Math.Min(from.Bar, target.Bar)));
+        else
+            what = Count(crossed.Select(c => c.Element));
+        Refresh();
+        Say($"{what} {(growing ? "selected" : "unselected")}");
+    }
+
+    private static Fraction Distance(Fraction a, Fraction b) => a >= b ? a - b : b - a;
+
+    /// <summary>The track's elements that start in a stretch of time.</summary>
+    private List<(int Bar, Element Element)> Spanned(Fraction start, Fraction end)
+    {
+        var found = new List<(int, Element)>();
+        var barStart = Fraction.Zero;
+        for (var bar = 0; bar < Score.Bars.Count && barStart < end; bar++)
+        {
+            foreach (var element in Track.Measures[bar])
+                if (barStart + element.Offset >= start && barStart + element.Offset < end)
+                    found.Add((bar, element));
+            barStart += Score.BarLength(bar);
+        }
+        return found;
+    }
+
+    private static string Count(IEnumerable<Element> elements)
+    {
+        var list = elements.ToList();
+        var notes = list.Count(e => !e.IsRest);
+        var rests = list.Count - notes;
+        var parts = new List<string>();
+        if (notes > 0)
+            parts.Add(notes == 1 ? "1 note" : $"{notes} notes");
+        if (rests > 0)
+            parts.Add(rests == 1 ? "1 rest" : $"{rests} rests");
+        return parts.Count == 0 ? "nothing" : string.Join(", ", parts);
+    }
+
+    // -- The clipboard --
+
+    /// <summary>One note as it is copied: where it starts from the start
+    /// of what was copied, how long it lasts with its ties joined up, and
+    /// its pitches (none is a rest).</summary>
+    private sealed record ClipNote(Fraction Start, Fraction Length, Pitch[] Pitches);
+
+    private sealed record Clip(Fraction Span, List<ClipNote> Notes);
+
+    /// <summary>Shared by every score open in the program, so a passage
+    /// can be copied from one to another.</summary>
+    private static Clip? _clipboard;
+
+    /// <summary>The selection, or with none the element under the cursor,
+    /// as whole notes: tied pieces that are all taken are one note.</summary>
+    private Clip? Gather(out List<(int Bar, Element Element)> taken, out Pos start)
+    {
+        start = _session.Pos;
+        Fraction span;
+        if (_session.HasSelection)
+        {
+            taken = _session.Selected();
+            var (low, high) = _session.Range;
+            start = Score.Locate(low);
+            span = high - low;
+        }
+        else
+        {
+            var element = _session.Here switch
+            {
+                At.On on => on.Element,
+                At.Inside inside => inside.Element,
+                _ => null,
+            };
+            taken = new List<(int, Element)>();
+            if (element is null)
+                return null;
+            taken.Add((_session.Pos.Bar, element));
+            start = new Pos(_session.Pos.Bar, element.Offset);
+            span = element.Duration;
+        }
+        if (taken.Any(t => t.Element.IsTuplet))
+            return null;
+        var origin = Score.Absolute(start);
+        var notes = new List<ClipNote>();
+        var used = new HashSet<Element>();
+        foreach (var (bar, element) in taken)
+        {
+            if (!used.Add(element))
+                continue;
+            var length = element.Duration;
+            var (b, e) = (bar, element);
+            while (!e.IsRest && e.Notes.All(n => n.Tied) && Score.Following(Track, b, e) is { } next
+                && taken.Any(t => t.Element == next.Element) && next.Element.SamePitches(e))
+            {
+                used.Add(next.Element);
+                length += next.Element.Duration;
+                (b, e) = next;
+            }
+            notes.Add(new ClipNote(Score.Absolute(new Pos(bar, element.Offset)) - origin, length,
+                element.Notes.Select(n => n.Pitch).ToArray()));
+        }
+        return new Clip(span, notes);
+    }
+
+    private void Copy(bool cut)
+    {
+        var clip = Gather(out var taken, out var start);
+        if (clip is null || taken.Count == 0)
+        {
+            Say(taken.Count == 0 ? "Nothing to copy" : "Tuplets can't be copied yet");
+            return;
+        }
+        _clipboard = clip;
+        var what = Count(taken.Select(t => t.Element));
+        if (!cut)
+        {
+            Say($"Copied {what}");
+            return;
+        }
+        _session.Remember("cut");
+        foreach (var (bar, element) in taken)
+            _session.RemoveElement(bar, element);
         Leave();
-        _session.Pos = new Pos(bar, offset);
-        Landed();
+        _session.Pos = start;
+        Refresh();
+        Say($"Cut {what}");
+        Edited();
+    }
+
+    /// <summary>Puts the clipboard in at the cursor, beside what is
+    /// there: all of it, or none of it.</summary>
+    private void Paste()
+    {
+        if (_clipboard is not { } clip)
+        {
+            Say("Nothing to paste");
+            return;
+        }
+        var at = Score.Absolute(_session.Pos);
+        _session.Remember("paste");
+        foreach (var note in clip.Notes)
+        {
+            var pos = Score.Locate(at + note.Start);
+            if (note.Pitches.Length == 0)
+            {
+                // A rest goes where there is room for it and is otherwise
+                // dropped: it is silence, and what is there already is not.
+                Score.Place(Track, pos, note.Length, note.Pitches);
+                continue;
+            }
+            if (Score.PlaceOrJoin(Track, pos, note.Length, note.Pitches) is { } refusal)
+            {
+                _session.Revert();
+                Say(refusal);
+                return;
+            }
+        }
+        var landed = Score.Locate(at + clip.Span);
+        Leave();
+        _session.Pos = landed;
+        Refresh();
+        Say($"Pasted {Count(clip.Notes.Select(n => new Element { Notes = n.Pitches.Select(p => new Note { Pitch = p }).ToList() }))}");
+        Edited();
     }
 
     /// <summary>Up and Down walk the notes of the chord under the cursor,
@@ -564,6 +824,24 @@ public sealed class TimelineView : Widget, ICommandOwner
             At.Inside inside => inside.Element,
             _ => null,
         };
+        if (_session.HasSelection)
+        {
+            var selected = _session.Selected();
+            if (selected.Count == 0)
+            {
+                Announce("Nothing to delete");
+                return;
+            }
+            var start = Score.Locate(_session.Range.Start);
+            _session.Remember("delete");
+            foreach (var (bar, gone) in selected)
+                _session.RemoveElement(bar, gone);
+            Leave();
+            _session.Pos = start;
+            Refresh(landing: true);
+            Edited();
+            return;
+        }
         if (element is null)
         {
             Announce("Nothing to delete");
@@ -653,8 +931,50 @@ public sealed class TimelineView : Widget, ICommandOwner
         return (_session.Pos.Bar, element, only);
     }
 
+    /// <summary>A pitch change over a selection: every note in it.</summary>
+    private void ChangeSelectedPitches(Func<Pitch, Pitch> map, string what)
+    {
+        var chords = _session.Selected().Where(s => !s.Element.IsRest).ToList();
+        if (chords.Count == 0)
+        {
+            Say("No notes selected");
+            return;
+        }
+        var changed = chords.Select(c => c.Element.Notes.Select(n => map(n.Pitch)).ToList()).ToList();
+        if (changed.SelectMany(c => c).Any(p => p.Midi < 0 || p.Midi > 127))
+        {
+            Say("Out of range");
+            return;
+        }
+        if (changed.Any(c => c.Distinct().Count() != c.Count))
+        {
+            Say("Two notes of a chord would land on the same note");
+            return;
+        }
+        _session.Remember(what);
+        for (var i = 0; i < chords.Count; i++)
+        {
+            var element = chords[i].Element;
+            for (var n = 0; n < element.Notes.Count; n++)
+                element.Notes[n].Pitch = changed[i][n];
+            element.Sort();
+        }
+        // A tie to a note outside the selection has nothing to hold now.
+        Score.FixTies(Track);
+        Refresh();
+        var first = string.Join(", ", chords[0].Element.Notes.Select(n => Words.PitchName(n.Pitch)));
+        Say(chords.Count == 1 ? first : $"{first}, and {chords.Count - 1} more");
+        Sound?.Invoke(chords[0].Element.Notes.Select(n => n.Pitch).ToList());
+        Edited();
+    }
+
     private void ChangePitch(Func<Pitch, Pitch> map, string what)
     {
+        if (_session.HasSelection)
+        {
+            ChangeSelectedPitches(map, what);
+            return;
+        }
         if (Target() is not { } target)
         {
             Say("No note here");
@@ -806,8 +1126,59 @@ public sealed class TimelineView : Widget, ICommandOwner
         Edited();
     }
 
+    /// <summary>A nudge in time over a selection: everything in it moves
+    /// together, onto empty space or onto chords of the same length, or
+    /// nothing moves.</summary>
+    private void NudgeSelection(int direction)
+    {
+        var clip = Gather(out var taken, out var from);
+        if (clip is null || taken.Count == 0)
+        {
+            Say(taken.Count == 0 ? "Nothing selected to move" : "Tuplets can't be moved yet");
+            return;
+        }
+        var shift = CurrentDuration * direction;
+        var origin = Score.Absolute(from) + shift;
+        if (origin < Fraction.Zero)
+        {
+            Say("Start of the piece");
+            return;
+        }
+        var anchor = Score.Absolute(_session.Anchor!.Value) + shift;
+        var cursor = Score.Absolute(_session.Pos) + shift;
+        _session.Remember("nudge");
+        foreach (var (bar, element) in taken)
+            _session.RemoveElement(bar, element);
+        foreach (var note in clip.Notes)
+        {
+            var pos = Score.Locate(origin + note.Start);
+            var refusal = note.Pitches.Length == 0
+                ? Score.Place(Track, pos, note.Length, note.Pitches)
+                : Score.PlaceOrJoin(Track, pos, note.Length, note.Pitches);
+            if (refusal is not null)
+            {
+                _session.Revert();
+                Say(refusal);
+                return;
+            }
+        }
+        Settle();
+        _session.Anchor = Score.Locate(anchor);
+        _session.Pos = Score.Locate(cursor);
+        Refresh();
+        var moved = Score.Locate(origin);
+        var beat = Words.Beat(moved.Offset, Score.TimeAt(moved.Bar));
+        Say(moved.Bar != from.Bar ? $"measure {moved.Bar + 1}, {beat}" : beat);
+        Edited();
+    }
+
     private void NudgeTime(int direction)
     {
+        if (_session.HasSelection)
+        {
+            NudgeSelection(direction);
+            return;
+        }
         if (Target(rests: true) is not { } target)
         {
             Say("Nothing here to move");

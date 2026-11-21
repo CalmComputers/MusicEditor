@@ -1,4 +1,4 @@
-# Music Editor
+﻿# Music Editor
 
 A Lightspeed program for writing music in notation by ear: a list of
 tracks and a timeline, notes typed by letter as MuseScore has it,
@@ -90,7 +90,9 @@ The cursor is a time, not an element (`Pos`: a measure and an offset),
 and what is there is looked up each time (`Score.Lookup`: an element
 starting there, the inside of one, empty space, or past the end).
 Nothing holds a reference to an element across edits. One past the
-last measure is a place, and writing there makes the measure.
+last measure is a place, read "double barline", and writing there
+makes the measure; a file is written with a final barline there, and
+a plain final barline read from a file is not kept as a passenger.
 
 # 3. The Timeline
 
@@ -133,6 +135,24 @@ heard in place of the reading.
   nothing else; T ties; R respells. A semitone is named as the key
   names it, else a natural, else a sharp going up and a flat going
   down (`Spelling`).
+- Shift with a move selects, from where the cursor was to where the
+  move goes: Left and Right, Page Up and Page Down, Home and End (End
+  to the barline), with Control the piece's ends, and Control+A the
+  whole track. Each says what it took in or let go ("D 4 quarter
+  selected", "3 notes unselected"). A selection is a stretch of time
+  in the one track (`Session.Anchor` to the cursor), and holds every
+  element that starts in it; any move without Shift ends it. With a
+  selection, the pitch changes act on every note in it, Nudge Later
+  and Earlier move it whole, and Delete empties it.
+- Control+C, X, and V copy, cut, and paste the selection, or with
+  none the element under the cursor. What is copied is whole notes:
+  tied pieces that are all taken are one note, split afresh where
+  they are pasted. The clipboard is the program's own, shared by
+  every score open in it. Paste goes in at the cursor beside what is
+  there, all of it or none, and the cursor lands after it.
+- A note moved or pasted onto a chord that starts at the same place
+  and lasts the same time joins it (`Score.PlaceOrJoin`); onto notes
+  of another length it is refused.
 - Delete takes what is under the cursor and leaves empty space;
   Backspace takes what ends at the cursor and goes back. Control+Z
   and Control+Y. Space plays from the cursor, and stops.

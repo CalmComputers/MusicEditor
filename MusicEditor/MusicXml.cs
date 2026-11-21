@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.IO.Compression;
 using System.Xml;
 using System.Xml.Linq;
@@ -227,6 +227,11 @@ public static class MusicXml
                     if (t < tracks.Count - 1 && at > Fraction.Zero)
                         measure.Add(new XElement("backup", new XElement("duration", Units(at))));
                 }
+                // The piece ends on a double barline, unless the file it
+                // came from ended it some other way.
+                if (b == score.Bars.Count - 1 && !passengers.Any(k => k.Xml.StartsWith("<barline", StringComparison.Ordinal)))
+                    measure.Add(new XElement("barline", new XAttribute("location", "right"),
+                        new XElement("bar-style", "light-heavy")));
             }
         }
 
@@ -387,6 +392,7 @@ public static class MusicXml
             }
 
             var barIndex = 0;
+            var lastMeasure = part.Elements("measure").LastOrDefault();
             foreach (var measure in part.Elements("measure"))
             {
                 score.EnsureBars(barIndex + 1);
@@ -530,6 +536,13 @@ public static class MusicXml
                                 }
                                 break;
                             }
+                        case "barline" when measure == lastMeasure
+                            && child.Attribute("location")?.Value is null or "right"
+                            && child.Element("bar-style")?.Value == "light-heavy"
+                            && child.Elements().Count() == 1:
+                            // The plain final barline: the end of the
+                            // piece has one wherever it is, so it is not kept.
+                            break;
                         default:
                             Keep(child);
                             break;

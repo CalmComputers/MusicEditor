@@ -1,4 +1,4 @@
-using Lightspeed.MusicEditor;
+﻿using Lightspeed.MusicEditor;
 using Xunit;
 
 namespace MusicEditor.Tests;
@@ -129,6 +129,16 @@ public sealed class MusicXmlTests
         Assert.Contains("implicit=\"yes\"", written);
         // And it reads back as it was.
         Assert.Equal(Shape(score), Shape(MusicXml.Read(written)));
+    }
+
+    [Fact]
+    public void ThePieceEndsOnADoubleBarlineThatIsNotKeptAsAPassenger()
+    {
+        var written = MusicXml.Write(Sample());
+        Assert.Equal(2, written.Split("light-heavy").Length - 1);
+        var read = MusicXml.Read(written);
+        Assert.Empty(read.Passengers);
+        Assert.Equal(written, MusicXml.Write(read));
     }
 
     [Fact]

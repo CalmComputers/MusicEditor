@@ -1,4 +1,4 @@
-namespace Lightspeed.MusicEditor;
+﻿namespace Lightspeed.MusicEditor;
 
 /// <summary>A spelled pitch: a letter (0 is C, 6 is B), an alteration in
 /// semitones (1 is a sharp, -1 a flat), and an octave (middle C is in
@@ -414,6 +414,46 @@ public sealed class Score
         return null;
     }
 
+    /// <summary>As <see cref="Place"/>, but onto a chord that starts at the
+    /// same place and lasts the same time, the pitches join the chord:
+    /// how a note is moved or pasted onto another.</summary>
+    public string? PlaceOrJoin(Track track, Pos pos, Fraction duration, IReadOnlyList<Pitch> pitches, bool tiedOut = false)
+    {
+        if (pitches.Count > 0 && Lookup(track, pos) is At.On { Element: { IsRest: false } element })
+        {
+            var chain = Chain(track, pos.Bar, element);
+            if (chain[0].Element == element && Length(chain) == duration)
+            {
+                for (var i = 0; i < chain.Count; i++)
+                {
+                    var piece = chain[i].Element;
+                    foreach (var pitch in pitches)
+                        if (!piece.Has(pitch))
+                            piece.Notes.Add(new Note { Pitch = pitch, Tied = i < chain.Count - 1 || tiedOut });
+                    piece.Sort();
+                }
+                return null;
+            }
+        }
+        return Place(track, pos, duration, pitches, tiedOut);
+    }
+
+    /// <summary>Unties every note whose pitch is not in what follows it:
+    /// after a change that may have left a tie with nothing to hold.</summary>
+    public void FixTies(Track track)
+    {
+        for (var bar = 0; bar < Bars.Count; bar++)
+            foreach (var element in track.Measures[bar])
+            {
+                if (!element.Notes.Any(n => n.Tied))
+                    continue;
+                var next = Following(track, bar, element);
+                foreach (var note in element.Notes)
+                    if (note.Tied && (next is null || !next.Value.Element.Has(note.Pitch)))
+                        note.Tied = false;
+            }
+    }
+
     private static void AddPieces(List<Element> measure, Fraction start, Fraction length, TimeSig time,
         IReadOnlyList<Pitch> pitches, bool tiedWithin, bool tiedAtEnd, List<(int, Element)>? made, int bar)
     {
@@ -454,7 +494,9 @@ public sealed class Score
         var tiedOut = chain[^1].Element.Notes.Count > 0 && chain[^1].Element.Notes.All(n => n.Tied);
         foreach (var (b, e) in chain)
             track.Measures[b].Remove(e);
-        var refusal = Place(track, start, duration, pitches, tiedOut, made);
+        var refusal = pitches.Count > 0 && made is null
+            ? PlaceOrJoin(track, start, duration, pitches, tiedOut)
+            : Place(track, start, duration, pitches, tiedOut, made);
         if (refusal is null)
             return null;
         track.Measures = before;

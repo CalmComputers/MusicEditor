@@ -1,4 +1,4 @@
-namespace Lightspeed.MusicEditor;
+﻿namespace Lightspeed.MusicEditor;
 
 /// <summary>One open score and where the user is in it: the track, the
 /// place (a time, not an element), and the note of a chord picked with Up
@@ -16,6 +16,56 @@ public sealed class Session
     /// <summary>The note picked in the chord under the cursor, counted
     /// from the lowest; -1 is the whole chord.</summary>
     public int ChordNote = -1;
+
+    /// <summary>Where a selection was started; the selection is from here
+    /// to the cursor, whichever way round. Null is no selection.</summary>
+    public Pos? Anchor;
+
+    public bool HasSelection => Anchor is { } anchor && anchor != Pos;
+
+    /// <summary>The selection as times from the start of the piece.</summary>
+    public (Fraction Start, Fraction End) Range
+    {
+        get
+        {
+            var a = Score.Absolute(Anchor ?? Pos);
+            var b = Score.Absolute(Pos);
+            return a <= b ? (a, b) : (b, a);
+        }
+    }
+
+    /// <summary>What is selected: every element of the track that starts
+    /// in the selection, in order.</summary>
+    public List<(int Bar, Element Element)> Selected()
+    {
+        var found = new List<(int, Element)>();
+        if (!HasSelection)
+            return found;
+        var (start, end) = Range;
+        var barStart = Fraction.Zero;
+        for (var bar = 0; bar < Score.Bars.Count && barStart < end; bar++)
+        {
+            foreach (var element in Track.Measures[bar])
+                if (barStart + element.Offset >= start && barStart + element.Offset < end)
+                    found.Add((bar, element));
+            barStart += Score.BarLength(bar);
+        }
+        return found;
+    }
+
+    /// <summary>Puts the score back as the last <see cref="Remember"/>
+    /// kept it: for a change that was refused part way through.</summary>
+    public void Revert()
+    {
+        if (_undo.Count == 0)
+            return;
+        var entry = _undo[^1];
+        _undo.RemoveAt(_undo.Count - 1);
+        entry.Score.Names = Score.Names;
+        Score = entry.Score;
+        TrackIndex = Math.Clamp(entry.Track, 0, Score.Tracks.Count - 1);
+        Pos = entry.Pos;
+    }
 
     /// <summary>Moves with every change, so "is it saved" is a comparison.</summary>
     public long Version { get; private set; }
@@ -35,6 +85,7 @@ public sealed class Session
         TrackIndex = 0;
         Pos = new Pos(0, Fraction.Zero);
         ChordNote = -1;
+        Anchor = null;
         _undo.Clear();
         _redo.Clear();
         Version++;
@@ -76,6 +127,7 @@ public sealed class Session
         TrackIndex = Math.Clamp(entry.Track, 0, Score.Tracks.Count - 1);
         Pos = entry.Pos;
         ChordNote = -1;
+        Anchor = null;
         Version++;
         return entry.What;
     }

@@ -281,9 +281,9 @@ public sealed class MusicEditorTests
         ui.Press("pagedown");
         ui.Expect("measure 2, E 4 quarter");
         ui.Press("pagedown");
-        ui.Expect("end");
+        ui.Expect("double barline");
         ui.Press("pagedown");
-        ui.Expect("right, end");
+        ui.Expect("right, double barline");
     }
 
     [Fact]
@@ -394,5 +394,89 @@ public sealed class MusicEditorTests
         {
             folder.Delete(recursive: true);
         }
+    }
+
+    [Fact]
+    public void ShiftWithAMoveSelectsAndSaysWhatItTookIn()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "e", "f", "ctrl+home");
+        ui.Press("shift+right");
+        ui.Expect("C 4 quarter selected");
+        ui.Press("shift+right");
+        ui.Expect("D 4 quarter selected");
+        ui.Press("shift+left");
+        ui.Expect("D 4 quarter unselected");
+        ui.Press("shift+end");
+        ui.Expect("3 notes selected");
+        ui.Press("ctrl+a");
+        ui.Expect("4 notes selected");
+    }
+
+    [Fact]
+    public void CopyCutAndPasteCarryNotesAsTheyAre()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "e", "f", "ctrl+home", "shift+right", "shift+right");
+        ui.Press("ctrl+c");
+        ui.Expect("Copied 2 notes");
+        Keys(ui, "ctrl+end");
+        ui.Press("ctrl+v");
+        ui.Expect("Pasted 2 notes");
+        ui.Press("left");
+        ui.Expect("measure 2, D 4 quarter");
+        ui.Press("left");
+        ui.Expect("C 4 quarter");
+        // Cut leaves empty space where the notes were.
+        Keys(ui, "ctrl+home", "shift+right");
+        ui.Press("ctrl+x");
+        ui.Expect("Cut 1 note");
+        Keys(ui, "right");
+        ui.Press("left");
+        ui.Expect("empty, 1 beat");
+        // Pasted onto a note of the same length, it joins the chord.
+        Keys(ui, "right");
+        ui.Press("ctrl+v");
+        ui.Expect("Pasted 1 note");
+        ui.Press("left");
+        ui.Expect("C 4, D 4 quarter");
+        // Onto a note of another length it does not go, and nothing changes.
+        Keys(ui, "ctrl+end", "6", "g", "left");
+        ui.Press("ctrl+v");
+        ui.Expect("No room: G 4 half is in the way");
+    }
+
+    [Fact]
+    public void ANoteMovedOntoAnotherOfItsLengthJoinsIt()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "left");
+        ui.Press("shift+p");
+        ui.Expect("beat 1");
+        ui.Press("left");
+        ui.Expect("left, C 4, D 4 quarter");
+        // A half note cannot share a start with them.
+        Keys(ui, "right", "6", "e", "left", "5");
+        ui.Press("shift+p");
+        ui.Expect("No room: C 4, D 4 quarter is in the way");
+    }
+
+    [Fact]
+    public void ASelectionIsTransposedMovedAndDeletedAsOne()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "ctrl+home", "shift+right", "shift+right");
+        ui.Press("ctrl+shift+up");
+        ui.Expect("C 5, and 1 more");
+        ui.Press("p");
+        ui.Expect("beat 2");
+        ui.Press("delete");
+        ui.Expect("empty, 3 beats");
+        Keys(ui, "ctrl+home");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("measure 1, beat 1. C major, 4 4 time, tempo 120");
+        // With the measure empty, the next stop is the end of the piece.
+        ui.Press("right");
+        ui.Expect("double barline");
     }
 }
