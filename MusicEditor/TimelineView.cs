@@ -1,4 +1,4 @@
-﻿using Lightspeed.Core;
+using Lightspeed.Core;
 using Srui;
 
 namespace Lightspeed.MusicEditor;
@@ -113,7 +113,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         var parts = new List<string>();
         if (withMeasure && pos.Bar < Score.Bars.Count)
         {
-            parts.Add($"measure {pos.Bar + 1}");
+            parts.Add($"bar {pos.Bar + 1}");
             if (pos.Bar > 0 && Words.Events(Score.Bars[pos.Bar]) is { Length: > 0 } events)
                 parts.Add(events);
         }
@@ -218,17 +218,17 @@ public sealed class TimelineView : Widget, ICommandOwner
     }
 
     /// <summary>Where playback has got to, while something is playing.</summary>
-    public Func<Pos?>? Playhead { get; init; }
+    public Func<(int Bar, int Beat, int Percent)?>? Playhead { get; init; }
 
     /// <summary>Where the cursor is; while something is playing, where
     /// the playhead is, which is what the user is hearing.</summary>
     public string WhereAmI()
     {
         if (Playhead?.Invoke() is { } playing)
-            return $"playing, measure {playing.Bar + 1}, {Words.Beat(playing.Offset, Score.TimeAt(playing.Bar))}";
+            return $"bar {playing.Bar + 1} {Words.Beat(playing.Beat, playing.Percent, always: true)}, playing";
         var pos = _session.Pos;
         var time = Score.TimeAt(pos.Bar);
-        var where = pos.Bar >= Score.Bars.Count ? "double barline" : $"measure {pos.Bar + 1}, {Words.Beat(pos.Offset, time)}";
+        var where = pos.Bar >= Score.Bars.Count ? "double barline" : Words.Position(pos.Bar, pos.Offset, time);
         return $"{where}. {Words.Key(Score.KeyAt(pos.Bar))}, {Words.Time(time)}, {Words.Tempo(Score.TempoAt(pos.Bar))}";
     }
 
@@ -248,12 +248,12 @@ public sealed class TimelineView : Widget, ICommandOwner
                 Execute = execute,
             });
 
-        Add("Next Measure", "Move", KeyCombo.Plain(Key.PageDown), () => MoveMeasure(1),
-            "A measure on, at the same beat");
-        Add("Previous Measure", "Move", KeyCombo.Plain(Key.PageUp), () => MoveMeasure(-1),
-            "A measure back, at the same beat");
+        Add("Next Bar", "Move", KeyCombo.Plain(Key.PageDown), () => MoveMeasure(1),
+            "A bar on, at the same beat");
+        Add("Previous Bar", "Move", KeyCombo.Plain(Key.PageUp), () => MoveMeasure(-1),
+            "A bar back, at the same beat");
         Add("Jump", "Move", KeyCombo.WithCtrl(Key.Char('j')), () => Post(() => Jump?.Invoke()),
-            "Goes to a measure and beat, exactly");
+            "Goes to a bar and beat, exactly");
         Add("Where Am I", "Move", KeyCombo.CtrlShift(Key.Char('j')), () => Say(WhereAmI()));
 
         Add("Ring Up", "Change", KeyCombo.WithCtrl(Key.Up), () => Ring(1),
@@ -1184,7 +1184,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         Refresh();
         var moved = Score.Locate(origin);
         var beat = Words.Beat(moved.Offset, Score.TimeAt(moved.Bar));
-        Say(moved.Bar != from.Bar ? $"measure {moved.Bar + 1}, {beat}" : beat);
+        Say(moved.Bar != from.Bar ? $"bar {moved.Bar + 1} {beat}" : beat);
         Edited();
     }
 
@@ -1227,7 +1227,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         _pending = false;
         Refresh();
         var beat = Words.Beat(moved.Offset, Score.TimeAt(moved.Bar));
-        Say(moved.Bar != start.Bar ? $"measure {moved.Bar + 1}, {beat}" : beat);
+        Say(moved.Bar != start.Bar ? $"bar {moved.Bar + 1} {beat}" : beat);
         Edited();
     }
 

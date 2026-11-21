@@ -258,10 +258,10 @@ public sealed class Playback
 
     private List<Played> _played = new();
 
-    /// <summary>Where the playhead is: the measure being played and the
-    /// beat it is in, as a place at the start of that beat. Null when
-    /// nothing is playing.</summary>
-    public Pos? Playhead(Score score)
+    /// <summary>Where the playhead is: the bar being played, the beat
+    /// counted from 1, and how far through that beat as a percentage.
+    /// Null when nothing is playing.</summary>
+    public (int Bar, int Beat, int Percent)? Playhead(Score score)
     {
         if (!Playing || _played.Count == 0)
             return null;
@@ -271,9 +271,9 @@ public sealed class Playback
             index = 0;
         var (bar, start, perWhole) = _played[index];
         var beat = score.TimeAt(bar).Beat;
-        var beats = (long)Math.Floor(Math.Max(0, elapsed - start) / (beat.ToDouble() * perWhole));
-        var offset = beat * beats;
-        return new Pos(bar, offset < score.BarLength(bar) ? offset : Fraction.Zero);
+        var beats = Math.Max(0, elapsed - start) / (beat.ToDouble() * perWhole);
+        var whole = (int)Math.Floor(beats);
+        return (bar, whole + 1, Math.Min(99, (int)Math.Floor((beats - whole) * 100)));
     }
 
     public void Play(Score score, Pos from)

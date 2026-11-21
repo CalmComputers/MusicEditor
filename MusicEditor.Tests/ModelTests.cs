@@ -1,4 +1,4 @@
-﻿using Lightspeed.MusicEditor;
+using Lightspeed.MusicEditor;
 using Xunit;
 
 namespace MusicEditor.Tests;
@@ -185,7 +185,8 @@ public sealed class ModelTests
         Assert.Equal("half a beat", Words.Beats(Eighth, common));
         Assert.Equal("1 and a half beats", Words.Beats(new Fraction(3, 8), common));
         Assert.Equal("a quarter of a beat", Words.Beats(new Fraction(1, 16), common));
-        Assert.Equal("beat 2 and a half", Words.Beat(new Fraction(3, 8), common));
+        Assert.Equal("beat 2 50%", Words.Beat(new Fraction(3, 8), common));
+        Assert.Equal("bar 3 beat 1 0%", Words.Position(2, Fraction.Zero, common));
         Assert.Equal("2 beats", Words.Beats(new Fraction(6, 8), new TimeSig(6, 8)));
     }
 

@@ -429,7 +429,7 @@ public static class MusicEditorProgram
                 var beatText = split < 0 ? "1" : text[(split + 1)..].Trim();
                 if (!int.TryParse(measureText, out var measure) || measure < 1 || ParseDecimal(beatText) is not { } beats
                     || beats < Fraction.One)
-                    return "Type a measure, or a measure and a beat, like 5 or 5.3";
+                    return "Type a bar, or a bar and a beat, like 5 or 5.3";
                 var bar = measure - 1;
                 var offset = (beats - Fraction.One) * _session.Score.TimeAt(bar).Beat;
                 return _timeline.JumpTo(bar, offset) ? null : "There is no such place";
@@ -666,7 +666,7 @@ public static class MusicEditorProgram
             foreach (var (beats, unit) in CommonTimes)
                 Add($"Time {beats} {unit}", "Time", null, () => SetTime(new TimeSig(beats, unit)));
             Add("Time Signature", "Time", null, AskTime, "Any time signature, typed");
-            Add("Tempo", "Time", null, AskTempo, "Quarter notes a minute, from this measure");
+            Add("Tempo", "Time", null, AskTempo, "Quarter notes a minute, from this bar");
             foreach (var clef in new[] { Clef.Treble, Clef.Bass, Clef.Alto, Clef.Tenor })
                 Add($"Clef {clef}", "Tracks", null, () => SetClef(clef), "Which clef this track is printed in");
         }

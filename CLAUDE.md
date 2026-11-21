@@ -1,4 +1,4 @@
-﻿# Music Editor
+# Music Editor
 
 A Lightspeed program for writing music in notation by ear: a list of
 tracks and a timeline, notes typed by letter as MuseScore has it,
@@ -99,7 +99,7 @@ a plain final barline read from a file is not kept as a passenger.
 `TimelineView` is the one editing widget, role "timeline", named for
 its track. Its item is what is at the cursor, read as "C 4, E 4
 quarter", "half rest", "empty, 2 beats" (what is left of the space
-from the cursor), or "inside G 4 half, 1 beat in"; "measure 3" leads
+from the cursor), or "inside G 4 half, 1 beat in"; "bar 3" leads
 when the measure is not the one last read, with what changes there.
 A move makes a new item, which is read whole; an edit under a still
 cursor rewrites the item, and what the key says (the note's name) is
@@ -239,6 +239,10 @@ key (`musiceditor`) never changes.
 
 # 7. Conventions
 
+- What is said follows REAPER where it has a word: a measure is a
+  "bar", and a place is "bar 3 beat 2 50%", the percentage being how
+  far through the beat (`Words.Position`). The code and this file
+  say measure for the thing itself.
 - Speech follows `c:\CalmcomputersCentral\guidelines\screen-reader.md`.
   Terse; never repeat what was just spoken.
 - Tests assert what a reader hears, through SRUI's harness. In a

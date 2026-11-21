@@ -193,14 +193,23 @@ public static class Words
         return unit == "half" ? $"{part.Num} halves" : $"{part.Num} {unit}s";
     }
 
-    /// <summary>Where a place is in its measure: "beat 2", "beat 2 and a half".</summary>
-    public static string Beat(Fraction offset, TimeSig time)
+    /// <summary>Where a place is in its bar, as REAPER says it: the beat,
+    /// and how far through the beat as a percentage. "beat 2", "beat 2
+    /// 50%"; with <paramref name="percent"/>, "beat 2 0%" on the beat too.</summary>
+    public static string Beat(Fraction offset, TimeSig time, bool percent = false)
     {
         var beats = offset / time.Beat;
         var whole = beats.Floor;
         var part = beats - new Fraction(whole);
-        return part.IsZero ? $"beat {whole + 1}" : $"beat {whole + 1} and {Part(part)}";
+        return Beat((int)whole + 1, (int)Math.Round(part.ToDouble() * 100), percent);
     }
+
+    public static string Beat(int beat, int percent, bool always = false) =>
+        percent == 0 && !always ? $"beat {beat}" : $"beat {beat} {percent}%";
+
+    /// <summary>A place in full: "bar 3 beat 2 50%".</summary>
+    public static string Position(int bar, Fraction offset, TimeSig time) =>
+        $"bar {bar + 1} {Beat(offset, time, percent: true)}";
 
     public static string Key(KeySig key) =>
         key.Minor ? MinorKeys[key.Fifths + 7] + " minor" : MajorKeys[key.Fifths + 7] + " major";

@@ -1,4 +1,4 @@
-﻿using Lightspeed.MusicEditor;
+using Lightspeed.MusicEditor;
 using Srui;
 using Xunit;
 
@@ -51,7 +51,7 @@ public sealed class MusicEditorTests
     public void ANewScoreOpensOnItsEmptyFirstMeasure()
     {
         using var ui = Start();
-        ui.Expect("Untitled, Music Editor", "Track 1 timeline measure 1, empty, 4 beats");
+        ui.Expect("Untitled, Music Editor", "Track 1 timeline bar 1, empty, 4 beats");
     }
 
     [Fact]
@@ -154,12 +154,12 @@ public sealed class MusicEditorTests
         ui.Press("ctrl+shift+up");
         ui.Expect("G 5");
         Keys(ui, "right", "left");
-        ui.Expect("measure 1, C 4, E 4, G 5 quarter");
+        ui.Expect("bar 1, C 4, E 4, G 5 quarter");
         // Delete takes the picked note; with none picked, the chord.
         Keys(ui, "down", "delete");
         ui.Expect("E 4");
         Keys(ui, "right", "left");
-        ui.Expect("measure 1, C 4, E 4 quarter");
+        ui.Expect("bar 1, C 4, E 4 quarter");
         ui.Press("delete");
         ui.Expect("empty, 4 beats");
     }
@@ -228,7 +228,7 @@ public sealed class MusicEditorTests
         Keys(ui, "delete", "5", "right");
         ui.Press("left");
         Keys(ui, "ctrl+z");
-        ui.Expect("Undid delete", "measure 1, C 4, E 4 quarter");
+        ui.Expect("Undid delete", "bar 1, C 4, E 4 quarter");
     }
 
     [Fact]
@@ -258,9 +258,9 @@ public sealed class MusicEditorTests
         ui.Expect("edit selected 1.4");
         ui.Type("1 2.5");
         ui.Press("enter");
-        ui.Expect("Track 1 timeline measure 1, inside G 3 half, half a beat in");
+        ui.Expect("Track 1 timeline bar 1, inside G 3 half, half a beat in");
         ui.Press("ctrl+shift+j");
-        ui.Expect("measure 1, beat 2 and a half. C major, 4 4 time, tempo 120");
+        ui.Expect("bar 1 beat 2 50%. C major, 4 4 time, tempo 120");
         ui.Press("d");
         ui.Expect("Inside G 3 half. Delete it first, or add a voice for it.");
         // Left from inside goes to its start.
@@ -279,13 +279,13 @@ public sealed class MusicEditorTests
         using var ui = Start();
         Keys(ui, "7", "c", "5", "d", "e");
         Keys(ui, "ctrl+home", "right");
-        ui.Expect("measure 2, D 4 quarter");
+        ui.Expect("bar 2, D 4 quarter");
         ui.Press("right");
         ui.Expect("E 4 quarter");
         ui.Press("pageup");
-        ui.Expect("measure 1, inside C 4 whole, 1 beat in");
+        ui.Expect("bar 1, inside C 4 whole, 1 beat in");
         ui.Press("pagedown");
-        ui.Expect("measure 2, E 4 quarter");
+        ui.Expect("bar 2, E 4 quarter");
         ui.Press("pagedown");
         ui.Expect("double barline");
         ui.Press("pagedown");
@@ -311,7 +311,7 @@ public sealed class MusicEditorTests
         Keys(ui, "home", "right");
         ui.Expect("C 4 quarter tied");
         ui.Press("right");
-        ui.Expect("measure 2, C 4 quarter");
+        ui.Expect("bar 2, C 4 quarter");
         // Shortening the second piece shortens the note: one quarter.
         ui.Press("shift+l");
         ui.Expect("quarter");
@@ -356,7 +356,7 @@ public sealed class MusicEditorTests
         ui.Expect("Track 1");
         // Back on the first track at the same time, which there is empty.
         ui.Press("tab");
-        ui.Expect("Track 1 timeline measure 1, empty, 1 beat");
+        ui.Expect("Track 1 timeline bar 1, empty, 1 beat");
         // A voice is another lane of the same instrument.
         ui.Press("ctrl+shift+t");
         ui.Expect("Track 1, voice 2");
@@ -368,9 +368,9 @@ public sealed class MusicEditorTests
         using var ui = Start();
         Keys(ui, "c", "d");
         ui.Press("ctrl+z");
-        ui.Expect("Undid note", "measure 1, empty, 3 beats");
+        ui.Expect("Undid note", "bar 1, empty, 3 beats");
         ui.Press("ctrl+y");
-        ui.Expect("Redid note", "measure 1, empty, 2 beats");
+        ui.Expect("Redid note", "bar 1, empty, 2 beats");
         Keys(ui, "ctrl+z", "ctrl+z");
         ui.Press("ctrl+z");
         ui.Expect("Nothing to undo");
@@ -388,7 +388,7 @@ public sealed class MusicEditorTests
             var path = Path.Combine(folder.FullName, "tune.musicxml");
             File.WriteAllText(path, MusicXml.Write(score));
             using var ui = Start(path);
-            ui.Expect("tune.musicxml, Music Editor", "Track 1 timeline measure 1, C 4, E 4 quarter");
+            ui.Expect("tune.musicxml, Music Editor", "Track 1 timeline bar 1, C 4, E 4 quarter");
             // A change stars the task; saving takes the star off.
             ui.Press("right");
             ui.Press("g");
@@ -430,7 +430,7 @@ public sealed class MusicEditorTests
         ui.Press("ctrl+v");
         ui.Expect("Pasted 2 notes");
         ui.Press("left");
-        ui.Expect("measure 2, D 4 quarter");
+        ui.Expect("bar 2, D 4 quarter");
         ui.Press("left");
         ui.Expect("C 4 quarter");
         // Cut leaves empty space where the notes were.
@@ -479,7 +479,7 @@ public sealed class MusicEditorTests
         ui.Expect("empty, 3 beats");
         Keys(ui, "ctrl+home");
         ui.Press("ctrl+shift+j");
-        ui.Expect("measure 1, beat 1. C major, 4 4 time, tempo 120");
+        ui.Expect("bar 1 beat 1 0%. C major, 4 4 time, tempo 120");
         // With the measure empty, the next stop is the end of the piece.
         ui.Press("right");
         ui.Expect("double barline");
@@ -492,13 +492,13 @@ public sealed class MusicEditorTests
         Keys(ui, "c", "d", "e", "f", "g", "ctrl+home", "space");
         ui.Wait(1100);
         ui.Press("ctrl+shift+j");
-        ui.Expect("playing, measure 1, beat 3");
+        ui.Expect("bar 1 beat 3 20%, playing");
         ui.Wait(1000);
         ui.Press("ctrl+shift+j");
-        ui.Expect("playing, measure 2, beat 1");
+        ui.Expect("bar 2 beat 1 20%, playing");
         // Stopped, it is the cursor again, which has not moved.
         ui.Press("space");
         ui.Press("ctrl+shift+j");
-        ui.Expect("measure 1, beat 1. C major, 4 4 time, tempo 120");
+        ui.Expect("bar 1 beat 1 0%. C major, 4 4 time, tempo 120");
     }
 }
