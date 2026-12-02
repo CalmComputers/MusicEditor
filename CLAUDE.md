@@ -56,6 +56,11 @@ from both project files as `LightspeedRoot`. SRUI must sit beside it.
 A `Score` is bars and tracks. A `Bar` holds what changes at the start
 of a measure for every track - time signature, key, tempo - and a
 length of its own when it is not its time signature's (a pickup bar).
+It also holds the repeat signs: `RepeatStart` on a repeat's first
+measure, and `RepeatEnd`, how many times it is played, on its last.
+`Score.RepeatAt` finds the repeat a measure is in, `Score.AddRepeat`
+makes one (any it overlaps gives way, since a repeat does not hold
+another), and `Score.ExpandRepeat` writes one out.
 A `Track` is one lane: one voice of one staff of one instrument, with
 its elements measure by measure. Tracks that share a `Part` are one
 instrument, so a piano's two staves, or a second voice, are further
@@ -163,6 +168,19 @@ heard in place of the reading.
   Playback halves a staccato, holds a tenuto, and plays the accents
   louder; a fermata is not played yet.
 - W goes to the start of the track, as Control+Home does.
+- Repeats. Control+R makes the bars the selection touches, or with
+  none the bar the cursor is in, a repeat ("Repeat, bars 2 to 4"). It
+  is the bars', so every track's, and a selection that ends on a
+  barline does not take in the bar after. Doing it again over a
+  repeat that is there replaces it: that is how its range is changed.
+  The signs are read with the bar ("bar 2, repeat start", "bar 4,
+  repeat end"). Q goes to the first bar of the repeat the cursor is
+  in. Control+Shift+R expands it: its bars are copied after it, once
+  for each further time through, in every track, the signs come off,
+  and what follows moves later; a tempo, key, or time that changed
+  inside it is put back on the copy's first bar, so it sounds as it
+  did. A repeat with numbered endings is not expanded yet. Remove
+  Repeat (no key) takes the signs off and leaves the music.
 - Shift with a move selects, from where the cursor was to where the
   move goes: Left and Right, Page Up and Page Down, Home and End (End
   to the barline), with Control the piece's ends, and Control+A the
@@ -209,7 +227,10 @@ and chord flag); writing works them out again. Each staff and voice
 of a part with notes in it becomes a track. What is not modelled -
 dynamics, text, chord symbols, barlines, layout, grace notes - is
 kept as XML by part, measure, and offset (`Score.Passengers`) and
-written back where it was. Tuplets are written with their brackets,
+written back where it was. A barline's repeat sign is the exception:
+it is read onto the `Bar` and taken off the barline, which is then
+kept only if it holds something else (an ending); the writer puts
+the sign back on that barline, or on one of its own. Tuplets are written with their brackets,
 worked out from where a run of them is back on the plain grid
 (`TupletBrackets`); for print the rests that fill a gap finish an
 unfinished tuplet. A compressed `.mxl` is
@@ -233,10 +254,10 @@ setting, defaulting to `C:\Program Files\MuseScore 4\bin`. MuseScore
 `Playback.Perform` turns the score into timed MIDI messages from a
 place: ties merged, tempo followed, one channel per part (stepping
 over channel 10). Repeats are taken: `Playback.Route` is the measures
-in the order they are played, read from the repeat signs and numbered
-endings on the barlines a file carried, which are passengers and not
-part of the model, so they can be heard and kept but not yet written
-from the keyboard. A repeat with no start sign goes back to the
+in the order they are played, read from the bars' repeat signs and
+from the numbered endings on the barlines a file carried, which are
+passengers and not part of the model, so endings can be heard and
+kept but not yet written from the keyboard. A repeat with no start sign goes back to the
 beginning; an ending is played only on its own time through. Segno,
 coda, and da capo are not followed. Playing from the cursor starts at
 the first time its measure comes up. `Playback.Playhead` is the

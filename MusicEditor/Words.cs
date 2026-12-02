@@ -243,6 +243,16 @@ public static class Words
         _ => "treble clef",
     };
 
+    /// <summary>The repeat signs on a measure: "repeat start", "repeat
+    /// end", and how many times when that is not twice.</summary>
+    public static string Repeat(Bar bar)
+    {
+        var times = bar.RepeatEnd > 2 ? $", {bar.RepeatEnd} times" : "";
+        if (bar.RepeatStart)
+            return bar.RepeatEnd > 0 ? "repeat start and end" + times : "repeat start";
+        return bar.RepeatEnd > 0 ? "repeat end" + times : "";
+    }
+
     /// <summary>What changes at a measure, in the order print shows it.</summary>
     public static string Events(Bar bar)
     {

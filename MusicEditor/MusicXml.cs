@@ -27,7 +27,7 @@ public sealed class Unreadable : Exception
 /// metre, because print needs a measure to add up.
 ///
 /// What this program does not model - dynamics, text, chord symbols,
-/// barlines, layout - rides along as passengers: kept as XML by part,
+/// barlines but for their repeat signs, layout - rides along as passengers: kept as XML by part,
 /// measure, and offset, and written back where it was.</summary>
 public static class MusicXml
 {
@@ -237,9 +237,32 @@ public static class MusicXml
                     if (t < tracks.Count - 1 && at > Fraction.Zero)
                         measure.Add(new XElement("backup", new XElement("duration", Units(at))));
                 }
+                // The repeat signs go on the barline a file carried there
+                // (it may hold an ending), or on one of their own.
+                if (bar.RepeatStart)
+                {
+                    var left = measure.Elements("barline").FirstOrDefault(x => x.Attribute("location")?.Value == "left");
+                    if (left is null)
+                        measure.AddFirst(left = new XElement("barline", new XAttribute("location", "left"),
+                            new XElement("bar-style", "heavy-light")));
+                    left.Add(new XElement("repeat", new XAttribute("direction", "forward")));
+                }
+                if (bar.RepeatEnd > 0)
+                {
+                    var right = measure.Elements("barline")
+                        .LastOrDefault(x => x.Attribute("location")?.Value is null or "right");
+                    if (right is null)
+                        measure.Add(right = new XElement("barline", new XAttribute("location", "right"),
+                            new XElement("bar-style", "light-heavy")));
+                    var repeat = new XElement("repeat", new XAttribute("direction", "backward"));
+                    if (bar.RepeatEnd > 2)
+                        repeat.Add(new XAttribute("times", bar.RepeatEnd));
+                    right.Add(repeat);
+                }
                 // The piece ends on a double barline, unless the file it
                 // came from ended it some other way.
-                if (b == score.Bars.Count - 1 && !passengers.Any(k => k.Xml.StartsWith("<barline", StringComparison.Ordinal)))
+                if (b == score.Bars.Count - 1 && bar.RepeatEnd == 0
+                    && !passengers.Any(k => k.Xml.StartsWith("<barline", StringComparison.Ordinal)))
                     measure.Add(new XElement("barline", new XAttribute("location", "right"),
                         new XElement("bar-style", "light-heavy")));
             }
@@ -673,6 +696,21 @@ public static class MusicXml
                             // The plain final barline: the end of the
                             // piece has one wherever it is, so it is not kept.
                             break;
+                        case "barline" when child.Element("repeat") is { } repeat:
+                            {
+                                // A repeat sign is the bar's own; what else the
+                                // barline holds (an ending) rides along.
+                                if (repeat.Attribute("direction")?.Value == "forward")
+                                    bar.RepeatStart = true;
+                                else
+                                    bar.RepeatEnd = Math.Max(bar.RepeatEnd,
+                                        Math.Max(ParseInt(repeat.Attribute("times")?.Value) ?? 2, 2));
+                                var rest = new XElement(child);
+                                rest.Elements("repeat").Remove();
+                                if (rest.Elements().Any(e => e.Name.LocalName != "bar-style"))
+                                    Keep(rest);
+                                break;
+                            }
                         default:
                             Keep(child);
                             break;

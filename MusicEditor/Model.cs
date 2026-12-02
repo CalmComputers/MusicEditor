@@ -100,17 +100,30 @@ public readonly record struct KeySig(int Fifths, bool Minor, bool Paired = false
 
 /// <summary>What changes at the start of a measure, for every track: null
 /// means it carries on from before. <see cref="Length"/> is a measure's
-/// own length when that is not its time signature's: a pickup bar.</summary>
+/// own length when that is not its time signature's: a pickup bar.
+/// A repeat is two signs: <see cref="RepeatStart"/> on its first measure
+/// and <see cref="RepeatEnd"/>, how many times it is played, on its last
+/// (0 is no sign). They are for every track, as the barlines are.</summary>
 public sealed class Bar
 {
     public TimeSig? Time;
     public KeySig? Key;
     public double? Tempo;
     public Fraction? Length;
+    public bool RepeatStart;
+    public int RepeatEnd;
 
-    public bool HasEvents => Time is not null || Key is not null || Tempo is not null;
+    public bool HasEvents => Time is not null || Key is not null || Tempo is not null || RepeatStart || RepeatEnd > 0;
 
-    public Bar Clone() => new() { Time = Time, Key = Key, Tempo = Tempo, Length = Length };
+    public Bar Clone() => new()
+    {
+        Time = Time,
+        Key = Key,
+        Tempo = Tempo,
+        Length = Length,
+        RepeatStart = RepeatStart,
+        RepeatEnd = RepeatEnd,
+    };
 }
 
 public enum Clef
@@ -542,6 +555,108 @@ public sealed class Score
         foreach (var (_, e) in chain)
             total += e.Duration;
         return total;
+    }
+
+    // -- Repeats --
+
+    /// <summary>The repeat a measure is in, first measure to last: from
+    /// the start sign before it, or with none from the end of the repeat
+    /// before or the beginning of the piece, to the end sign after it.</summary>
+    public (int Start, int End)? RepeatAt(int bar)
+    {
+        var end = -1;
+        for (var i = Math.Max(bar, 0); i < Bars.Count && end < 0; i++)
+        {
+            if (i > bar && Bars[i].RepeatStart)
+                return null;
+            if (Bars[i].RepeatEnd > 0)
+                end = i;
+        }
+        if (end < 0)
+            return null;
+        var start = 0;
+        for (var i = end; i >= 0; i--)
+        {
+            if (Bars[i].RepeatStart)
+            {
+                start = i;
+                break;
+            }
+            if (i < end && Bars[i].RepeatEnd > 0)
+            {
+                start = i + 1;
+                break;
+            }
+        }
+        return start <= bar ? (start, end) : null;
+    }
+
+    /// <summary>Takes a repeat's signs off; the music stays as it is.</summary>
+    public void RemoveRepeat(int start, int end)
+    {
+        Bars[start].RepeatStart = false;
+        Bars[end].RepeatEnd = 0;
+    }
+
+    /// <summary>Makes measures start to end a repeat, played twice. A
+    /// repeat does not hold another, so any it would overlap gives way:
+    /// this is also how a repeat's range is changed.</summary>
+    public void AddRepeat(int start, int end)
+    {
+        for (var bar = start; bar <= end; bar++)
+            if (RepeatAt(bar) is { } old)
+                RemoveRepeat(old.Start, old.End);
+        Bars[start].RepeatStart = true;
+        Bars[end].RepeatEnd = 2;
+    }
+
+    private bool HasEnding(int bar) => Passengers.Any(p => p.Key.Bar == bar && p.Value.Any(v =>
+        v.Xml.StartsWith("<barline", StringComparison.Ordinal) && v.Xml.Contains("<ending", StringComparison.Ordinal)));
+
+    /// <summary>Writes a repeat out: its measures are copied after it, in
+    /// every track, once for each further time it is played, and its
+    /// signs come off. Everything after moves later. Returns null, or why
+    /// not; then nothing has changed.</summary>
+    public string? ExpandRepeat(int start, int end, out int added)
+    {
+        added = 0;
+        for (var bar = start; bar <= Math.Min(end + 1, Bars.Count - 1); bar++)
+            if (HasEnding(bar))
+                return "A repeat with numbered endings can't be expanded yet";
+        var times = Math.Max(Bars[end].RepeatEnd, 2);
+        var length = end - start + 1;
+        added = length * (times - 1);
+        RemoveRepeat(start, end);
+        // Going back, the time, key, and tempo were the first measure's
+        // again: the copy says so where they changed on the way.
+        var (time, key, tempo) = (TimeAt(start), KeyAt(start), TempoAt(start));
+        var (endTime, endKey, endTempo) = (TimeAt(end), KeyAt(end), TempoAt(end));
+        var shift = added;
+        Passengers = Passengers.ToDictionary(
+            p => p.Key.Bar > end ? (p.Key.Part, p.Key.Bar + shift) : p.Key, p => p.Value);
+        var riding = Passengers.Where(p => p.Key.Bar >= start && p.Key.Bar <= end).ToList();
+        for (var copy = 0; copy < added; copy++)
+        {
+            var from = start + copy % length;
+            var at = end + 1 + copy;
+            var bar = Bars[from].Clone();
+            if (from == start)
+            {
+                bar.Time = time != endTime ? time : null;
+                bar.Key = key != endKey ? key : null;
+                bar.Tempo = tempo != endTempo ? tempo : null;
+            }
+            Bars.Insert(at, bar);
+            foreach (var track in Tracks)
+                track.Measures.Insert(at, track.Measures[from].Select(e => e.Clone()).ToList());
+            foreach (var passenger in riding.Where(p => p.Key.Bar == from))
+                Passengers[(passenger.Key.Part, at)] = passenger.Value.ToList();
+        }
+        // A note tied out of the repeat's last measure is tied to what
+        // follows it now, if that is the same note.
+        foreach (var track in Tracks)
+            FixTies(track);
+        return null;
     }
 
     /// <summary>What a time signature at this measure would cut off: true

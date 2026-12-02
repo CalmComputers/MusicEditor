@@ -224,38 +224,110 @@ public sealed class ModelTests
         // Measures 2 to 4 repeat; measure 4 is the first ending and
         // measure 5 the second.
         var score = WithBarlines(6,
-            (1, "<barline location=\"left\"><repeat direction=\"forward\" /></barline>"),
             (3, "<barline location=\"left\"><ending number=\"1\" type=\"start\" /></barline>"),
-            (3, "<barline location=\"right\"><ending number=\"1\" type=\"stop\" /><repeat direction=\"backward\" /></barline>"),
+            (3, "<barline location=\"right\"><ending number=\"1\" type=\"stop\" /></barline>"),
             (4, "<barline location=\"left\"><ending number=\"2\" type=\"start\" /></barline>"),
             (4, "<barline location=\"right\"><ending number=\"2\" type=\"discontinue\" /></barline>"));
+        score.Bars[1].RepeatStart = true;
+        score.Bars[3].RepeatEnd = 2;
         Assert.Equal(new[] { 0, 1, 2, 3, 1, 2, 4, 5 }, Playback.Route(score));
     }
 
     [Fact]
     public void ARepeatWithNoStartGoesBackToTheBeginning()
     {
-        var score = WithBarlines(3, (1, "<barline location=\"right\"><repeat direction=\"backward\" /></barline>"));
+        var score = WithBarlines(3);
+        score.Bars[1].RepeatEnd = 2;
         Assert.Equal(new[] { 0, 1, 0, 1, 2 }, Playback.Route(score));
     }
 
     [Fact]
     public void TwoRepeatedSectionsInARowEachPlayTwice()
     {
-        var score = WithBarlines(4,
-            (1, "<barline location=\"right\"><repeat direction=\"backward\" /></barline>"),
-            (2, "<barline location=\"left\"><repeat direction=\"forward\" /></barline>"),
-            (3, "<barline location=\"right\"><repeat direction=\"backward\" /></barline>"));
+        var score = WithBarlines(4);
+        score.Bars[1].RepeatEnd = 2;
+        score.Bars[2].RepeatStart = true;
+        score.Bars[3].RepeatEnd = 2;
         Assert.Equal(new[] { 0, 1, 0, 1, 2, 3, 2, 3 }, Playback.Route(score));
     }
 
     [Fact]
     public void ARepeatedNoteIsPlayedEachTimeThrough()
     {
-        var score = WithBarlines(2, (0, "<barline location=\"right\"><repeat direction=\"backward\" /></barline>"));
+        var score = WithBarlines(2);
+        score.Bars[0].RepeatEnd = 2;
         score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), Quarter, new[] { P("C4") });
         score.Place(score.Tracks[0], new Pos(1, Fraction.Zero), Quarter, new[] { P("E4") });
         var notes = Playback.Perform(score, new Pos(0, Fraction.Zero)).Where(e => (e.Status & 0xF0) == 0x90).ToList();
         Assert.Equal(new[] { (0.0, 60), (2000.0, 60), (4000.0, 64) }, notes.Select(n => (n.Time, n.Data1)));
+    }
+
+    [Fact]
+    public void ARepeatIsFoundFromAnyMeasureInIt()
+    {
+        var score = WithBarlines(6);
+        score.AddRepeat(2, 4);
+        Assert.Null(score.RepeatAt(1));
+        Assert.Equal((2, 4), score.RepeatAt(2));
+        Assert.Equal((2, 4), score.RepeatAt(4));
+        Assert.Null(score.RepeatAt(5));
+        // One with no start sign starts after the repeat before it.
+        score.Bars[5].RepeatEnd = 2;
+        Assert.Equal((5, 5), score.RepeatAt(5));
+    }
+
+    [Fact]
+    public void ANewRepeatReplacesTheOnesItOverlaps()
+    {
+        var score = WithBarlines(6);
+        score.AddRepeat(1, 2);
+        score.AddRepeat(2, 4);
+        Assert.Null(score.RepeatAt(1));
+        Assert.Equal((2, 4), score.RepeatAt(3));
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 2, 3, 4, 5 }, Playback.Route(score));
+    }
+
+    [Fact]
+    public void ExpandingARepeatWritesItOutInEveryTrack()
+    {
+        var score = WithBarlines(4);
+        var second = new Track { Name = "Track 2", PartName = "Track 2", Part = 1 };
+        score.Tracks.Add(second);
+        score.EnsureBars(4);
+        var track = score.Tracks[0];
+        score.Place(track, new Pos(0, Fraction.Zero), Quarter, new[] { P("C4") });
+        score.Place(track, new Pos(1, Fraction.Zero), Quarter, new[] { P("D4") });
+        score.Place(track, new Pos(2, Fraction.Zero), Quarter, new[] { P("E4") });
+        score.Place(track, new Pos(3, Fraction.Zero), Quarter, new[] { P("F4") });
+        score.Place(second, new Pos(2, Half), Half, new[] { P("G3") });
+        score.Bars[2].Tempo = 90;
+        score.Bars[3].Key = new KeySig(2, false);
+        score.AddRepeat(1, 2);
+        var route = Playback.Route(score);
+        var before = Playback.Perform(score, new Pos(0, Fraction.Zero));
+
+        Assert.Null(score.ExpandRepeat(1, 2, out var added));
+        Assert.Equal(2, added);
+        Assert.Equal("0:C 4 quarter | 0:D 4 quarter | 0:E 4 quarter | 0:D 4 quarter | 0:E 4 quarter | 0:F 4 quarter",
+            Lane(score, track));
+        Assert.Equal(" |  | 1/2:G 3 half |  | 1/2:G 3 half | ", Lane(score, second));
+        Assert.Null(score.RepeatAt(1));
+        // The tempo goes back as the repeat did, and the key change is
+        // still on the measure after.
+        Assert.Equal(new double?[] { 120, null, 90, 120, 90, null }, score.Bars.Select(b => b.Tempo));
+        Assert.Equal(new KeySig(2, false), score.Bars[5].Key);
+        // It sounds exactly as it did.
+        Assert.Equal(route.Count, score.Bars.Count);
+        Assert.Equal(before, Playback.Perform(score, new Pos(0, Fraction.Zero)));
+    }
+
+    [Fact]
+    public void ARepeatWithEndingsIsNotExpanded()
+    {
+        var score = WithBarlines(4, (2, "<barline location=\"left\"><ending number=\"1\" type=\"start\" /></barline>"));
+        score.AddRepeat(1, 2);
+        Assert.NotNull(score.ExpandRepeat(1, 2, out _));
+        Assert.Equal((1, 2), score.RepeatAt(1));
+        Assert.Equal(4, score.Bars.Count);
     }
 }

@@ -657,4 +657,37 @@ public sealed class MusicEditorTests
         ui.Press("ctrl+shift+j");
         ui.Expect("bar 1 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
     }
+
+    [Fact]
+    public void TheBarsSelectedBecomeARepeatWhichCanBeGoneBackThroughAndExpanded()
+    {
+        using var ui = Start();
+        Keys(ui, "1", "c", "d", "e", "ctrl+home", "right");
+        Keys(ui, "shift+pagedown", "shift+pagedown");
+        ui.Press("ctrl+r");
+        ui.Expect("Repeat, bars 2 to 3");
+        ui.Press("left");
+        ui.Expect("bar 3, repeat end, E 4 whole");
+        ui.Press("q");
+        ui.Expect("bar 2, repeat start, D 4 whole");
+        ui.Press("left");
+        ui.Press("q");
+        ui.Expect("Not in a repeat");
+        // It is heard twice.
+        _midi.TakeNotesOn();
+        Keys(ui, "ctrl+space");
+        ui.Wait(12000);
+        Assert.Equal(new[] { 60, 62, 64, 62, 64 }, _midi.TakeNotesOn());
+        // Expanded, it is bars of its own and no repeat.
+        Keys(ui, "right");
+        ui.Press("ctrl+shift+r");
+        ui.Expect("Expanded, 2 bars added");
+        Keys(ui, "right");
+        ui.Press("right");
+        ui.Expect("bar 4, D 4 whole");
+        ui.Press("q");
+        ui.Expect("Not in a repeat");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid expand repeat", "bar 2, repeat start, D 4 whole");
+    }
 }

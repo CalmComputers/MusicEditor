@@ -174,9 +174,9 @@ public sealed class Playback
 
     /// <summary>The measures in the order they are played: repeat signs
     /// send the music back, and a numbered ending is played only on its
-    /// own time through. The signs are read from the barlines a file
-    /// carried (they are passengers, not part of the model). Segno, coda,
-    /// and da capo are not followed.</summary>
+    /// own time through. The repeat signs are the bars' own; the endings
+    /// are read from the barlines a file carried (they are passengers,
+    /// not part of the model). Segno, coda, and da capo are not followed.</summary>
     public static List<int> Route(Score score)
     {
         var count = score.Bars.Count;
@@ -187,6 +187,8 @@ public sealed class Playback
         for (var b = 0; b < count; b++)
         {
             var closes = false;
+            forward[b] = score.Bars[b].RepeatStart;
+            backward[b] = score.Bars[b].RepeatEnd;
             foreach (var xml in score.Passengers.Where(p => p.Key.Bar == b).SelectMany(p => p.Value).Select(v => v.Xml))
             {
                 if (!xml.StartsWith("<barline", StringComparison.Ordinal))
@@ -199,14 +201,6 @@ public sealed class Playback
                 catch (System.Xml.XmlException)
                 {
                     continue;
-                }
-                if (barline.Element("repeat")?.Attribute("direction")?.Value is { } direction)
-                {
-                    if (direction == "forward")
-                        forward[b] = true;
-                    else
-                        backward[b] = Math.Max(backward[b],
-                            int.TryParse(barline.Element("repeat")?.Attribute("times")?.Value, out var times) ? times : 2);
                 }
                 if (barline.Element("ending") is { } ending)
                 {

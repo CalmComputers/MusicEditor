@@ -210,4 +210,41 @@ public sealed class MusicXmlTests
                 File.Delete(output);
         }
     }
+
+    [Fact]
+    public void RepeatsAreWrittenOnTheirBarlinesAndReadBack()
+    {
+        var score = Sample();
+        score.EnsureBars(4);
+        score.AddRepeat(1, 2);
+        score.Bars[2].RepeatEnd = 3;
+        var file = MusicXml.Write(score);
+        Assert.Contains("<repeat direction=\"forward\" />", file);
+        Assert.Contains("<repeat direction=\"backward\" times=\"3\" />", file);
+        var read = MusicXml.Read(file);
+        Assert.Equal(score.Bars.Select(b => (b.RepeatStart, b.RepeatEnd)), read.Bars.Select(b => (b.RepeatStart, b.RepeatEnd)));
+        // The signs are the bars' now: no barline rides along for them.
+        Assert.DoesNotContain(read.Passengers.Values.SelectMany(v => v), v => v.Xml.Contains("barline"));
+        Assert.Equal(file, MusicXml.Write(read));
+    }
+
+    [Fact]
+    public void AnEndingKeepsItsBarlineAndTheRepeatGoesBackOnIt()
+    {
+        var score = Score.New();
+        score.EnsureBars(3);
+        score.Passengers[(0, 1)] = new List<(Fraction, string)>
+        {
+            (Fraction.Zero, "<barline location=\"left\"><ending number=\"1\" type=\"start\" /></barline>"),
+            (Fraction.One, "<barline location=\"right\"><bar-style>light-heavy</bar-style><ending number=\"1\" type=\"stop\" /></barline>"),
+        };
+        score.Bars[1].RepeatEnd = 2;
+        var file = MusicXml.Write(score);
+        Assert.Contains("<ending number=\"1\" type=\"stop\" /><repeat direction=\"backward\" /></barline>",
+            file.Replace("\r", "").Replace("\n", "").Replace("  ", ""));
+        var read = MusicXml.Read(file);
+        Assert.Equal(2, read.Bars[1].RepeatEnd);
+        Assert.Equal(file, MusicXml.Write(read));
+        Assert.Equal(new[] { 0, 1, 0, 2 }, Playback.Route(read));
+    }
 }

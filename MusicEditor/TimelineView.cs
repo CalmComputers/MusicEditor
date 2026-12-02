@@ -36,7 +36,11 @@ namespace Lightspeed.MusicEditor;
 ///
 /// Marks. S, U, V, O, and H put staccato, tenuto, an accent, marcato,
 /// and a fermata on the note or on every note selected, or take them
-/// off. W goes to the start of the track.</summary>
+/// off. W goes to the start of the track.
+///
+/// Repeats. Control+R makes the bars selected a repeat, Q goes to the
+/// start of the repeat the cursor is in, and Control+Shift+R writes it
+/// out as bars of its own.</summary>
 public sealed class TimelineView : Widget, ICommandOwner
 {
     private static readonly Role TimelineRole = new("timeline");
@@ -174,6 +178,8 @@ public sealed class TimelineView : Widget, ICommandOwner
         if (withMeasure && pos.Bar < Score.Bars.Count)
         {
             parts.Add($"bar {pos.Bar + 1}");
+            if (Words.Repeat(Score.Bars[pos.Bar]) is { Length: > 0 } repeat)
+                parts.Add(repeat);
             if (pos.Bar > 0 && Words.Events(Score.Bars[pos.Bar]) is { Length: > 0 } events)
                 parts.Add(events);
         }
@@ -317,6 +323,15 @@ public sealed class TimelineView : Widget, ICommandOwner
         Add("Go To Start", "Move", KeyCombo.Plain(Key.Char('w')), () => GoTo(new Pos(0, Fraction.Zero)),
             "The start of the track");
         Add("Where Am I", "Move", KeyCombo.CtrlShift(Key.Char('j')), () => Say(WhereAmI()));
+        Add("Go To Repeat Start", "Move", KeyCombo.Plain(Key.Char('q')), GoToRepeatStart,
+            "The first bar of the repeat the cursor is in");
+
+        Add("Repeat", "Repeat", KeyCombo.WithCtrl(Key.Char('r')), AddRepeat,
+            "Makes the bars selected, or the bar the cursor is in, a repeat, in every track");
+        Add("Expand Repeat", "Repeat", KeyCombo.CtrlShift(Key.Char('r')), ExpandRepeat,
+            "Writes the repeat out as bars of its own, and takes the signs off");
+        Add("Remove Repeat", "Repeat", null, RemoveRepeat,
+            "Takes the repeat signs off; the music is played once");
 
         Add("Ring Up", "Change", KeyCombo.WithCtrl(Key.Up), () => Ring(1),
             "Raises the note by what the ring is set to: a semitone, a diatonic step, or a longer duration");
@@ -600,6 +615,83 @@ public sealed class TimelineView : Widget, ICommandOwner
             if (IsFocused)
                 AnnounceBoundary(direction < 0 ? Boundary.Left : Boundary.Right);
         }
+    }
+
+    // -- Repeats --
+
+    private static string BarRange(int start, int end) =>
+        start == end ? $"bar {start + 1}" : $"bars {start + 1} to {end + 1}";
+
+    /// <summary>The bars the selection touches, or with none the bar the
+    /// cursor is in, become a repeat. It is the bars', so every track's.</summary>
+    private void AddRepeat()
+    {
+        var bars = Score.Bars.Count;
+        var (first, last) = (_session.Pos.Bar, _session.Pos.Bar);
+        if (_session.HasSelection)
+        {
+            var (low, high) = _session.Range;
+            first = Score.Locate(low).Bar;
+            var to = Score.Locate(high);
+            // A selection that ends on a barline does not take in the bar after.
+            last = to.Offset.IsZero && to.Bar > first ? to.Bar - 1 : to.Bar;
+        }
+        last = Math.Min(last, bars - 1);
+        if (first >= bars)
+        {
+            Say("No bar here to repeat");
+            return;
+        }
+        _session.Remember("repeat");
+        Score.AddRepeat(first, last);
+        Say($"Repeat, {BarRange(first, last)}");
+        Edited();
+    }
+
+    private void GoToRepeatStart()
+    {
+        if (Score.RepeatAt(_session.Pos.Bar) is not { } repeat)
+        {
+            Say("Not in a repeat");
+            return;
+        }
+        GoTo(new Pos(repeat.Start, Fraction.Zero));
+    }
+
+    private void RemoveRepeat()
+    {
+        if (Score.RepeatAt(_session.Pos.Bar) is not { } repeat)
+        {
+            Say("Not in a repeat");
+            return;
+        }
+        _session.Remember("remove repeat");
+        Score.RemoveRepeat(repeat.Start, repeat.End);
+        Say($"Repeat removed, {BarRange(repeat.Start, repeat.End)}");
+        Edited();
+    }
+
+    /// <summary>The repeat the cursor is in is written out, and is a
+    /// repeat no longer. The cursor stays where it is: what is added is
+    /// after it.</summary>
+    private void ExpandRepeat()
+    {
+        if (Score.RepeatAt(_session.Pos.Bar) is not { } repeat)
+        {
+            Say("Not in a repeat");
+            return;
+        }
+        _session.Remember("expand repeat");
+        if (Score.ExpandRepeat(repeat.Start, repeat.End, out var added) is { } refusal)
+        {
+            _session.Forget();
+            Say(refusal);
+            return;
+        }
+        Leave();
+        Refresh();
+        Say($"Expanded, {(added == 1 ? "1 bar" : $"{added} bars")} added");
+        Edited();
     }
 
     // -- Selecting --
