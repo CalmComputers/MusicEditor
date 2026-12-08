@@ -20,7 +20,7 @@ public sealed class NoteSlider : Widget
     /// come to, and again as it changes.</summary>
     protected override Srui.Element? CurrentItem => _item;
 
-    private void Name() => _item.Value = Words.PitchName(Spelled(_note, _fifths()));
+    private void Respell() => _item.Value = Words.PitchName(Spelled(_note, _fifths()));
 
     /// <param name="fifths">The key signature, sharps counted up and
     /// flats down, asked each time a note is named.</param>
@@ -29,7 +29,7 @@ public sealed class NoteSlider : Widget
     {
         _fifths = fifths;
         _note = Math.Clamp(note, Lowest, Highest);
-        Name();
+        Respell();
     }
 
     /// <summary>The note, as MIDI numbers keys.</summary>
@@ -39,7 +39,7 @@ public sealed class NoteSlider : Widget
         set
         {
             _note = Math.Clamp(value, Lowest, Highest);
-            Name();
+            Respell();
         }
     }
 
@@ -110,7 +110,7 @@ public sealed class NoteSlider : Widget
             return true;
         }
         _note = next;
-        Name();
+        Respell();
         PostChanged();
         return true;
     }
