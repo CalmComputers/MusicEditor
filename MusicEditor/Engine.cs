@@ -53,7 +53,9 @@ public interface IEngine : IDisposable
     void SetNotes(int strip, IReadOnlyList<EngineNote> notes);
     void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points);
     void SetBars(IReadOnlyList<(double Start, double Length)> bars);
-    void SetClicks(IReadOnlyList<(double Beat, bool Accent)> clicks);
+    /// <summary>The metronome's clicks, each its beat and its kind: 0 a
+    /// division of a beat, 1 a beat, 2 the first beat of a bar.</summary>
+    void SetClicks(IReadOnlyList<(double Beat, int Kind)> clicks);
     void SetClickGain(float gain);
 
     void Play(double beat, double countIn);
@@ -114,7 +116,7 @@ public sealed unsafe class CalmDawEngine : IEngine
     private struct CClick
     {
         public double Beat;
-        public int Accent;
+        public int Kind;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -294,9 +296,9 @@ public sealed unsafe class CalmDawEngine : IEngine
             calmdaw_set_bars(_daw, p, (nuint)raw.Length);
     }
 
-    public void SetClicks(IReadOnlyList<(double Beat, bool Accent)> clicks)
+    public void SetClicks(IReadOnlyList<(double Beat, int Kind)> clicks)
     {
-        var raw = clicks.Select(c => new CClick { Beat = c.Beat, Accent = c.Accent ? 1 : 0 }).ToArray();
+        var raw = clicks.Select(c => new CClick { Beat = c.Beat, Kind = c.Kind }).ToArray();
         fixed (CClick* p = raw)
             calmdaw_set_clicks(_daw, p, (nuint)raw.Length);
     }
@@ -397,7 +399,7 @@ public sealed class SilentEngine : IEngine
     public void SetNotes(int strip, IReadOnlyList<EngineNote> notes) { }
     public void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points) { }
     public void SetBars(IReadOnlyList<(double Start, double Length)> bars) { }
-    public void SetClicks(IReadOnlyList<(double Beat, bool Accent)> clicks) { }
+    public void SetClicks(IReadOnlyList<(double Beat, int Kind)> clicks) { }
     public void SetClickGain(float gain) { }
     public void Play(double beat, double countIn) { }
     public void Stop() { }

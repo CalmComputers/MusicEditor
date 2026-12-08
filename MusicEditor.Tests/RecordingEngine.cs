@@ -28,7 +28,7 @@ public sealed class RecordingEngine : IEngine
 
     public Dictionary<int, bool> Strips { get; } = new();
     public Dictionary<(int Strip, bool Effect), (string Id, byte[] State)> Plugins { get; } = new();
-    public List<(double Beat, bool Accent)> Clicks { get; private set; } = new();
+    public List<(double Beat, int Kind)> Clicks { get; private set; } = new();
     public int Live { get; private set; } = -1;
 
     /// <summary>Whether there is a MIDI keyboard to open.</summary>
@@ -144,8 +144,8 @@ public sealed class RecordingEngine : IEngine
     public void SetNotes(int strip, IReadOnlyList<EngineNote> notes) => _notes[strip] = notes;
     public void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points) => _tempo = points.Count == 0 ? new() { (0, 120) } : points.ToList();
     public void SetBars(IReadOnlyList<(double Start, double Length)> bars) { }
-    public void SetClicks(IReadOnlyList<(double Beat, bool Accent)> clicks) => Clicks = clicks.ToList();
-    public void SetClickGain(float gain) { }
+    public void SetClicks(IReadOnlyList<(double Beat, int Kind)> clicks) => Clicks = clicks.ToList();
+    public void SetClickGain(float gain) => Asked.Add($"click {gain:0.###}");
 
     public void Play(double beat, double countIn)
     {

@@ -46,45 +46,73 @@ public sealed class Performance
     /// <summary>How many bars past the end a recording's clicks carry on for.</summary>
     public const int CarriedBars = 500;
 
+    /// <summary>A beat of the metronome, where a bar is clicked beat by beat.</summary>
+    public const int Beat = 1;
+
+    /// <summary>The first beat of a bar, which is clicked higher.</summary>
+    public const int Bar = 2;
+
+    /// <summary>A division of a beat, which is clicked quieter.</summary>
+    public const int Division = 0;
+
+    /// <summary>One bar's clicks, each how far into the bar it is, in
+    /// quarter notes, and which kind it is. A bar is clicked on its
+    /// counted beats; with <paramref name="divisions"/>, a bar in
+    /// compound time, whose beat is three of its units, is clicked on
+    /// every unit, the ones between the beats quieter.</summary>
+    private static IEnumerable<(double At, int Kind)> BarClicks(TimeSig time, double length, bool divisions)
+    {
+        var beat = time.Beat.ToDouble() * 4;
+        var every = divisions && time.IsCompound ? 3 : 1;
+        var step = beat / every;
+        for (var i = 0; i * step < length - 1e-9; i++)
+            yield return (i * step, i == 0 ? Bar : i % every == 0 ? Beat : Division);
+    }
+
     /// <summary>The metronome's clicks: one on every counted beat of
     /// every bar, the first of each marked, and a bar of them before
     /// <paramref name="from"/> for the count-in. Also how long that
     /// count-in is, in beats. With <paramref name="carryOn"/> the clicks
     /// go on past the last bar, in its time signature, for a recording
-    /// that runs into bars not yet written.</summary>
-    public (List<(double Beat, bool Accent)> Clicks, double CountIn) Clicks(Score score, double from, bool countIn,
-        bool carryOn = false)
+    /// that runs into bars not yet written; with
+    /// <paramref name="divisions"/>, compound time is clicked on its
+    /// divisions too.</summary>
+    public (List<(double Beat, int Kind)> Clicks, double CountIn) Clicks(Score score, double from, bool countIn,
+        bool carryOn = false, bool divisions = false)
     {
-        var clicks = new List<(double, bool)>();
+        var clicks = new List<(double, int)>();
         var before = 0.0;
         if (countIn && Bars.Count > 0)
         {
             // One bar of the time signature playing starts in, ending on
             // the beat it starts from.
             var time = score.TimeAt(Bars[IndexAt(from)].Bar);
-            var beat = time.Beat.ToDouble() * 4;
-            var count = Math.Max(1, (int)Math.Round(time.Length.ToDouble() * 4 / beat));
-            before = count * beat;
-            for (var i = 0; i < count; i++)
-                clicks.Add((from - before + i * beat, i == 0));
+            before = time.Length.ToDouble() * 4;
+            foreach (var (at, kind) in BarClicks(time, before, divisions))
+                clicks.Add((from - before + at, kind));
         }
         foreach (var bar in Bars)
-        {
-            var beat = score.TimeAt(bar.Bar).Beat.ToDouble() * 4;
-            for (var at = 0.0; at < bar.Length - 1e-9; at += beat)
+            foreach (var (at, kind) in BarClicks(score.TimeAt(bar.Bar), bar.Length, divisions))
                 if (bar.Start + at >= from - 1e-9)
-                    clicks.Add((bar.Start + at, at == 0));
-        }
+                    clicks.Add((bar.Start + at, kind));
         if (carryOn)
         {
             var time = score.TimeAt(score.Bars.Count);
-            var (beat, length) = (time.Beat.ToDouble() * 4, time.Length.ToDouble() * 4);
+            var length = time.Length.ToDouble() * 4;
             for (var bar = 0; bar < CarriedBars; bar++)
-                for (var at = 0.0; at < length - 1e-9; at += beat)
-                    clicks.Add((Length + bar * length + at, at == 0));
+                foreach (var (at, kind) in BarClicks(time, length, divisions))
+                    clicks.Add((Length + bar * length + at, kind));
         }
         return (clicks, before);
     }
+}
+
+/// <summary>When the metronome clicks.</summary>
+public enum MetronomeMode
+{
+    Off,
+    Recording,
+    Always,
 }
 
 /// <summary>The score as sound: the performance pass, and the player that
@@ -273,8 +301,12 @@ public sealed class Playback
     /// <summary>The performance the engine has.</summary>
     public Performance Performance => _performance;
 
-    /// <summary>Whether the metronome clicks while playing.</summary>
-    public bool Metronome { get; set; }
+    /// <summary>When the metronome clicks: never, while recording only
+    /// (with a bar counted in first), or whenever the piece plays.</summary>
+    public MetronomeMode Metronome { get; set; } = MetronomeMode.Recording;
+
+    /// <summary>Whether compound time is clicked on its divisions.</summary>
+    public bool ClickDivisions { get; set; }
 
     /// <summary>Gives the engine the score as it now is: each part's
     /// notes to its strip, the tempo, and the bars. Called after every
@@ -313,8 +345,9 @@ public sealed class Playback
     }
 
     /// <summary>Plays from a place, the first time its bar comes up.
-    /// Recording, or with the metronome on, it clicks, and recording it
-    /// counts a bar in first. False where there is nothing to play.</summary>
+    /// It clicks as <see cref="Metronome"/> says, and where it clicks
+    /// for a recording it counts a bar in first. False where there is
+    /// nothing to play.</summary>
     public bool Play(Score score, Pos from, bool recording = false)
     {
         if (_performance.BeatOf(from) is not { } beat)
@@ -322,9 +355,10 @@ public sealed class Playback
         if (!recording && !_performance.Notes.Any(n => n.Start >= beat - 1e-9))
             return false;
         ReleaseAuditions();
-        var (clicks, countIn) = recording || Metronome
-            ? _performance.Clicks(score, beat, countIn: recording, carryOn: recording)
-            : (new List<(double, bool)>(), 0.0);
+        var clicking = Metronome == MetronomeMode.Always || (recording && Metronome == MetronomeMode.Recording);
+        var (clicks, countIn) = clicking
+            ? _performance.Clicks(score, beat, countIn: recording, carryOn: recording, divisions: ClickDivisions)
+            : (new List<(double, int)>(), 0.0);
         _engine.SetClicks(clicks);
         _recording = recording;
         _engine.Play(beat, countIn);

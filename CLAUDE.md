@@ -332,9 +332,17 @@ A note is sounded as it is typed and as the cursor lands on it (a
 setting), on the current track's strip, which is the engine's live
 strip: heard at once, where every other strip is rendered ahead.
 
-The metronome (the Metronome command) clicks on every counted beat
-(`TimeSig.Beat`, so twice a bar in 6/8), higher on the first of a bar.
-Recording always clicks, and counts one bar in first.
+The metronome has three ways, which Metronome (Control+Shift+M)
+turns through: off, while recording, which is how it starts, and
+whenever the piece plays. Where it clicks for a recording it counts
+one bar in first; off, a recording starts at once. It clicks on every
+counted beat (`TimeSig.Beat`, so twice a bar in 6/8), higher on the
+first of a bar. Metronome Settings (Alt+Shift+M) has its level, 3 dB
+under the engine's own to begin with, and "Tap division for compound
+or unusual time signature": compound time is then clicked on every
+unit, the ones between the beats quieter (`Performance.BarClicks`).
+A signature that is not compound is counted in its units already, so
+five four and seven eight click every unit either way.
 
 Export Audio renders the whole piece to a WAV file, with three seconds
 after it, on a worker that holds the engine and strings only.

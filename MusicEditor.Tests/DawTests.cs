@@ -259,13 +259,60 @@ public sealed class DawTests : IDisposable
         score.Bars[0].Time = new TimeSig(6, 8);
         score.EnsureBars(2);
         var performance = Playback.Perform(score);
+        const int division = Performance.Division, beat = Performance.Beat, bar = Performance.Bar;
         // Six eight is two beats a bar, each a dotted quarter.
         var (clicks, countIn) = performance.Clicks(score, 0, countIn: true);
         Assert.Equal(3, countIn);
-        Assert.Equal(new[] { (-3.0, true), (-1.5, false), (0.0, true), (1.5, false), (3.0, true), (4.5, false) }, clicks);
+        Assert.Equal(new[] { (-3.0, bar), (-1.5, beat), (0.0, bar), (1.5, beat), (3.0, bar), (4.5, beat) }, clicks);
         var (plain, none) = performance.Clicks(score, 3, countIn: false);
         Assert.Equal(0, none);
-        Assert.Equal(new[] { (3.0, true), (4.5, false) }, plain);
+        Assert.Equal(new[] { (3.0, bar), (4.5, beat) }, plain);
+        // With its divisions, every eighth, the ones between the beats quieter.
+        var (tapped, _) = performance.Clicks(score, 3, countIn: false, divisions: true);
+        Assert.Equal(new[] { (3.0, bar), (3.5, division), (4.0, division), (4.5, beat), (5.0, division), (5.5, division) }, tapped);
+        // Simple time has no divisions to tap: four four is as it was.
+        var simple = Score.New();
+        Assert.Equal(new[] { (0.0, bar), (1.0, beat), (2.0, beat), (3.0, beat) },
+            Playback.Perform(simple).Clicks(simple, 0, countIn: false, divisions: true).Clicks);
+    }
+
+    [Fact]
+    public void TheMetronomeIsOffWhenRecordingOrOnAndHasItsOwnLevel()
+    {
+        _engine.Keyboard = true;
+        using var ui = Start();
+        // Three decibels under the engine's own to begin with.
+        Assert.Contains("click 0.708", _engine.Asked);
+        Keys(ui, "c", "ctrl+home");
+        // Recording only, as it starts: playing does not click.
+        ui.Press("space");
+        Assert.Empty(_engine.Clicks);
+        ui.Press("space");
+        ui.Press("ctrl+shift+m");
+        ui.Expect("Metronome on");
+        ui.Press("space");
+        Assert.Equal(new[] { (0.0, 2), (1.0, 1), (2.0, 1), (3.0, 1) }, _engine.Clicks);
+        ui.Press("space");
+        ui.Press("ctrl+shift+m");
+        ui.Expect("Metronome off");
+        // Off, a recording starts at once, with nothing counted in.
+        _engine.Asked.Clear();
+        ui.Press("f9");
+        Assert.Empty(_engine.Clicks);
+        Assert.Contains("play 0 0", _engine.Asked);
+        ui.Press("f9");
+        ui.Press("ctrl+shift+m");
+        ui.Expect("Metronome when recording");
+        ui.Press("alt+shift+m");
+        ui.Expect("Volume slider -3 dB");
+        ui.Press("down");
+        ui.Expect("-4 dB");
+        Assert.Contains("click 0.631", _engine.Asked);
+        Keys(ui, "tab");
+        ui.Expect("Tap division for compound or unusual time signature check box not checked");
+        ui.Press("space");
+        ui.Expect("checked");
+        ui.Press("escape");
     }
 
     [Fact]
@@ -347,8 +394,8 @@ public sealed class DawTests : IDisposable
         // A bar is counted in: four clicks before the beat it starts from.
         Assert.Equal(new[] { -4.0, -3.0, -2.0, -1.0 }, _engine.Clicks.Take(4).Select(c => c.Beat));
         // And they carry on past the one bar there is, for the take to run into.
-        Assert.Contains((8.0, true), _engine.Clicks);
-        Assert.Contains((9.0, false), _engine.Clicks);
+        Assert.Contains((8.0, Performance.Bar), _engine.Clicks);
+        Assert.Contains((9.0, Performance.Beat), _engine.Clicks);
         Assert.Contains("play 0 4", _engine.Asked);
         ui.Wait(2100);
         // Two quarter notes, the first beginning as the count-in ends.

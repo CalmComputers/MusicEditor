@@ -198,7 +198,11 @@ public static class MusicEditorProgram
                 _controller = new EmbeddedController(context, index, socket, "musiceditor-calmsynth");
                 _mixer.BeforeLoad = (strip, effect) => _controller.Expect(Tag(strip, effect));
             }
-            _playback = new Playback(_engine, () => _app.PreciseNow.TotalMilliseconds) { Metronome = _settings.Metronome };
+            _playback = new Playback(_engine, () => _app.PreciseNow.TotalMilliseconds) {
+                Metronome = (MetronomeMode)Math.Clamp(_settings.MetronomeMode, 0, 2),
+                ClickDivisions = _settings.MetronomeDivisions,
+            };
+            _engine.SetClickGain(Mixer.Gain(_settings.MetronomeDb));
             _session.Names = _settings.BritishNames ? Names.British : Names.American;
             _savedVersion = _session.Version;
 
@@ -1537,10 +1541,41 @@ public static class MusicEditorProgram
             dialog.AnnounceOpened();
         }
 
-        private void ToggleMetronome()
+        /// <summary>Turns the metronome through its three ways: off,
+        /// while recording, and whenever the piece plays.</summary>
+        private void CycleMetronome()
         {
-            _settings.Metronome = _playback.Metronome = !_playback.Metronome;
-            _app.Announce(_playback.Metronome ? "Metronome on" : "Metronome off");
+            _playback.Metronome = (MetronomeMode)(((int)_playback.Metronome + 1) % 3);
+            _settings.MetronomeMode = (int)_playback.Metronome;
+            _app.Announce(_playback.Metronome switch
+            {
+                MetronomeMode.Off => "Metronome off",
+                MetronomeMode.Recording => "Metronome when recording",
+                _ => "Metronome on",
+            });
+        }
+
+        /// <summary>How loud the metronome is, and whether it clicks the
+        /// divisions of a beat in compound time. The level is heard from
+        /// the next click; the divisions from the next time it plays.</summary>
+        private void MetronomeSettings()
+        {
+            var dialog = _app.OpenDialog();
+            var volume = new Slider(dialog, "Volume", _settings.MetronomeDb, -30, 6, 1, 6, " dB");
+            volume.Changed += () =>
+            {
+                _settings.MetronomeDb = volume.Number;
+                _engine.SetClickGain(Mixer.Gain(volume.Number));
+            };
+            var divisions = new CheckBox(dialog, "Tap division for compound or unusual time signature",
+                _settings.MetronomeDivisions);
+            divisions.Changed += () => _settings.MetronomeDivisions = _playback.ClickDivisions = divisions.Checked;
+            var close = new Button(dialog, "Close");
+            close.Activated += dialog.Close;
+            _app.SetPrimary(close);
+            _app.SetCancel(close);
+            volume.Focus();
+            dialog.AnnounceOpened();
         }
 
         private void ToggleKeyboardMode()
@@ -1645,7 +1680,10 @@ public static class MusicEditorProgram
                 "A strip other strips are sent to, with an effect of its own");
             Add("Send", "Mixer", null, AskSend, "Sends this strip to a bus, or to a sidechain of its effect");
             Add("Output", "Mixer", null, AskOutput, "Where this strip goes: the master, a bus, or nowhere but its sends");
-            Add("Metronome", "Play", null, ToggleMetronome);
+            Add("Metronome", "Play", KeyCombo.CtrlShift(Key.Char('m')), CycleMetronome,
+                "Off, while recording, or whenever the piece plays");
+            Add("Metronome Settings", "Play", KeyCombo.AltShift(Key.Char('m')), MetronomeSettings,
+                "How loud it is, and whether it clicks the divisions of a beat");
             Add("Record", "Play", KeyCombo.Plain(Key.F(9)), Record,
                 "Writes down what the MIDI keyboard plays from here, after a bar counted in");
             Add("Keyboard Mode", "Play", KeyCombo.Plain(Key.F(8)), ToggleKeyboardMode,
@@ -1736,7 +1774,15 @@ public sealed class MusicEditorSettings
     /// <summary>Whether the MIDI keyboard types notes; otherwise it
     /// plays, and Record writes it down.</summary>
     public bool KeyboardSteps { get; set; }
-    public bool Metronome { get; set; }
+    /// <summary>When the metronome clicks: 0 never, 1 while recording,
+    /// 2 whenever the piece plays.</summary>
+    public int MetronomeMode { get; set; } = 1;
+
+    /// <summary>The metronome's level in dB, against the engine's own.</summary>
+    public double MetronomeDb { get; set; } = -3;
+
+    /// <summary>Whether compound time is clicked on its divisions.</summary>
+    public bool MetronomeDivisions { get; set; }
     public bool QuickMonitoring { get; set; }
 
     /// <summary>How far Humanize moves a note either way, and how much
