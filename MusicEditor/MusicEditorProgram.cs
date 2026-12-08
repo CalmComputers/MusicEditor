@@ -1690,7 +1690,7 @@ public static class MusicEditorProgram
                 "Whether the MIDI keyboard plays, or types notes");
             Add("Quick Monitoring", "Play", null, ToggleQuickMonitoring,
                 "Passes over slow effects on the track being played");
-            Add("Export Audio", "File", null, ExportAudio,
+            Add("Export Audio", "File", KeyCombo.WithAlt(Key.Char('r')), ExportAudio,
                 "The piece as sound, in a WAV file", () => _dialogs is not null);
 
             for (var fifths = -7; fifths <= 7; fifths++)

@@ -344,7 +344,7 @@ unit, the ones between the beats quieter (`Performance.BarClicks`).
 A signature that is not compound is counted in its units already, so
 five four and seven eight click every unit either way.
 
-Export Audio renders the whole piece to a WAV file, with three seconds
+Export Audio (Alt+R, as REAPER's render) renders the whole piece to a WAV file, with three seconds
 after it, on a worker that holds the engine and strings only.
 
 # 6. The Mixer
