@@ -1676,7 +1676,7 @@ public static class MusicEditorProgram
                 "This strip's level, pan, mute, solo and sends, as sliders");
             Add("Keyboard", "Play", KeyCombo.WithAlt(Key.Char('b')), OpenComputerKeyboard,
                 "Plays the current track from the computer's keyboard, and records what it plays");
-            Add("New Bus", "Mixer", KeyCombo.CtrlShift(Key.Char('b')), NewBus,
+            Add("New Bus", "Mixer", KeyCombo.WithCtrl(Key.Char('b')), NewBus,
                 "A strip other strips are sent to, with an effect of its own");
             Add("Send", "Mixer", null, AskSend, "Sends this strip to a bus, or to a sidechain of its effect");
             Add("Output", "Mixer", null, AskOutput, "Where this strip goes: the master, a bus, or nowhere but its sends");

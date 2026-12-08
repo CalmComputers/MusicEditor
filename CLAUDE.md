@@ -436,7 +436,7 @@ track's:
   dialog of sliders: level, pan, mute, solo, and each send's level.
   A level at the bottom of its slider, minus 60, is off.
 - Effect (Control+Shift+E) puts a strip's effect on or takes it off.
-- New Bus (Control+Shift+B); Rename Track and Delete Track act on a
+- New Bus (Control+B); Rename Track and Delete Track act on a
   bus chosen in the list.
 - Send: to a bus, to its main input or one of its three sidechains,
   which are the inputs of its CalmSynth effect, at a level in dB;

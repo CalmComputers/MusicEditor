@@ -161,7 +161,7 @@ public sealed class DawTests : IDisposable
     {
         using var ui = Start();
         var track = _engine.Strips.Keys.Single();
-        ui.Press("ctrl+shift+b");
+        ui.Press("ctrl+b");
         ui.Expect("Bus 1");
         var bus = _engine.Strips.Single(s => s.Value).Key;
         Command(ui, "Send");
@@ -585,7 +585,7 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+shift+e");
         // The patch as it is when the effect is taken off.
         _engine.Plugins[(strip, true)] = (Mixer.EffectId, new byte[] { 4, 5, 6 });
-        ui.Press("ctrl+shift+b");
+        ui.Press("ctrl+b");
         ui.Expect("Bus 1");
         Assert.Equal(2, _engine.Strips.Count);
         ui.Press("ctrl+z");
