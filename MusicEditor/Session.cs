@@ -6,8 +6,16 @@
 /// the score: a score is small, and a copy cannot be wrong.</summary>
 public sealed class Session
 {
-    private readonly List<(Score Score, int Track, Pos Pos, string What)> _undo = new();
-    private readonly List<(Score Score, int Track, Pos Pos, string What)> _redo = new();
+    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With)> _undo = new();
+    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With)> _redo = new();
+
+    /// <summary>What is kept with each copy of the score and put back
+    /// with it: the mix, which is not part of the score but is undone
+    /// with it. <see cref="Keep"/> gives it as it is now, and
+    /// <see cref="PutBack"/> is handed one that was kept, after the
+    /// score it was kept with is the score again.</summary>
+    public Func<object?>? Keep { get; set; }
+    public Action<object?>? PutBack { get; set; }
 
     public Score Score { get; private set; } = Score.New();
     public int TrackIndex;
@@ -65,6 +73,7 @@ public sealed class Session
         Score = entry.Score;
         TrackIndex = Math.Clamp(entry.Track, 0, Score.Tracks.Count - 1);
         Pos = entry.Pos;
+        PutBack?.Invoke(entry.With);
     }
 
     /// <summary>Moves with every change, so "is it saved" is a comparison.</summary>
@@ -95,11 +104,25 @@ public sealed class Session
     /// back to.</summary>
     public void Remember(string what)
     {
-        _undo.Add((Score.Clone(), TrackIndex, Pos, what));
+        _undo.Add((Score.Clone(), TrackIndex, Pos, what, Keep?.Invoke()));
         if (_undo.Count > 200)
             _undo.RemoveAt(0);
         _redo.Clear();
         Version++;
+    }
+
+    /// <summary>As <see cref="Remember"/>, but a change of the same name
+    /// as the last one kept is part of it: a fader moved ten steps is
+    /// one thing to undo, back to where it was before the first.</summary>
+    public void RememberOnce(string what)
+    {
+        if (_undo.Count > 0 && _undo[^1].What == what)
+        {
+            _redo.Clear();
+            Version++;
+            return;
+        }
+        Remember(what);
     }
 
     /// <summary>Takes back the last <see cref="Remember"/>: for a change
@@ -114,14 +137,14 @@ public sealed class Session
 
     public string? Redo() => Swap(_redo, _undo);
 
-    private string? Swap(List<(Score Score, int Track, Pos Pos, string What)> from,
-        List<(Score Score, int Track, Pos Pos, string What)> to)
+    private string? Swap(List<(Score Score, int Track, Pos Pos, string What, object? With)> from,
+        List<(Score Score, int Track, Pos Pos, string What, object? With)> to)
     {
         if (from.Count == 0)
             return null;
         var entry = from[^1];
         from.RemoveAt(from.Count - 1);
-        to.Add((Score, TrackIndex, Pos, entry.What));
+        to.Add((Score, TrackIndex, Pos, entry.What, Keep?.Invoke()));
         entry.Score.Names = Score.Names;
         Score = entry.Score;
         TrackIndex = Math.Clamp(entry.Track, 0, Score.Tracks.Count - 1);
@@ -129,6 +152,7 @@ public sealed class Session
         ChordNote = -1;
         Anchor = null;
         Version++;
+        PutBack?.Invoke(entry.With);
         return entry.What;
     }
 

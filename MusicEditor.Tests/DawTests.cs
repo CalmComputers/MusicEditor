@@ -449,6 +449,63 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void TheMixIsUndoneWithTheScore()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("c");
+        // Three steps of the fader are one thing to undo.
+        Keys(ui, "alt+-", "alt+-", "alt+-");
+        ui.Press("alt+m");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid mute", "bar 1, empty, 3 beats");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid volume of Track 1", "bar 1, empty, 3 beats");
+        Assert.Equal($"gain {strip} 1", _engine.Asked.Last(a => a.StartsWith("gain")));
+        ui.Press("alt+i");
+        ui.Expect("Track 1: 0 dB, centre, saw");
+        ui.Press("ctrl+y");
+        ui.Expect("Redid volume of Track 1", "bar 1, empty, 3 beats");
+        ui.Press("alt+i");
+        ui.Expect("Track 1: minus 3 dB, centre, saw");
+        // The note typed before any of it is still a step further back.
+        Keys(ui, "ctrl+z");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid note", "bar 1, empty, 4 beats");
+    }
+
+    [Fact]
+    public void ABusAndAnInstrumentComeBackWithUndo()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "ctrl+i", "down", "enter");
+        // The patch as it is when the instrument is taken off.
+        _engine.Plugins[(strip, false)] = (Mixer.InstrumentId, new byte[] { 4, 5, 6 });
+        ui.Press("ctrl+shift+b");
+        ui.Expect("Bus 1");
+        Assert.Equal(2, _engine.Strips.Count);
+        ui.Press("ctrl+z");
+        ui.Expect("Undid new bus", "bar 1, empty, 4 beats");
+        ui.Wait(10);
+        Assert.Single(_engine.Strips);
+        ui.Press("ctrl+z");
+        ui.Expect("Undid instrument", "bar 1, empty, 4 beats");
+        Assert.False(_engine.Plugins.ContainsKey((strip, false)));
+        // Redone, the instrument is made again from its patch as it was.
+        ui.Press("ctrl+y");
+        ui.Expect("Redid instrument", "bar 1, empty, 4 beats");
+        Assert.Equal(new byte[] { 4, 5, 6 }, _engine.Plugins[(strip, false)].State);
+        ui.Press("ctrl+y");
+        ui.Wait(10);
+        Assert.Equal(2, _engine.Strips.Count);
+        ui.Press("tab");
+        ui.Expect("Tracks list Track 1");
+        Keys(ui, "down");
+        ui.Expect("Bus 1, bus");
+    }
+
+    [Fact]
     public void RecordingWithNoKeyboardSaysSo()
     {
         using var ui = Start();
@@ -501,7 +558,7 @@ public sealed class DawTests : IDisposable
         var bus = mixer.AddBus("Room");
         mixer.Setting(StripRef.Part(0)).Sends.Add(new SendSetting { Bus = bus.Id, Db = -6 });
         mixer.Reconcile(score);
-        mixer.Changed(StripRef.Part(0));
+        mixer.Changed(StripRef.Part(0), routing: true);
 
         var path = Path.Combine(_folder, "out.wav");
         Assert.Null(engine.Bounce(path, 0, playback.Performance.Length, 0.5));

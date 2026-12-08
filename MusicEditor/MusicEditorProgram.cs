@@ -180,6 +180,14 @@ public static class MusicEditorProgram
             // in, so the two are one build; else where CalmSynth installs it.
             _mixer = new Mixer(_engine, () => _settings.PluginPath.Length > 0 ? _settings.PluginPath
                 : EmbeddedController.PluginPath ?? Mixer.UsualPluginPath);
+            // The mix is undone with the score: each step of undo keeps the
+            // mix as it was, and puts it back with the score it was kept with.
+            _session.Keep = () => _mixer.Mix.Clone();
+            _session.PutBack = kept =>
+            {
+                if (kept is Mix mix)
+                    _mixer.Restore(mix, _session.Score);
+            };
             _tagPrefix = $"musiceditor{Environment.ProcessId:x}-{Interlocked.Increment(ref _instancesMade)}";
             // The controller is built in only where there is a real engine
             // for its instances to live in.
@@ -989,7 +997,9 @@ public static class MusicEditorProgram
                 {
                     if (text.Length == 0)
                         return "Type a name";
-                    bus.Name = text;
+                    _session.Remember("rename");
+                    // The bus as the mix has it now: a step of undo may have put another in its place.
+                    _mixer.Mix.Buses.First(b => b.Id == strip.Id).Name = text;
                     _mixer.Touch();
                     _app.Announce(text);
                     AfterMix();
@@ -1025,6 +1035,7 @@ public static class MusicEditorProgram
                 var name = StripName(strip);
                 _app.Confirm($"Delete the bus {name}?", () =>
                 {
+                    _session.Remember("delete bus");
                     _mixer.RemoveBus(strip.Id);
                     _app.Announce($"Deleted {name}");
                     AfterMix();
@@ -1081,6 +1092,7 @@ public static class MusicEditorProgram
             var volume = new Slider(dialog, "Volume", Math.Max(setting.Db, Bottom), Bottom, 12, 1, 6, " dB");
             volume.Changed += () =>
             {
+                _session.RememberOnce($"volume of {StripName(strip)}");
                 setting.Db = volume.Number <= Bottom ? -90 : volume.Number;
                 _mixer.Changed(strip);
                 UpdateTaskName();
@@ -1088,6 +1100,7 @@ public static class MusicEditorProgram
             var pan = new Slider(dialog, "Pan", setting.Pan * 100, -100, 100, 5, 25, "%");
             pan.Changed += () =>
             {
+                _session.RememberOnce($"pan of {StripName(strip)}");
                 setting.Pan = pan.Number / 100;
                 _mixer.Changed(strip);
                 UpdateTaskName();
@@ -1095,6 +1108,7 @@ public static class MusicEditorProgram
             var mute = new CheckBox(dialog, "Mute", setting.Mute);
             mute.Changed += () =>
             {
+                _session.Remember(mute.Checked ? "mute" : "unmute");
                 setting.Mute = mute.Checked;
                 _mixer.Changed(strip);
                 UpdateTaskName();
@@ -1104,6 +1118,7 @@ public static class MusicEditorProgram
                 var solo = new CheckBox(dialog, "Solo", setting.Solo);
                 solo.Changed += () =>
                 {
+                    _session.Remember(solo.Checked ? "solo" : "unsolo");
                     setting.Solo = solo.Checked;
                     _mixer.Changed(strip);
                     UpdateTaskName();
@@ -1116,8 +1131,9 @@ public static class MusicEditorProgram
                 level.Changed += () =>
                 {
                     // At the bottom the send is off, and is gone once the dialog is.
+                    _session.RememberOnce($"send to {where}");
                     send.Db = level.Number <= Bottom ? -90 : level.Number;
-                    _mixer.Changed(strip);
+                    _mixer.Changed(strip, routing: true);
                     UpdateTaskName();
                 };
             }
@@ -1229,6 +1245,7 @@ public static class MusicEditorProgram
         {
             var strip = Target();
             var setting = _mixer.Setting(strip);
+            _session.RememberOnce($"volume of {StripName(strip)}");
             setting.Db = Math.Clamp(Math.Round(setting.Db + by, 1), -90, 12);
             _mixer.Changed(strip);
             _app.Announce(Mixer.Db(setting.Db));
@@ -1245,6 +1262,7 @@ public static class MusicEditorProgram
                         System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var db)
                     || db > 12)
                     return "Type a level in dB, 12 at most; 0 is as it comes";
+                _session.RememberOnce($"volume of {StripName(strip)}");
                 setting.Db = Math.Max(db, -90);
                 _mixer.Changed(strip);
                 _app.Announce($"{StripName(strip)} {Mixer.Db(setting.Db)}");
@@ -1257,6 +1275,7 @@ public static class MusicEditorProgram
         {
             var strip = Target();
             var setting = _mixer.Setting(strip);
+            _session.RememberOnce($"pan of {StripName(strip)}");
             setting.Pan = by == 0 ? 0 : Math.Clamp(Math.Round(setting.Pan + by, 2), -1, 1);
             _mixer.Changed(strip);
             _app.Announce(Mixer.PanName(setting.Pan));
@@ -1267,6 +1286,7 @@ public static class MusicEditorProgram
         {
             var strip = Target();
             var setting = _mixer.Setting(strip);
+            _session.Remember(setting.Mute ? "unmute" : "mute");
             setting.Mute = !setting.Mute;
             _mixer.Changed(strip);
             _app.Announce(setting.Mute ? "Muted" : "Unmuted");
@@ -1282,6 +1302,7 @@ public static class MusicEditorProgram
                 return;
             }
             var setting = _mixer.Setting(strip);
+            _session.Remember(setting.Solo ? "unsolo" : "solo");
             setting.Solo = !setting.Solo;
             _mixer.Changed(strip);
             _app.Announce(setting.Solo ? "Soloed" : "Unsoloed");
@@ -1343,8 +1364,10 @@ public static class MusicEditorProgram
                     return;
                 void Set()
                 {
+                    _session.Remember("instrument");
                     if (_mixer.SetPlugin(strip, effect: false, chosen == 1 ? Mixer.InstrumentId : null) is { } problem)
                     {
+                        _session.Forget();
                         _app.Announce(problem);
                         return;
                     }
@@ -1365,8 +1388,12 @@ public static class MusicEditorProgram
             var setting = _mixer.Setting(strip);
             if (setting.Effect is null)
             {
+                _session.Remember("effect");
                 if (_mixer.SetPlugin(strip, effect: true, Mixer.EffectId) is { } problem)
+                {
+                    _session.Forget();
                     _app.Announce(problem);
+                }
                 else
                 {
                     _app.Announce($"Effect on {StripName(strip)}");
@@ -1376,6 +1403,7 @@ public static class MusicEditorProgram
             }
             _app.Confirm($"Take the effect off {StripName(strip)}? Its patch goes with it.", () =>
             {
+                _session.Remember("remove effect");
                 _mixer.SetPlugin(strip, effect: true, null);
                 _app.Announce("Effect removed");
                 AfterMix();
@@ -1384,6 +1412,7 @@ public static class MusicEditorProgram
 
         private void NewBus()
         {
+            _session.Remember("new bus");
             var bus = _mixer.AddBus($"Bus {_mixer.Mix.Buses.Count + 1}");
             _app.Announce(bus.Name);
             AfterMix();
@@ -1405,8 +1434,9 @@ public static class MusicEditorProgram
             Choose("Output", options, current, chosen =>
             {
                 var wanted = chosen == 0 ? -1 : chosen == options.Count - 1 ? -2 : buses[chosen - 1].Id;
+                _session.Remember("output");
                 setting.Output = wanted;
-                _mixer.Changed(strip);
+                _mixer.Changed(strip, routing: true);
                 // The engine refuses what would have a strip hear itself.
                 _app.Announce(setting.Output == wanted ? $"{StripName(strip)} to {options[chosen]}" : "A strip cannot hear itself");
                 UpdateTaskName();
@@ -1460,11 +1490,12 @@ public static class MusicEditorProgram
                 }
                 var bus = buses[Math.Max(0, to.SelectedIndex)];
                 var input = Math.Max(0, port.SelectedIndex);
+                _session.Remember("send");
                 setting.Sends.RemoveAll(s => s.Bus == bus.Id && s.Port == input);
                 var db = off ? -90 : Math.Max(-90, double.Parse(text, System.Globalization.CultureInfo.InvariantCulture));
                 if (db > -90)
                     setting.Sends.Add(new SendSetting { Bus = bus.Id, Port = input, Db = db });
-                _mixer.Changed(strip);
+                _mixer.Changed(strip, routing: true);
                 dialog.Close();
                 var where = $"{bus.Name}{(input > 0 ? " " + Mixer.PortNames[input] : "")}";
                 _app.Announce(db > -90 ? $"{StripName(strip)} sends to {where} at {Mixer.Db(db)}" : $"No send to {where}");

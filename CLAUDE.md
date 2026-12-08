@@ -28,7 +28,8 @@ program.
     `Score.Stops`; and `Durations`, which says what one note can write
     and splits what it cannot.
   - `Session.cs` - one open score with where the user is in it, and
-    undo, which is whole copies of the score.
+    undo, which is whole copies of the score, each with the mix as it
+    was.
   - `Words.cs` - everything said about music: pitch names (the letter
     A is spoken "eigh"), note values in American or British names,
     lengths in beats, keys. Also `Spelling`: which name a pitch gets.
@@ -344,12 +345,22 @@ A strip for each part of the score (not each track: a piano's two
 staves, and every voice, are one instrument), one for each bus, and
 the master. `Mix` is what each is set to: level in dB, pan, mute,
 solo, its plugins, where its output goes, and its sends. It is kept
-apart from the score, so undo, which copies the score, carries none
-of it and does not undo it; a part that leaves the score, as by an
-undo or Delete Track, keeps its settings in the mix, with its plugins'
-states read from them as it went, and gets them back with its strip
-if it returns. `Mixer.Reconcile` makes the engine's strips match after
-every change.
+apart from the score, but undone with it: each step of undo keeps a
+copy of the mix beside its copy of the score (`Session.Keep`,
+`Mix.Clone`) and puts it back with it (`Session.PutBack`,
+`Mixer.Restore`), so every command of the mixer is a step of
+Control+Z like any other. A fader or pan moved several steps running
+is one step (`Session.RememberOnce`). A copy shares its plugins with
+the mix and does not copy them: a `PluginSetting` is one plugin as it
+was once put on a strip, with its state as last read. Taking a plugin
+off, by a command or by an undo, reads its state first, so the step
+that brings it back makes it again as it was. A plugin that is on a
+strip before and after a step is left alone: what was done to its
+patch is CalmSynth's to undo, in its tree. A part that leaves the
+score, as by an undo or Delete Track, keeps its settings in the mix,
+with its plugins' states read from them as it went, and gets them
+back with its strip if it returns. `Mixer.Reconcile` makes the
+engine's strips match after every change.
 
 A track plays the engine's saw until Instrument gives it CalmSynth;
 Effect puts CalmSynth's effect on a track, a bus, or the master. A

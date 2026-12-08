@@ -42,6 +42,23 @@ public class StripSetting
     /// and -2 nowhere but its sends.</summary>
     public int Output { get; set; } = -1;
     public List<SendSetting> Sends { get; set; } = new();
+
+    /// <summary>Copies the settings into another strip's. The plugins
+    /// are not copied but shared: a <see cref="PluginSetting"/> is one
+    /// plugin as it was once put on a strip, and wherever it is kept, as
+    /// in a step of undo, it is that plugin, with its state as last read.</summary>
+    public void CopyTo(StripSetting other)
+    {
+        (other.Db, other.Pan, other.Mute, other.Solo, other.Output) = (Db, Pan, Mute, Solo, Output);
+        (other.Instrument, other.Effect) = (Instrument, Effect);
+        other.Sends = Sends.Select(s => new SendSetting { Bus = s.Bus, Port = s.Port, Db = s.Db }).ToList();
+    }
+
+    public bool SameAs(StripSetting other) =>
+        Db == other.Db && Pan == other.Pan && Mute == other.Mute && Solo == other.Solo && Output == other.Output
+        && ReferenceEquals(Instrument, other.Instrument) && ReferenceEquals(Effect, other.Effect)
+        && Sends.Count == other.Sends.Count
+        && Sends.All(s => other.Sends.Any(o => o.Bus == s.Bus && o.Port == s.Port && o.Db == s.Db));
 }
 
 public sealed class BusSetting : StripSetting
@@ -59,6 +76,22 @@ public sealed class Mix
     public Dictionary<int, StripSetting> Parts { get; set; } = new();
     public List<BusSetting> Buses { get; set; } = new();
     public StripSetting Master { get; set; } = new();
+
+    /// <summary>The mix as it is, to keep with a step of undo.</summary>
+    public Mix Clone()
+    {
+        var copy = new Mix();
+        foreach (var (part, setting) in Parts)
+            setting.CopyTo(copy.Parts[part] = new StripSetting());
+        foreach (var bus in Buses)
+        {
+            var kept = new BusSetting { Id = bus.Id, Name = bus.Name };
+            bus.CopyTo(kept);
+            copy.Buses.Add(kept);
+        }
+        Master.CopyTo(copy.Master);
+        return copy;
+    }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]
@@ -168,6 +201,7 @@ public sealed class Mixer
         }
         foreach (var gone in _busStrips.Keys.Where(b => Mix.Buses.All(bus => bus.Id != b)).ToList())
         {
+            // Its effect's state was read as the bus was taken out of the mix.
             _engine.RemoveStrip(_busStrips[gone]);
             _busStrips.Remove(gone);
         }
@@ -256,12 +290,69 @@ public sealed class Mixer
     }
 
     /// <summary>A strip's settings changed: the engine is told, and the
-    /// mix is something to save.</summary>
-    public void Changed(StripRef which)
+    /// mix is something to save. Where it sends and where it goes are
+    /// told only when <paramref name="routing"/> says they changed,
+    /// since the engine works its delays out again for each.</summary>
+    public void Changed(StripRef which, bool routing = false)
     {
         if (StripOf(which) is { } strip)
         {
             Apply(which, strip, fresh: false);
+            if (routing)
+                Route(which);
+        }
+        ApplyMutes();
+        Touch();
+    }
+
+    /// <summary>Puts the mix back as it was kept with a step of undo,
+    /// the score being that step's already. A plugin that was on a strip
+    /// then and is not now is made again from its state as it was when
+    /// it was taken off; one that is on now and was not then has its
+    /// state read, for the step that brings it back, and is taken off.
+    /// A plugin that is on a strip both then and now is left as it is:
+    /// what was done to its patch is CalmSynth's own to undo.</summary>
+    public void Restore(Mix kept, Score score)
+    {
+        var target = kept.Clone();
+        StripSetting Then(StripRef which) => which.Kind switch
+        {
+            'p' => target.Parts.TryGetValue(which.Id, out var s) ? s : target.Parts[which.Id] = new StripSetting(),
+            'b' => target.Buses.FirstOrDefault(b => b.Id == which.Id) ?? new StripSetting(),
+            _ => target.Master,
+        };
+        var strips = _partStrips.Keys.Select(StripRef.Part).Concat(_busStrips.Keys.Select(StripRef.Bus))
+            .Append(StripRef.Master).ToList();
+        var changed = new List<StripRef>();
+        foreach (var which in strips)
+        {
+            var (now, then, strip) = (Setting(which), Then(which), StripOf(which)!.Value);
+            if (!now.SameAs(then))
+                changed.Add(which);
+            foreach (var effect in new[] { false, true })
+            {
+                var (here, there) = effect ? (now.Effect, then.Effect) : (now.Instrument, then.Instrument);
+                if (ReferenceEquals(here, there))
+                    continue;
+                if (here is not null)
+                {
+                    here.State = _engine.PluginState(strip, effect) ?? here.State;
+                    _engine.ClearPlugin(strip, effect);
+                }
+                if (there is not null)
+                {
+                    BeforeLoad?.Invoke(which, effect);
+                    if (_engine.LoadPlugin(strip, effect, _pluginPath(), there.Id, there.State) is { } problem)
+                        Problems.Add(problem);
+                }
+            }
+        }
+        Mix = target;
+        // Buses come and go, and a strip made anew is set as it is made.
+        Reconcile(score);
+        foreach (var which in changed.Where(w => StripOf(w) is not null))
+        {
+            Apply(which, StripOf(which)!.Value, fresh: false);
             Route(which);
         }
         ApplyMutes();
@@ -322,6 +413,8 @@ public sealed class Mixer
 
     public void RemoveBus(int id)
     {
+        // Its effect's state is read first, for an undo to bring it back with.
+        Capture(StripRef.Bus(id));
         Mix.Buses.RemoveAll(b => b.Id == id);
         foreach (var setting in Mix.Parts.Values.Concat(Mix.Buses))
         {
