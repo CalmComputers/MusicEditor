@@ -359,6 +359,9 @@ track's:
 - Mute (Alt+M) and Solo (Alt+S): a solo silences the other tracks,
   not the buses or the master.
 - Mixer Status (Alt+I) says everything the strip is set to.
+- Mixer (Alt+P, as OSARA has a track's parameters) is the strip as a
+  dialog of sliders: level, pan, mute, solo, and each send's level.
+  A level at the bottom of its slider, minus 60, is off.
 - Instrument (Control+I), Effect (Control+Shift+E).
 - New Bus (Control+Shift+B); Rename Track and Delete Track act on a
   bus chosen in the list.
@@ -395,6 +398,19 @@ Keyboard Mode (F8) turns between two uses of it:
 - Step entry: each key is a note typed, for the current duration, as
   a letter is, named as the key signature names it; with Shift held
   the keys join one chord (`TimelineView.EnterKey`).
+
+Keyboard (Alt+B, as REAPER's virtual keyboard) is a keyboard played
+from the computer's, for as long as its dialog is open: Z to M are the
+white keys of an octave with S, D, G, H, J its black keys, and Q to P
+with the digits the octave above, each sounding for as long as it is
+held. Left and Right move it an octave and Up and Down set how hard it
+strikes. Its keys are stamped by the program as they are pressed, so
+they are as steady as the app's thread, and are recorded as a MIDI
+keyboard's are: Record works with it and no MIDI keyboard. It does not
+type notes; the letters do that in the timeline.
+
+The program's own commands work in a dialog too, so a widget in one
+does not bind their keys again.
 
 Quick Monitoring passes over effects on the track being played that
 are later than 12 ms, so playing stays quick under a slow chain.

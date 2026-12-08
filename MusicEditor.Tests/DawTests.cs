@@ -333,6 +333,65 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void TheMixerIsADialogOfSliders()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("alt+p");
+        ui.Expect("Track 1 Volume slider 0 dB");
+        ui.Press("down");
+        ui.Expect("-1 dB");
+        Assert.Contains($"gain {strip} 0.891", _engine.Asked);
+        Keys(ui, "tab", "right");
+        ui.Expect("5%");
+        Assert.Contains($"pan {strip} 0.05", _engine.Asked);
+        Keys(ui, "tab", "space");
+        ui.Expect("checked");
+        Assert.Contains($"mute {strip} True", _engine.Asked);
+        ui.Press("escape");
+        ui.Expect("Track 1 timeline bar 1, empty, 4 beats");
+        ui.Press("alt+i");
+        ui.Expect("Track 1: minus 1 dB, 5% right, muted, saw");
+    }
+
+    [Fact]
+    public void TheComputersKeyboardPlaysAndIsRecorded()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("alt+b");
+        ui.Expect("Keyboard with help");
+        _engine.TakeNotesOn();
+        // Z is C of the octave, and Q the C above; a key sounds while it is held.
+        ui.Down(KeyCombo.Plain(Key.Char('z')));
+        ui.Up(KeyCombo.Plain(Key.Char('z')));
+        ui.Down(KeyCombo.Plain(Key.Char('q')));
+        ui.Up(KeyCombo.Plain(Key.Char('q')));
+        Assert.Equal(new[] { 60, 72 }, _engine.TakeNotesOn());
+        ui.Press("right");
+        ui.Expect("Octave 5");
+        ui.Press("left");
+        ui.Expect("Octave 4");
+        ui.Press("down");
+        ui.Expect("Velocity 70%");
+        // With no MIDI keyboard it is what Record writes down.
+        ui.Press("f9");
+        ui.Wait(2500);
+        ui.Down(KeyCombo.Plain(Key.Char('c')));
+        ui.Wait(450);
+        ui.Up(KeyCombo.Plain(Key.Char('c')));
+        ui.Wait(100);
+        ui.Press("f9");
+        ui.Expect("Recorded 1 note");
+        // The note, an E struck on the second beat, is in the score: the
+        // cursor is where the take began, a beat of empty space before it.
+        ui.Press("escape");
+        ui.Expect("Track 1 timeline bar 1, empty, 1 beat");
+        ui.Press("right");
+        ui.Expect("E 4 quarter");
+    }
+
+    [Fact]
     public void RecordingWithNoKeyboardSaysSo()
     {
         using var ui = Start();

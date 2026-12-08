@@ -358,7 +358,14 @@ public static class MusicEditorProgram
         /// each key is a note typed.</summary>
         private void HearKeys()
         {
-            var keys = _engine.TakeKeys();
+            // The keys of the MIDI keyboard, and of the one played from the
+            // computer's, which are stamped here as they are pressed.
+            IReadOnlyList<KeyEvent> keys = _engine.TakeKeys();
+            if (_computerKeys.Count > 0)
+            {
+                keys = keys.Concat(_computerKeys).OrderBy(k => k.Beat).ToList();
+                _computerKeys.Clear();
+            }
             if (keys.Count == 0)
                 return;
             if (_recording)
@@ -384,7 +391,7 @@ public static class MusicEditorProgram
             }
             if (_playback.Playing)
                 _playback.Stop();
-            if (!_keyboardOpen)
+            if (!_keyboardOpen && !_computerKeyboard)
             {
                 OpenKeyboard();
                 if (!_keyboardOpen)
@@ -399,6 +406,7 @@ public static class MusicEditorProgram
             _session.Score.EnsureBars(_session.Pos.Bar + 1);
             Sync();
             _engine.TakeKeys();
+            _computerKeys.Clear();
             _take.Clear();
             _recordFrom = _session.Pos;
             _recordFromBeat = _playback.Performance.BeatOf(_recordFrom) ?? 0;
@@ -413,6 +421,8 @@ public static class MusicEditorProgram
         {
             _recording = false;
             _take.AddRange(_engine.TakeKeys());
+            _take.AddRange(_computerKeys);
+            _computerKeys.Clear();
             var end = _take.Count == 0 ? _recordFromBeat : Math.Max(_take.Max(k => k.Beat), _recordFromBeat);
             var held = Recorder.Pair(_take.Where(k => k.Beat >= _recordFromBeat - 0.25)
                 .Select(k => k with { Beat = Math.Max(k.Beat, _recordFromBeat) }), end);
@@ -928,6 +938,157 @@ public static class MusicEditorProgram
             UpdateTaskName();
         }
 
+        /// <summary>The strip's settings as a dialog of sliders, each
+        /// heard as it moves: its level, pan, mute and solo, and the level
+        /// of each of its sends. A level at the bottom of its slider is off.</summary>
+        private void OpenMixer()
+        {
+            var strip = Target();
+            var setting = _mixer.Setting(strip);
+            const double Bottom = -60;
+            var dialog = _app.OpenDialog();
+            _ = new Label(dialog, StripName(strip));
+            var volume = new Slider(dialog, "Volume", Math.Max(setting.Db, Bottom), Bottom, 12, 1, 6, " dB");
+            volume.Changed += () =>
+            {
+                setting.Db = volume.Number <= Bottom ? -90 : volume.Number;
+                _mixer.Changed(strip);
+                UpdateTaskName();
+            };
+            var pan = new Slider(dialog, "Pan", setting.Pan * 100, -100, 100, 5, 25, "%");
+            pan.Changed += () =>
+            {
+                setting.Pan = pan.Number / 100;
+                _mixer.Changed(strip);
+                UpdateTaskName();
+            };
+            var mute = new CheckBox(dialog, "Mute", setting.Mute);
+            mute.Changed += () =>
+            {
+                setting.Mute = mute.Checked;
+                _mixer.Changed(strip);
+                UpdateTaskName();
+            };
+            if (strip.IsPart)
+            {
+                var solo = new CheckBox(dialog, "Solo", setting.Solo);
+                solo.Changed += () =>
+                {
+                    setting.Solo = solo.Checked;
+                    _mixer.Changed(strip);
+                    UpdateTaskName();
+                };
+            }
+            foreach (var send in setting.Sends.ToList())
+            {
+                var where = $"{StripName(StripRef.Bus(send.Bus))}{(send.Port > 0 ? " " + Mixer.PortNames[send.Port] : "")}";
+                var level = new Slider(dialog, $"Send to {where}", Math.Max(send.Db, Bottom), Bottom, 12, 1, 6, " dB");
+                level.Changed += () =>
+                {
+                    // At the bottom the send is off, and is gone once the dialog is.
+                    send.Db = level.Number <= Bottom ? -90 : level.Number;
+                    _mixer.Changed(strip);
+                    UpdateTaskName();
+                };
+            }
+            var close = new Button(dialog, "Close");
+            close.Activated += () =>
+            {
+                setting.Sends.RemoveAll(s => s.Db <= -90);
+                dialog.Close();
+            };
+            _app.SetPrimary(close);
+            _app.SetCancel(close);
+            volume.Focus();
+            dialog.AnnounceOpened();
+        }
+
+        /// <summary>The rows of the computer's keyboard as a piano's keys,
+        /// as REAPER's virtual keyboard has them: Z to M the white keys of
+        /// one octave with S, D, G, H, J its black keys, and Q to P with
+        /// the digits above the octave over it.</summary>
+        private static readonly (char Key, int Semitone)[] ComputerKeys =
+        {
+            ('z', 0), ('s', 1), ('x', 2), ('d', 3), ('c', 4), ('v', 5), ('g', 6), ('b', 7), ('h', 8), ('n', 9), ('j', 10),
+            ('m', 11), (',', 12), ('l', 13), ('.', 14),
+            ('q', 12), ('2', 13), ('w', 14), ('3', 15), ('e', 16), ('r', 17), ('5', 18), ('t', 19), ('6', 20), ('y', 21),
+            ('7', 22), ('u', 23), ('i', 24), ('9', 25), ('o', 26), ('0', 27), ('p', 28),
+        };
+
+        private readonly List<KeyEvent> _computerKeys = new();
+        private bool _computerKeyboard;
+        private int _octave = 4;
+        private float _keyVelocity = 0.8f;
+
+        /// <summary>A keyboard played from the computer's: while its dialog
+        /// is open the letter keys play the current track, held for as long
+        /// as they are held, and what they play is recorded as a MIDI
+        /// keyboard's is. Left and Right move it an octave, Up and Down
+        /// set how hard it strikes; F9 records and Space plays, as in the
+        /// timeline.</summary>
+        private void OpenComputerKeyboard()
+        {
+            if (_computerKeyboard)
+                return;
+            if (_session.Version != _syncedVersion)
+                Sync();
+            var dialog = _app.OpenDialog();
+            var keys = new CustomWidget(dialog, "Keyboard")
+            {
+                KeyHelp = "Z to M and Q to P play, with the keys above each row its black keys. Left and Right move an octave, "
+                    + "Up and Down set the velocity. F9 records, Space plays, Escape closes.",
+            };
+            var sounding = new Dictionary<char, int>();
+            void Release(char c)
+            {
+                if (!sounding.Remove(c, out var key))
+                    return;
+                _engine.NoteOff(_liveStrip, 0x2000_0000 | (uint)key, key);
+                _computerKeys.Add(new KeyEvent(_engine.Beat, key, 0, _playback.Playing));
+            }
+            foreach (var (c, semitone) in ComputerKeys)
+            {
+                keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Press, () =>
+                {
+                    var key = (_octave + 1) * 12 + semitone;
+                    if (key is < 0 or > 127 || sounding.ContainsKey(c))
+                        return;
+                    sounding[c] = key;
+                    _engine.NoteOn(_liveStrip, 0x2000_0000 | (uint)key, key, _keyVelocity);
+                    _computerKeys.Add(new KeyEvent(_engine.Beat, key, _keyVelocity, _playback.Playing));
+                });
+                keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Release, () => Release(c));
+            }
+            void Octave(int by)
+            {
+                _octave = Math.Clamp(_octave + by, 0, 8);
+                _app.Announce($"Octave {_octave}");
+            }
+            void Velocity(int by)
+            {
+                _keyVelocity = Math.Clamp((float)Math.Round(_keyVelocity * 10 + by) / 10, 0.1f, 1f);
+                _app.Announce($"Velocity {Math.Round(_keyVelocity * 100)}%");
+            }
+            keys.BindKey(KeyCombo.Plain(Key.Left), KeyPhase.Press, () => Octave(-1));
+            keys.BindKey(KeyCombo.Plain(Key.Right), KeyPhase.Press, () => Octave(1));
+            keys.BindKey(KeyCombo.Plain(Key.Up), KeyPhase.Press, () => Velocity(1));
+            keys.BindKey(KeyCombo.Plain(Key.Down), KeyPhase.Press, () => Velocity(-1));
+            // Record is the program's command, and reaches here as it is.
+            keys.BindKey(KeyCombo.Plain(Key.Space), KeyPhase.Press, () => TogglePlay(fromStart: false));
+            var close = new Button(dialog, "Close");
+            close.Activated += () =>
+            {
+                foreach (var c in sounding.Keys.ToList())
+                    Release(c);
+                _computerKeyboard = false;
+                dialog.Close();
+            };
+            _app.SetCancel(close);
+            _computerKeyboard = true;
+            keys.Focus();
+            dialog.AnnounceOpened();
+        }
+
         private void Fader(double by)
         {
             var strip = Target();
@@ -1276,6 +1437,10 @@ public static class MusicEditorProgram
             Add("Mute", "Mixer", KeyCombo.WithAlt(Key.Char('m')), ToggleMute);
             Add("Solo", "Mixer", KeyCombo.WithAlt(Key.Char('s')), ToggleSolo);
             Add("Mixer Status", "Mixer", KeyCombo.WithAlt(Key.Char('i')), SayStrip, "Says what this strip is set to");
+            Add("Mixer", "Mixer", KeyCombo.WithAlt(Key.Char('p')), OpenMixer,
+                "This strip's level, pan, mute, solo and sends, as sliders");
+            Add("Keyboard", "Play", KeyCombo.WithAlt(Key.Char('b')), OpenComputerKeyboard,
+                "Plays the current track from the computer's keyboard, and records what it plays");
             Add("New Bus", "Mixer", KeyCombo.CtrlShift(Key.Char('b')), NewBus,
                 "A strip other strips are sent to, with an effect of its own");
             Add("Send", "Mixer", null, AskSend, "Sends this strip to a bus, or to a sidechain of its effect");
