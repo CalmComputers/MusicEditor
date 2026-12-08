@@ -1267,11 +1267,11 @@ public static class MusicEditorProgram
                 "What this track plays with: the saw, or CalmSynth");
             Add("Effect", "Mixer", KeyCombo.CtrlShift(Key.Char('e')), ToggleEffect,
                 "Puts a CalmSynth effect on this track, bus, or the master, or takes it off");
-            Add("Volume Up", "Mixer", KeyCombo.WithAlt(Key.Up), () => Fader(1));
-            Add("Volume Down", "Mixer", KeyCombo.WithAlt(Key.Down), () => Fader(-1));
+            Add("Volume Up", "Mixer", KeyCombo.WithAlt(Key.Char('=')), () => Fader(1));
+            Add("Volume Down", "Mixer", KeyCombo.WithAlt(Key.Char('-')), () => Fader(-1));
             Add("Volume", "Mixer", null, AskVolume, "This strip's level, typed in dB");
-            Add("Pan Left", "Mixer", KeyCombo.WithAlt(Key.Left), () => Pan(-0.1));
-            Add("Pan Right", "Mixer", KeyCombo.WithAlt(Key.Right), () => Pan(0.1));
+            Add("Pan Left", "Mixer", KeyCombo.WithAlt(Key.Char(',')), () => Pan(-0.1));
+            Add("Pan Right", "Mixer", KeyCombo.WithAlt(Key.Char('.')), () => Pan(0.1));
             Add("Pan Centre", "Mixer", null, () => Pan(0));
             Add("Mute", "Mixer", KeyCombo.WithAlt(Key.Char('m')), ToggleMute);
             Add("Solo", "Mixer", KeyCombo.WithAlt(Key.Char('s')), ToggleSolo);
@@ -1287,7 +1287,7 @@ public static class MusicEditorProgram
                 "Whether the MIDI keyboard plays, or types notes");
             Add("Quick Monitoring", "Play", null, ToggleQuickMonitoring,
                 "Passes over slow effects on the track being played");
-            Add("Export Audio", "File", KeyCombo.CtrlShift(Key.Char('p')), ExportAudio,
+            Add("Export Audio", "File", null, ExportAudio,
                 "The piece as sound, in a WAV file", () => _dialogs is not null);
 
             for (var fifths = -7; fifths <= 7; fifths++)

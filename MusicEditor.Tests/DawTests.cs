@@ -1,0 +1,385 @@
+﻿using Lightspeed.MusicEditor;
+using Srui;
+using Xunit;
+
+namespace MusicEditor.Tests;
+
+/// <summary>The mixer, the keyboard, and the mix kept in a file, as they
+/// are heard, with an engine that writes down what it was asked.</summary>
+public sealed class DawTests : IDisposable
+{
+    private readonly RecordingEngine _engine = new();
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "musiceditor-tests-" + Guid.NewGuid().ToString("N"));
+
+    public DawTests() => Directory.CreateDirectory(_folder);
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private ShellTestUi Start(string? argument = null)
+    {
+        var ui = new ShellTestUi(MusicEditorProgram.Create(_engine.For));
+        // CalmSynth's plugin is a file that must be there; here, any file.
+        var plugin = Path.Combine(_folder, "CalmSynth.clap");
+        File.WriteAllText(plugin, "");
+        ui.Shell.Settings.Get("musiceditor", MusicEditorJsonContext.Default.MusicEditorSettings).PluginPath = plugin;
+        ui.Spawn(MusicEditorProgram.ProgramName, argument);
+        return ui;
+    }
+
+    private static void Keys(ShellTestUi ui, params string[] combos)
+    {
+        foreach (var combo in combos)
+            ui.Press(combo);
+    }
+
+    private static void Command(ShellTestUi ui, string name)
+    {
+        ui.Press("ctrl+shift+p");
+        ui.Type(name);
+        ui.Press("enter");
+    }
+
+    [Fact]
+    public void ATrackHasAStripWhoseNotesFollowTheScore()
+    {
+        using var ui = Start();
+        Assert.Equal(new[] { false }, _engine.Strips.Values);
+        var strip = _engine.Strips.Keys.Single();
+        Assert.Equal(strip, _engine.Live);
+        Keys(ui, "c", "d");
+        ui.Wait(10);
+        // In quarter notes, as the engine has them.
+        Assert.Equal(new[] { (0.0, 60f), (1.0, 62f) }, _engine.NotesOf(strip).Select(n => (n.Start, n.Pitch)));
+        // A second instrument is a second strip, and the one played by hand.
+        ui.Press("ctrl+t");
+        ui.Wait(10);
+        Assert.Equal(2, _engine.Strips.Count);
+        Assert.NotEqual(strip, _engine.Live);
+        // A voice is the same instrument: no strip of its own.
+        ui.Press("ctrl+shift+t");
+        ui.Wait(10);
+        Assert.Equal(2, _engine.Strips.Count);
+        // Undo takes the part away, and its strip with it.
+        Keys(ui, "ctrl+z", "ctrl+z");
+        ui.Wait(10);
+        Assert.Single(_engine.Strips);
+    }
+
+    [Fact]
+    public void TheFaderPanAndMuteAreSaidAndSet()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("alt+-");
+        ui.Expect("minus 1 dB");
+        ui.Press("alt+-");
+        ui.Expect("minus 2 dB");
+        Assert.Contains($"gain {strip} 0.794", _engine.Asked);
+        ui.Press("alt+,");
+        ui.Expect("10% left");
+        ui.Press("alt+m");
+        ui.Expect("Muted");
+        Assert.Contains($"mute {strip} True", _engine.Asked);
+        ui.Press("alt+i");
+        ui.Expect("Track 1: minus 2 dB, 10% left, muted, saw");
+        ui.Press("alt+m");
+        ui.Expect("Unmuted");
+        // The mix is something to save.
+        Assert.StartsWith("*", ui.Host.Apps.Last().Name);
+    }
+
+    [Fact]
+    public void SoloSilencesTheOtherTracks()
+    {
+        using var ui = Start();
+        ui.Press("ctrl+t");
+        ui.Wait(10);
+        var strips = _engine.Strips.Keys.OrderBy(k => k).ToList();
+        _engine.Asked.Clear();
+        ui.Press("alt+s");
+        ui.Expect("Soloed");
+        Assert.Contains($"mute {strips[0]} True", _engine.Asked);
+        Assert.Contains($"mute {strips[1]} False", _engine.Asked);
+    }
+
+    [Fact]
+    public void ATrackPlaysTheSawUntilItIsGivenCalmSynth()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("ctrl+i");
+        ui.Expect("Instrument list Saw");
+        ui.Press("down");
+        ui.Expect("CalmSynth");
+        ui.Press("enter");
+        ui.Expect("CalmSynth");
+        Assert.Equal(Mixer.InstrumentId, _engine.Plugins[(strip, false)].Id);
+        ui.Press("ctrl+shift+e");
+        ui.Expect("Effect on Track 1");
+        Assert.Equal(Mixer.EffectId, _engine.Plugins[(strip, true)].Id);
+        ui.Press("alt+i");
+        ui.Expect("Track 1: 0 dB, centre, CalmSynth, effect");
+    }
+
+    [Fact]
+    public void ABusIsInTheTrackListAndTakesSends()
+    {
+        using var ui = Start();
+        var track = _engine.Strips.Keys.Single();
+        ui.Press("ctrl+shift+b");
+        ui.Expect("Bus 1");
+        var bus = _engine.Strips.Single(s => s.Value).Key;
+        Command(ui, "Send");
+        ui.Expect("Send to list Bus 1");
+        Keys(ui, "tab", "down");
+        ui.Expect("Sidechain 1");
+        ui.Press("tab");
+        ui.Type("-6");
+        ui.Press("enter");
+        ui.Expect("Track 1 sends to Bus 1 sidechain 1 at minus 6 dB", "Track 1 timeline bar 1, empty, 4 beats");
+        Assert.Contains($"send {track} {bus} 1 0.501", _engine.Asked);
+        // The bus is in the list, after the tracks and before the master.
+        ui.Press("tab");
+        ui.Expect("Tracks list Track 1");
+        ui.Press("down");
+        ui.Expect("Bus 1, bus");
+        // There, the mixer's commands are the bus's.
+        ui.Press("alt+-");
+        ui.Expect("minus 1 dB");
+        Assert.Contains($"gain {bus} 0.891", _engine.Asked);
+        ui.Press("down");
+        ui.Expect("Master");
+        ui.Press("alt+i");
+        ui.Expect("Master: 0 dB, centre");
+    }
+
+    [Fact]
+    public void TheMixIsKeptInACompressedFileAndComesBack()
+    {
+        var path = Path.Combine(_folder, "song.mxl");
+        // A mix put together by hand, as the program would have made it.
+        var score = Score.New();
+        score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 4), new[] { new Pitch(0, 0, 4) });
+        var mix = new Mix();
+        mix.Parts[0] = new StripSetting
+        {
+            Db = -3,
+            Pan = 0.5,
+            Instrument = new PluginSetting { Id = Mixer.InstrumentId, StateFile = "part1-instrument.clapstate" },
+            Sends = { new SendSetting { Bus = 1, Port = 0, Db = -12 } },
+        };
+        mix.Buses.Add(new BusSetting { Id = 1, Name = "Room", Effect = new PluginSetting { Id = Mixer.EffectId, StateFile = "bus1-effect.clapstate" } });
+        var files = new Dictionary<string, byte[]>
+        {
+            [Mixer.MixFile] = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(mix, MixJsonContext.Default.Mix),
+            ["part1-instrument.clapstate"] = new byte[] { 9, 8, 7 },
+            ["bus1-effect.clapstate"] = new byte[] { 6, 5 },
+        };
+        MusicXml.WriteCompressed(path, MusicXml.Write(score), files);
+
+        // Another program reads the score and passes the rest over.
+        Assert.Equal("0:C 4 quarter", string.Join(" ", MusicXml.ReadFile(path).Tracks[0].Measures[0]
+            .Select(e => $"{e.Offset}:{Words.Element(e, Names.American)}")));
+
+        using var ui = Start(path);
+        var track = _engine.Strips.Single(s => !s.Value).Key;
+        var bus = _engine.Strips.Single(s => s.Value).Key;
+        // Each plugin came back with its state.
+        Assert.Equal(new byte[] { 9, 8, 7 }, _engine.Plugins[(track, false)].State);
+        Assert.Equal(new byte[] { 6, 5 }, _engine.Plugins[(bus, true)].State);
+        Assert.Contains($"gain {track} 0.708", _engine.Asked);
+        Assert.Contains($"send {track} {bus} 0 0.251", _engine.Asked);
+        ui.Press("alt+i");
+        ui.Expect("Track 1: minus 3 dB, 50% right, CalmSynth, sends to Room at minus 12 dB");
+        // Saved, it is the same again, the states read from the plugins.
+        ui.Press("alt+=");
+        ui.Press("ctrl+s");
+        ui.Expect("Saved song.mxl");
+        MusicXml.ReadFile(path, out var extras);
+        var saved = Mixer.Read(extras);
+        Assert.Equal(-2, saved.Parts[0].Db);
+        Assert.Equal(new byte[] { 9, 8, 7 }, saved.Parts[0].Instrument!.State);
+        Assert.Equal("Room", saved.Buses.Single().Name);
+        Assert.Equal(new byte[] { 6, 5 }, saved.Buses.Single().Effect!.State);
+    }
+
+    [Fact]
+    public void APlainFileKeepsTheScoreAndSaysTheMixIsNotInIt()
+    {
+        var path = Path.Combine(_folder, "plain.musicxml");
+        File.WriteAllText(path, MusicXml.Write(Score.New()));
+        using var ui = Start(path);
+        ui.Press("alt+-");
+        ui.Press("ctrl+s");
+        ui.Expect("Saved plain.musicxml without its mix: a plain MusicXML file holds only the score. Save As an m x l file to keep both.");
+    }
+
+    [Fact]
+    public void TheMetronomeClicksEveryBeatAndCountsABarInWhenRecording()
+    {
+        var score = Score.New();
+        score.Bars[0].Time = new TimeSig(6, 8);
+        score.EnsureBars(2);
+        var performance = Playback.Perform(score);
+        // Six eight is two beats a bar, each a dotted quarter.
+        var (clicks, countIn) = performance.Clicks(score, 0, countIn: true);
+        Assert.Equal(3, countIn);
+        Assert.Equal(new[] { (-3.0, true), (-1.5, false), (0.0, true), (1.5, false), (3.0, true), (4.5, false) }, clicks);
+        var (plain, none) = performance.Clicks(score, 3, countIn: false);
+        Assert.Equal(0, none);
+        Assert.Equal(new[] { (3.0, true), (4.5, false) }, plain);
+    }
+
+    [Fact]
+    public void ATakeIsBroughtToTheGridAndWhatOverlapsGoesToAnotherVoice()
+    {
+        var score = Score.New();
+        var performance = Playback.Perform(score);
+        var sixteenth = new Fraction(1, 16);
+        // A melody played a little loosely over a held bass note: C runs
+        // into D, as legato playing does.
+        var keys = new[]
+        {
+            new KeyEvent(0.02, 48, 0.5f, true), // the bass, held two beats
+            new KeyEvent(0.04, 60, 0.8f, true),
+            new KeyEvent(1.03, 62, 0.6f, true),
+            new KeyEvent(1.10, 60, 0, true), // let go just after D began
+            new KeyEvent(1.97, 62, 0, true),
+            new KeyEvent(2.01, 48, 0, true),
+        };
+        var held = Recorder.Pair(keys, 4);
+        var written = Recorder.Quantise(held, score, performance, sixteenth);
+        Assert.Equal(new[]
+        {
+            (new Pos(0, Fraction.Zero), new Fraction(1, 2), 48),
+            (new Pos(0, Fraction.Zero), new Fraction(1, 4), 60),
+            (new Pos(0, new Fraction(1, 4)), new Fraction(1, 4), 62),
+        }, written.Select(w => (w.Start, w.Length, w.Key)));
+        var outcome = Recorder.Write(score, score.Tracks[0], written);
+        Assert.Equal(new Recorder.Outcome(3, 1, 0), outcome);
+        string Lane(Track t) => string.Join(" ", t.Measures[0].Select(e => $"{e.Offset}:{Words.Element(e, Names.American)}"));
+        Assert.Equal("0:C 3 half", Lane(score.Tracks[0]));
+        Assert.Equal("0:C 4 quarter 1/4:D 4 quarter", Lane(score.Tracks[1]));
+        Assert.Equal("Track 1, voice 2", score.Tracks[1].Name);
+        // How hard each was struck is kept, and is how it plays.
+        Assert.Equal(102, score.Tracks[1].Measures[0][0].Notes[0].Velocity);
+        Assert.Equal(102 / 127f, Playback.Perform(score).Notes.First(n => n.Pitch == 60).Velocity, 4);
+        // And goes to the file and comes back.
+        var read = MusicXml.Read(MusicXml.Write(score));
+        Assert.Equal(102, read.Tracks[1].Measures[0][0].Notes[0].Velocity);
+    }
+
+    [Fact]
+    public void NotesStruckTogetherAreAChord()
+    {
+        var score = Score.New();
+        var held = new[]
+        {
+            new Recorder.Held(0.00, 1.02, 60, 0.7f),
+            new Recorder.Held(0.03, 0.90, 64, 0.7f),
+            new Recorder.Held(0.01, 1.20, 67, 0.7f),
+        };
+        var written = Recorder.Quantise(held, score, Playback.Perform(score), new Fraction(1, 8));
+        var outcome = Recorder.Write(score, score.Tracks[0], written);
+        Assert.Equal(new Recorder.Outcome(3, 0, 0), outcome);
+        Assert.Equal("C 4, E 4, G 4 quarter", Words.Element(score.Tracks[0].Measures[0][0], Names.American));
+    }
+
+    [Fact]
+    public void RecordWritesDownWhatTheKeyboardPlayed()
+    {
+        _engine.Keyboard = true;
+        using var ui = Start();
+        ui.Press("f9");
+        ui.ExpectNoSpeech();
+        // A bar is counted in: four clicks before the beat it starts from.
+        Assert.Equal(new[] { -4.0, -3.0, -2.0, -1.0 }, _engine.Clicks.Take(4).Select(c => c.Beat));
+        Assert.Contains("play 0 4", _engine.Asked);
+        ui.Wait(2100);
+        // Two quarter notes, the first beginning as the count-in ends.
+        _engine.Keys.Add(new KeyEvent(0.0, 60, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(0.95, 60, 0, true));
+        _engine.Keys.Add(new KeyEvent(1.0, 64, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(2.0, 64, 0, true));
+        ui.Wait(1500);
+        ui.Press("f9");
+        ui.Expect("Recorded 2 notes");
+        // The cursor is where the take began.
+        ui.Press("right");
+        ui.Expect("E 4 quarter");
+        // The take is one change.
+        ui.Press("ctrl+z");
+        ui.Expect("Undid record", "bar 1, empty, 4 beats");
+    }
+
+    [Fact]
+    public void RecordingWithNoKeyboardSaysSo()
+    {
+        using var ui = Start();
+        ui.Press("f9");
+        ui.Expect("No MIDI keyboard was found");
+    }
+
+    [Fact]
+    public void InStepModeAKeyOfTheKeyboardIsANoteTyped()
+    {
+        _engine.Keyboard = true;
+        using var ui = Start();
+        ui.Press("f8");
+        ui.Expect("Step entry: each key of the keyboard is a note typed");
+        _engine.Keys.Add(new KeyEvent(0, 61, 0.8f, false));
+        ui.Wait(10);
+        ui.Expect("C sharp 4");
+        // With Shift held, the next keys join one chord.
+        ui.Down(KeyCombo.Plain(Key.Shift));
+        _engine.Keys.Add(new KeyEvent(0, 64, 0.8f, false));
+        ui.Wait(10);
+        ui.Expect("E 4");
+        _engine.Keys.Add(new KeyEvent(0, 67, 0.8f, false));
+        ui.Wait(10);
+        ui.Expect("G 4");
+        ui.Up(KeyCombo.Plain(Key.Shift));
+        Keys(ui, "home", "right");
+        ui.Expect("E 4, G 4 quarter");
+        ui.Press("f8");
+        ui.Expect("Live: the keyboard plays, and Record writes down what it played");
+    }
+
+    /// <summary>The whole way through CalmDAW itself, with no device: the
+    /// score's notes go to the native engine, which renders them with
+    /// its saw to a file. Passes having done nothing on a machine where
+    /// the library has not been built.</summary>
+    [Fact]
+    public void TheNativeEngineRendersTheScoreToAFile()
+    {
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "calmdaw.dll")))
+            return;
+        var score = Score.New();
+        score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 4), new[] { new Pitch(0, 0, 4), new Pitch(2, 0, 4) });
+        score.Place(score.Tracks[0], new Pos(0, new Fraction(1, 4)), new Fraction(1, 4), new[] { new Pitch(4, 0, 4) });
+        using var engine = new CalmDawEngine(48000.0);
+        var mixer = new Mixer(engine, () => "");
+        mixer.Reconcile(score);
+        var playback = new Playback(engine, () => 0);
+        playback.Sync(score, mixer.StripOfPart);
+        var bus = mixer.AddBus("Room");
+        mixer.Setting(StripRef.Part(0)).Sends.Add(new SendSetting { Bus = bus.Id, Db = -6 });
+        mixer.Reconcile(score);
+        mixer.Changed(StripRef.Part(0));
+
+        var path = Path.Combine(_folder, "out.wav");
+        Assert.Null(engine.Bounce(path, 0, playback.Performance.Length, 0.5));
+        var bytes = File.ReadAllBytes(path);
+        // Four beats at 120 and half a second: 2.5 s of two channels of 32-bit floats.
+        Assert.Equal(44 + 120_000 * 8, bytes.Length);
+        var samples = new float[(bytes.Length - 44) / 4];
+        Buffer.BlockCopy(bytes, 44, samples, 0, samples.Length * 4);
+        float Loudest(int fromFrame, int toFrame) => samples.Skip(fromFrame * 2).Take((toFrame - fromFrame) * 2).Max(Math.Abs);
+        Assert.InRange(Loudest(0, 24_000), 0.01f, 1f);      // the chord
+        Assert.InRange(Loudest(24_000, 48_000), 0.01f, 1f); // the note after it
+        Assert.True(Loudest(100_000, 120_000) < 1e-3f, "silent by the end");
+        // The engine refuses what would have a strip hear itself, and says why.
+        Assert.Equal("a strip cannot hear itself", engine.SetSend(mixer.StripOf(StripRef.Bus(bus.Id))!.Value, mixer.StripOfPart(0)!.Value, 0, 1));
+        Assert.Null(engine.PluginState(mixer.StripOfPart(0)!.Value, effect: false));
+    }
+}

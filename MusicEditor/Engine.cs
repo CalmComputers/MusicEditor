@@ -90,7 +90,7 @@ public sealed unsafe class CalmDawEngine : IEngine
     private static IntPtr _library;
     private static readonly object Loading = new();
 
-    private readonly SoundManager _audio;
+    private readonly SoundManager? _audio;
     private IntPtr _daw;
     private Sound? _sound;
 
@@ -188,11 +188,24 @@ public sealed unsafe class CalmDawEngine : IEngine
         Hear();
     }
 
+    /// <summary>The engine with no device: nothing is heard, and
+    /// <see cref="Bounce"/> writes what would be. For tests, which have
+    /// no sound card to ask.</summary>
+    internal CalmDawEngine(double sampleRate)
+    {
+        EnsureLoaded();
+        _daw = calmdaw_new(sampleRate);
+        if (_daw == IntPtr.Zero)
+            throw new InvalidOperationException("The sound engine did not start.");
+    }
+
     /// <summary>Gives the device the engine's sound. A sound fed this way
     /// is dropped when the device is rebuilt, as on a change of buffer
     /// size, and is given again from <see cref="Tick"/>.</summary>
     private void Hear()
     {
+        if (_audio is null)
+            return;
         _sound?.Dispose();
         _sound = _audio.CreateSound();
         var source = new NativeAudioSource(2, _audio.SampleRate,
