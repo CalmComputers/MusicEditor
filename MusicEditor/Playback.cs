@@ -157,7 +157,8 @@ public sealed class Playback
                         var velocity = note.Velocity > 0 ? note.Velocity / 127f
                             : (marks & Marks.Marcato) != 0 ? 118 / 127f
                             : (marks & Marks.Accent) != 0 ? 104 / 127f : Velocity;
-                        performance.Notes.Add(new PlayedNote(track.Part, start + element.Offset.ToDouble() * 4, sounding,
+                        performance.Notes.Add(new PlayedNote(track.Part,
+                            Math.Max(0, start + element.Offset.ToDouble() * 4 + note.Late), sounding,
                             Math.Clamp(note.Pitch.Midi, 0, 127), velocity));
                     }
                 }

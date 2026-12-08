@@ -197,6 +197,10 @@ public static class MusicXml
                                 if (note.Velocity > 0)
                                     xml.Add(new XAttribute("dynamics",
                                         (note.Velocity / 0.9).ToString("0.##", CultureInfo.InvariantCulture)));
+                                // How much later than written it is played, in divisions.
+                                if (note.Late != 0)
+                                    xml.Add(new XAttribute("attack",
+                                        (note.Late * divisions).ToString("0.####", CultureInfo.InvariantCulture)));
                                 if (n > 0)
                                     xml.Add(new XElement("chord"));
                                 var pitch = new XElement("pitch", new XElement("step", StepNames[note.Pitch.Step]));
@@ -743,6 +747,7 @@ public static class MusicXml
                                             Tied = child.Elements("tie").Any(t => t.Attribute("type")?.Value == "start"),
                                             Velocity = ParseDouble(child.Attribute("dynamics")?.Value) is { } dynamics
                                                 ? Math.Clamp((int)Math.Round(dynamics * 0.9), 1, 127) : 0,
+                                            Late = (ParseDouble(child.Attribute("attack")?.Value) ?? 0) / divisions,
                                         });
                                     element.Sort();
                                 }

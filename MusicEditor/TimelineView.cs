@@ -101,6 +101,12 @@ public sealed class TimelineView : Widget, ICommandOwner
     public Action? Jump { get; init; }
     public Action? AskGrid { get; init; }
 
+    /// <summary>Opens the dialog that asks how much to humanize by.</summary>
+    public Action? AskHumanize { get; init; }
+
+    /// <summary>What Humanize draws from; a test gives it a seed.</summary>
+    internal Random Chance { get; set; } = new();
+
     /// <summary>Raised after the score changes, at drain time.</summary>
     public Action? ScoreChanged { get; init; }
 
@@ -329,7 +335,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         Add("Go To Start", "Move", KeyCombo.Plain(Key.Char('w')), () => GoTo(new Pos(0, Fraction.Zero)),
             "The start of the track");
         Add("Where Am I", "Move", KeyCombo.CtrlShift(Key.Char('j')), () => Say(WhereAmI()));
-        Add("Go To Repeat Start", "Move", KeyCombo.Plain(Key.Char('q')), GoToRepeatStart,
+        Add("Go To Repeat Start", "Move", KeyCombo.WithShift(Key.Char('q')), GoToRepeatStart,
             "The first bar of the repeat the cursor is in");
 
         Add("Repeat", "Repeat", KeyCombo.WithCtrl(Key.Char('r')), AddRepeat,
@@ -376,8 +382,12 @@ public sealed class TimelineView : Widget, ICommandOwner
             "Louder than the notes around it");
         Add("Marcato", "Marks", KeyCombo.Plain(Key.Char('o')), () => ToggleMark(Marks.Marcato),
             "A strong accent");
-        Add("Fermata", "Marks", KeyCombo.Plain(Key.Char('h')), () => ToggleMark(Marks.Fermata),
+        Add("Fermata", "Marks", KeyCombo.WithShift(Key.Char('h')), () => ToggleMark(Marks.Fermata),
             "A pause: held longer than written, as long as the player likes");
+        Add("Quantize", "Change", KeyCombo.Plain(Key.Char('q')), Quantize,
+            "Brings the notes selected, or with none the whole track, to the grid: where each starts and how long it is");
+        Add("Humanize", "Change", KeyCombo.Plain(Key.Char('h')), () => Post(() => AskHumanize?.Invoke()),
+            "Plays the notes selected, or with none the whole track, a little off the beat and unevenly struck");
         Add("Rest", "Insert", KeyCombo.Plain(Key.Char('0')), InsertRest);
         Add("Dotted", "Insert", KeyCombo.Plain(Key.Char('.')), ToggleDot,
             "Whether new notes are dotted");
@@ -776,7 +786,8 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// <summary>One note as it is copied: where it starts from the start
     /// of what was copied, how long it lasts with its ties joined up, and
     /// its pitches (none is a rest).</summary>
-    private sealed record ClipNote(Fraction Start, Fraction Length, Pitch[] Pitches, Marks Marks);
+    private sealed record ClipNote(Fraction Start, Fraction Length, Pitch[] Pitches, Marks Marks, int[] Velocities,
+        double[] Lates);
 
     private sealed record Clip(Fraction Span, List<ClipNote> Notes);
 
@@ -829,7 +840,8 @@ public sealed class TimelineView : Widget, ICommandOwner
                 (b, e) = next;
             }
             notes.Add(new ClipNote(Score.Absolute(new Pos(bar, element.Offset)) - origin, length,
-                element.Notes.Select(n => n.Pitch).ToArray(), element.Marks));
+                element.Notes.Select(n => n.Pitch).ToArray(), element.Marks,
+                element.Notes.Select(n => n.Velocity).ToArray(), element.Notes.Select(n => n.Late).ToArray()));
         }
         return new Clip(span, notes);
     }
@@ -886,7 +898,7 @@ public sealed class TimelineView : Widget, ICommandOwner
                 Say(refusal);
                 return;
             }
-            Remark(pos, note.Marks);
+            Remark(pos, note);
         }
         var landed = Score.Locate(at + clip.Span);
         Leave();
@@ -1406,7 +1418,7 @@ public sealed class TimelineView : Widget, ICommandOwner
                 Say(refusal);
                 return;
             }
-            Remark(pos, note.Marks);
+            Remark(pos, note);
         }
         Settle();
         _session.Anchor = Score.Locate(anchor);
@@ -1462,6 +1474,121 @@ public sealed class TimelineView : Widget, ICommandOwner
     }
 
     /// <summary>Puts a copied note's marks on it where it has landed.</summary>
+    /// <summary>Gives a note that was moved or pasted what it had where
+    /// it came from: its marks, and for each pitch how hard it is struck
+    /// and how late it is played.</summary>
+    /// <summary>The notes a change to many acts on: those selected, or
+    /// with no selection every note of the track, each with its bar.</summary>
+    private List<(int Bar, Element Element)> Many()
+    {
+        if (_session.HasSelection)
+            return _session.Selected().Where(t => !t.Element.IsRest).ToList();
+        var all = new List<(int, Element)>();
+        for (var bar = 0; bar < Track.Measures.Count; bar++)
+            all.AddRange(Track.Measures[bar].Where(e => !e.IsRest).Select(e => (bar, e)));
+        return all;
+    }
+
+    /// <summary>Brings notes to the grid: each one's start is rounded to
+    /// it within its bar and its length to grid units, and it is played
+    /// exactly where it is written. They are taken out and written again
+    /// as a take from the keyboard is, so a note that then overlaps
+    /// another of a different length goes to another voice.</summary>
+    private void Quantize()
+    {
+        var grid = CurrentDuration;
+        var loose = new List<Recorder.Loose>();
+        var taken = new List<(int Bar, Element Element)>();
+        var seen = new HashSet<Element>();
+        var changed = false;
+        foreach (var (bar, element) in Many())
+        {
+            if (seen.Contains(element))
+                continue;
+            // The whole note, tied pieces and all, from where it begins.
+            var chain = Score.Chain(Track, bar, element);
+            foreach (var piece in chain)
+                if (seen.Add(piece.Element))
+                    taken.Add(piece);
+            var (first, head) = chain[0];
+            var length = Score.Length(chain);
+            var (start, snapped) = Recorder.Snap(Score, new Pos(first, head.Offset), length, grid);
+            changed |= start != Score.Absolute(new Pos(first, head.Offset)) || snapped != length
+                || head.Notes.Any(n => n.Late != 0);
+            for (var i = 0; i < head.Notes.Count; i++)
+                loose.Add(new Recorder.Loose(start, snapped, head.Notes[i].Pitch.Midi, head.Notes[i].Velocity,
+                    head.Notes[i].Pitch, i == 0 ? head.Marks : Marks.None));
+        }
+        if (loose.Count == 0)
+        {
+            Say("Nothing to quantize");
+            return;
+        }
+        if (!changed)
+        {
+            Say("Already on the grid");
+            return;
+        }
+        _session.Remember("quantize");
+        foreach (var (bar, element) in taken)
+            _session.RemoveElement(bar, element);
+        var outcome = Recorder.Write(Score, Track, Recorder.Tidy(loose, Score, grid));
+        _session.Anchor = null;
+        Settle();
+        Refresh();
+        var said = $"Quantized {outcome.Notes} {(outcome.Notes == 1 ? "note" : "notes")}";
+        if (outcome.Voices > 0)
+            said += $", {outcome.Voices} {(outcome.Voices == 1 ? "voice" : "voices")} added";
+        if (outcome.Dropped > 0)
+            said += $", {outcome.Dropped} left out";
+        Say(said);
+        Edited();
+    }
+
+    /// <summary>Plays notes a little off where they are written and
+    /// unevenly struck: each is moved, in how it is played and not in
+    /// how it is written, by up to so many milliseconds either way, and
+    /// its velocity by up to so much either way, from what it was or from
+    /// mezzo forte where nothing said. Doing it again draws afresh from
+    /// where the notes are written, so it does not wander.</summary>
+    public void Humanize(double milliseconds, int velocity)
+    {
+        var notes = new List<(int Bar, Note Note)>();
+        foreach (var (bar, element) in Many())
+        {
+            var before = Score.Preceding(Track, bar, element);
+            foreach (var note in element.Notes)
+                // The second piece of a tie is not struck.
+                if (before is not { } previous || !previous.Element.Notes.Any(n => n.Tied && n.Pitch == note.Pitch))
+                    notes.Add((bar, note));
+        }
+        if (notes.Count == 0)
+        {
+            Say("Nothing to humanize");
+            return;
+        }
+        _session.Remember("humanize");
+        foreach (var (bar, note) in notes)
+        {
+            var beats = milliseconds / 1000 * Score.TempoAt(bar) / 60;
+            note.Late = milliseconds <= 0 ? 0 : (Chance.NextDouble() * 2 - 1) * beats;
+            if (velocity > 0)
+                note.Velocity = Math.Clamp((note.Velocity > 0 ? note.Velocity : 80) + Chance.Next(-velocity, velocity + 1), 1, 127);
+        }
+        Say($"Humanized {notes.Count} {(notes.Count == 1 ? "note" : "notes")}");
+        Edited();
+    }
+
+    private void Remark(Pos pos, ClipNote note)
+    {
+        Remark(pos, note.Marks);
+        if (Score.Lookup(Track, pos) is not At.On { Element: var landed })
+            return;
+        for (var i = 0; i < note.Pitches.Length; i++)
+            if (landed.Notes.FirstOrDefault(n => n.Pitch == note.Pitches[i]) is { } kept)
+                (kept.Velocity, kept.Late) = (note.Velocities[i], note.Lates[i]);
+    }
+
     private void Remark(Pos pos, Marks marks)
     {
         if (marks != Marks.None && Score.Lookup(Track, pos) is At.On { Element: var landed })

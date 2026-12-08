@@ -381,7 +381,7 @@ public sealed class MusicEditorTests
         Keys(ui, "ctrl+end", "0", "left");
         ui.Press("s");
         ui.Expect("No note here");
-        ui.Press("h");
+        ui.Press("shift+h");
         ui.Expect("fermata");
     }
 
@@ -648,10 +648,10 @@ public sealed class MusicEditorTests
         ui.Expect("Repeat, bars 2 to 3");
         ui.Press("left");
         ui.Expect("bar 3, repeat end, E 4 whole");
-        ui.Press("q");
+        ui.Press("shift+q");
         ui.Expect("bar 2, repeat start, D 4 whole");
         ui.Press("left");
-        ui.Press("q");
+        ui.Press("shift+q");
         ui.Expect("Not in a repeat");
         // It is heard twice.
         _midi.TakeNotesOn();
@@ -665,7 +665,7 @@ public sealed class MusicEditorTests
         Keys(ui, "right");
         ui.Press("right");
         ui.Expect("bar 4, D 4 whole");
-        ui.Press("q");
+        ui.Press("shift+q");
         ui.Expect("Not in a repeat");
         ui.Press("ctrl+z");
         ui.Expect("Undid expand repeat", "bar 2, repeat start, D 4 whole");

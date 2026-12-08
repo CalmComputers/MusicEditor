@@ -181,7 +181,7 @@ heard in place of the reading.
   names it, else a natural, else a sharp going up and a flat going
   down (`Spelling`).
 - Marks (`Marks`, flags on an element): S staccato, U tenuto, V
-  accent, O marcato, H fermata, each a toggle on the note or on every
+  accent, O marcato, Shift+H fermata, each a toggle on the note or on every
   note selected; a fermata goes on a rest too. They are read after
   the note ("C 4 quarter, staccato"), written as MusicXML
   articulations and read back, and go with a note when it is moved,
@@ -189,13 +189,26 @@ heard in place of the reading.
   Playback halves a staccato, holds a tenuto, and plays the accents
   louder; a fermata is not played yet.
 - W goes to the start of the track, as Control+Home does.
+- Q quantizes and H humanizes, the notes selected or with none the
+  whole track. Quantize brings each note to the grid, its start
+  rounded within its bar and its length to grid units, and writes
+  them again as a take from the keyboard is written (`Recorder.Tidy`,
+  `Recorder.Write`), so what then overlaps goes to another voice; a
+  note keeps its name, its marks, and how hard it is struck. Humanize
+  asks, with two sliders, by how many milliseconds and how much
+  velocity, and changes how each note is played and not how it is
+  written: `Note.Late`, a note's own offset in quarter notes, which
+  the performance adds and the file keeps as the note's `attack`.
+  Doing it again draws afresh from where the notes are written;
+  Quantize clears it. A note's velocity and lateness go with it when
+  it is moved, resized, copied, or pasted.
 - Repeats. Control+R makes the bars the selection touches, or with
   none the bar the cursor is in, a repeat ("Repeat, bars 2 to 4"). It
   is the bars', so every track's, and a selection that ends on a
   barline does not take in the bar after. Doing it again over a
   repeat that is there replaces it: that is how its range is changed.
   The signs are read with the bar ("bar 2, repeat start", "bar 4,
-  repeat end"). Q goes to the first bar of the repeat the cursor is
+  repeat end"). Shift+Q goes to the first bar of the repeat the cursor is
   in. Control+Shift+R expands it: its bars are copied after it, once
   for each further time through, in every track, the signs come off,
   and what follows moves later; a tempo, key, or time that changed

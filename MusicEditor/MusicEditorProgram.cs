@@ -202,6 +202,7 @@ public static class MusicEditorProgram
                 Playhead = () => _playback.Playhead(_session.Score),
                 Jump = AskJump,
                 AskGrid = AskGrid,
+                AskHumanize = AskHumanize,
                 ScoreChanged = OnScoreChanged,
             };
             _tracks = new ListBox(_app, "Tracks", TrackNames());
@@ -824,6 +825,29 @@ public static class MusicEditorProgram
             _app.Announce(_timeline.GridName);
             return null;
         });
+
+        /// <summary>How much to humanize by, as two sliders, kept for
+        /// the next time: nothing in either leaves that side alone.</summary>
+        private void AskHumanize()
+        {
+            var dialog = _app.OpenDialog();
+            var timing = new Slider(dialog, "Timing", _settings.HumanizeMilliseconds, 0, 60, 1, 5, " milliseconds");
+            var velocity = new Slider(dialog, "Velocity", _settings.HumanizeVelocity, 0, 40, 1, 5);
+            var ok = new Button(dialog, "OK");
+            var cancel = new Button(dialog, "Cancel");
+            ok.Activated += () =>
+            {
+                _settings.HumanizeMilliseconds = timing.Number;
+                _settings.HumanizeVelocity = (int)velocity.Number;
+                dialog.Close();
+                _timeline.Humanize(timing.Number, (int)velocity.Number);
+            };
+            cancel.Activated += dialog.Close;
+            _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
+            timing.Focus();
+            dialog.AnnounceOpened();
+        }
 
         /// <summary>A decimal as an exact fraction: 2.5 is 5 over 2.</summary>
         private static Fraction? ParseDecimal(string text)
@@ -1650,6 +1674,11 @@ public sealed class MusicEditorSettings
     public bool KeyboardSteps { get; set; }
     public bool Metronome { get; set; }
     public bool QuickMonitoring { get; set; }
+
+    /// <summary>How far Humanize moves a note either way, and how much
+    /// it changes its velocity either way, as last set.</summary>
+    public double HumanizeMilliseconds { get; set; } = 12;
+    public int HumanizeVelocity { get; set; } = 8;
 
     /// <summary>Where CalmSynth.clap is; blank is where CalmSynth puts it.</summary>
     public string PluginPath { get; set; } = "";

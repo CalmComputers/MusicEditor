@@ -13,7 +13,15 @@ public static class Recorder
 
     /// <summary>A note ready to be written: where it starts in the
     /// score, how long it is, and which key, how hard.</summary>
-    public readonly record struct Written(Pos Start, Fraction Length, int Key, int Velocity);
+    public readonly record struct Written(Pos Start, Fraction Length, int Key, int Velocity, Pitch? Spelled = null,
+        Marks Marks = Marks.None);
+
+    /// <summary>A note on its way to the grid: where it starts from the
+    /// start of the piece and how long it is, in whole notes; its key
+    /// and how hard; and, for a note that was written already, the name
+    /// it had and its marks.</summary>
+    public readonly record struct Loose(Fraction Start, Fraction Length, int Key, int Velocity, Pitch? Spelled = null,
+        Marks Marks = Marks.None);
 
     /// <summary>What a take came to.</summary>
     public readonly record struct Outcome(int Notes, int Voices, int Dropped);
@@ -53,7 +61,7 @@ public static class Recorder
     /// on in the last time signature.</summary>
     public static List<Written> Quantise(IReadOnlyList<Held> take, Score score, Performance performance, Fraction grid)
     {
-        var notes = new List<(Fraction Start, Fraction Length, int Key, int Velocity)>();
+        var notes = new List<Loose>();
         long Units(double wholes) => (long)Math.Round(wholes / grid.ToDouble());
         foreach (var held in take)
         {
@@ -80,8 +88,29 @@ public static class Recorder
                 ? score.Absolute(new Pos(bar + 1, Fraction.Zero))
                 : score.Absolute(new Pos(bar, offset));
             var units = Math.Max(1, Units((held.Off - held.On) / 4));
-            notes.Add((start, grid * units, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127)));
+            notes.Add(new Loose(start, grid * units, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127)));
         }
+        return Tidy(notes, score, grid);
+    }
+
+    /// <summary>A written note's start and length brought to the grid:
+    /// the start within its bar, the length to grid units, one at least.</summary>
+    public static (Fraction Start, Fraction Length) Snap(Score score, Pos pos, Fraction length, Fraction grid)
+    {
+        long Units(Fraction f) => (long)Math.Round(f.ToDouble() / grid.ToDouble(), MidpointRounding.AwayFromZero);
+        var offset = grid * Units(pos.Offset);
+        var start = offset >= score.BarLength(pos.Bar)
+            ? score.Absolute(new Pos(pos.Bar + 1, Fraction.Zero))
+            : score.Absolute(new Pos(pos.Bar, offset));
+        return (start, grid * Math.Max(1, Units(length)));
+    }
+
+    /// <summary>Notes already on the grid, made fit to write: a note that
+    /// runs up to a grid unit into a later one is cut where that begins,
+    /// and notes that start together and end within a grid unit of each
+    /// other are as long as the shortest.</summary>
+    public static List<Written> Tidy(List<Loose> notes, Score score, Fraction grid)
+    {
         notes.Sort((a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : a.Key.CompareTo(b.Key));
 
         // Legato: a note that ends within a grid unit after a later one
@@ -115,7 +144,7 @@ public static class Recorder
                     notes[k] = notes[k] with { Length = shortest };
             i = j;
         }
-        return notes.Select(n => new Written(score.Locate(n.Start), n.Length, n.Key, n.Velocity)).ToList();
+        return notes.Select(n => new Written(score.Locate(n.Start), n.Length, n.Key, n.Velocity, n.Spelled, n.Marks)).ToList();
     }
 
     /// <summary>Writes a take into a track, beside what is there. A note
@@ -130,7 +159,7 @@ public static class Recorder
         {
             var end = score.Locate(score.Absolute(note.Start) + note.Length);
             score.EnsureBars(Math.Max(note.Start.Bar, end.Offset == Fraction.Zero ? end.Bar - 1 : end.Bar) + 1);
-            var pitch = Spelling.FromKey(note.Key, score.KeyAt(note.Start.Bar).Fifths);
+            var pitch = note.Spelled ?? Spelling.FromKey(note.Key, score.KeyAt(note.Start.Bar).Fifths);
             var lanes = score.Tracks.Where(t => t.Part == target.Part && t.Staff == target.Staff)
                 .OrderBy(t => t == target ? 0 : 1).ThenBy(t => t.Voice).ToList();
             var into = lanes.FirstOrDefault(t => score.PlaceOrJoin(t, note.Start, note.Length, new[] { pitch }) is null);
@@ -161,9 +190,12 @@ public static class Recorder
                 continue;
             }
             placed++;
-            if (score.Lookup(into, note.Start) is At.On { Element: var element }
-                && element.Notes.FirstOrDefault(n => n.Pitch == pitch) is { } written)
-                written.Velocity = note.Velocity;
+            if (score.Lookup(into, note.Start) is At.On { Element: var element })
+            {
+                element.Marks |= note.Marks;
+                if (element.Notes.FirstOrDefault(n => n.Pitch == pitch) is { } written)
+                    written.Velocity = note.Velocity;
+            }
         }
         return new Outcome(placed, voices, dropped);
     }

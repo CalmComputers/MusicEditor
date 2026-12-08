@@ -392,6 +392,63 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void QBringsNotesToTheGrid()
+    {
+        using var ui = Start();
+        // Two sixteenths, then a quarter grid: both round to the beat, a quarter long, and are one chord.
+        Keys(ui, "6", "c", "d", "4");
+        ui.Press("q");
+        ui.Expect("Quantized 2 notes");
+        ui.Press("ctrl+home");
+        ui.Expect("C 4, D 4 quarter");
+        ui.Press("q");
+        ui.Expect("Already on the grid");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid quantize", "bar 1, empty, 3 and a half beats");
+    }
+
+    [Fact]
+    public void HMovesNotesOffTheBeatInHowTheyArePlayedAndQPutsThemBack()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "c", "d", "e");
+        ui.Press("h");
+        ui.Expect("Timing slider 12 milliseconds");
+        ui.Press("enter");
+        ui.Expect("Humanized 3 notes", "empty, 1 beat");
+        ui.Wait(10);
+        var played = _engine.NotesOf(strip);
+        Assert.Equal(3, played.Count);
+        // Twelve milliseconds at 120 is 0.024 of a beat; eight either way of mezzo forte.
+        Assert.All(played.Zip(new[] { 0.0, 1.0, 2.0 }), p => Assert.InRange(Math.Abs(p.First.Start - p.Second), 0, 0.0241));
+        Assert.Contains(played, p => p.Start != Math.Round(p.Start));
+        Assert.All(played, p => Assert.InRange(p.Velocity * 127, 71.9, 88.1));
+        // The notation is as it was.
+        ui.Press("ctrl+home");
+        ui.Expect("C 4 quarter");
+        // A note moved keeps how it is played.
+        var before = played.Select(p => p.Velocity).OrderBy(v => v).ToList();
+        ui.Press("p");
+        ui.Wait(10);
+        Assert.Equal(before, _engine.NotesOf(strip).Select(p => p.Velocity).OrderBy(v => v).ToList());
+        // Quantize plays them where they are written again, struck as they
+        // were: the C, moved a beat on, is now a chord with the D.
+        ui.Press("q");
+        ui.Expect("Quantized 3 notes");
+        ui.Wait(10);
+        Assert.Equal(new[] { 1.0, 1.0, 2.0 }, _engine.NotesOf(strip).Select(p => p.Start));
+        Assert.Equal(before, _engine.NotesOf(strip).Select(p => p.Velocity).OrderBy(v => v).ToList());
+        // It goes to the file and comes back.
+        var score = Score.New();
+        score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 4), new[] { new Pitch(0, 0, 4) });
+        score.Tracks[0].Measures[0][0].Notes[0].Late = -0.0125;
+        var file = MusicXml.Write(score);
+        Assert.Contains("attack=\"-0.0125\"", file);
+        Assert.Equal(-0.0125, MusicXml.Read(file).Tracks[0].Measures[0][0].Notes[0].Late, 6);
+    }
+
+    [Fact]
     public void RecordingWithNoKeyboardSaysSo()
     {
         using var ui = Start();
