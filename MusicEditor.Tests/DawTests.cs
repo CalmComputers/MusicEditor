@@ -487,4 +487,58 @@ public sealed class DawTests : IDisposable
         // Half a second at 120 is a beat, less what the device holds.
         Assert.InRange(after - before, 0.7, 1.2);
     }
+
+    /// <summary>CalmSynth's controller built in, the whole way through:
+    /// the real engine with no device, the real plugin, and its patch
+    /// tree reached over the controller's own socket. Passes having done
+    /// nothing where the library or the plugin has not been built.</summary>
+    [Fact]
+    public void CalmSynthsTreeIsATabAway()
+    {
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "calmdaw.dll"))
+            || !File.Exists(Path.Combine(AppContext.BaseDirectory, "clap", "CalmSynth.clap")))
+            return;
+        using var ui = new ShellTestUi(MusicEditorProgram.Create(_ => new CalmDawEngine(48000.0)));
+        ui.Spawn(MusicEditorProgram.ProgramName);
+        // The plugin connects from a thread of its own, in its own time.
+        void LetItConnect()
+        {
+            for (var i = 0; i < 100; i++)
+            {
+                Thread.Sleep(20);
+                ui.Wait(25);
+            }
+        }
+        Keys(ui, "ctrl+i", "down");
+        ui.Press("enter");
+        ui.Expect("CalmSynth");
+        LetItConnect();
+        // Past the track list is the instrument's patch, named for its track.
+        ui.Press("tab");
+        ui.Expect("Tracks list Track 1");
+        ui.Press("tab");
+        Assert.StartsWith("Track 1 tree view ", ui.Spoken().Single());
+        ui.Press("down");
+        var line = ui.Spoken().Single();
+        ui.Press("tab");
+        ui.Expect("Track 1 timeline bar 1, empty, 4 beats");
+        // The mixer has the tree too, after its controls, on the line it was left on.
+        ui.Press("alt+p");
+        ui.Expect("Track 1 Volume slider 0 dB");
+        Keys(ui, "tab", "tab", "tab", "tab");
+        ui.Expect($"Track 1 tree view {line}");
+        ui.Press("tab");
+        ui.Expect("Close button");
+        // And it is back in the window once the dialog has gone.
+        ui.Press("escape");
+        ui.Wait(10);
+        Keys(ui, "tab", "tab");
+        ui.Expect($"Track 1 tree view {line}");
+        // An effect is a second tree after it.
+        ui.Press("ctrl+shift+e");
+        ui.Expect("Effect on Track 1");
+        LetItConnect();
+        ui.Press("tab");
+        Assert.StartsWith("Track 1 effect tree view ", ui.Spoken().Single());
+    }
 }

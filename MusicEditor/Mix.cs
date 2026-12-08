@@ -101,6 +101,11 @@ public sealed class Mixer
 
     public Mix Mix { get; private set; } = new();
 
+    /// <summary>Called just before a plugin is made for a strip, as its
+    /// instrument or (true) its effect: the program tells the instance
+    /// which controller is its own.</summary>
+    public Action<StripRef, bool>? BeforeLoad { get; set; }
+
     /// <summary>Counts every change to the mix, so the program knows
     /// there is something to save.</summary>
     public long Version { get; private set; }
@@ -202,6 +207,7 @@ public sealed class Mixer
         {
             if (plugin is null)
                 continue;
+            BeforeLoad?.Invoke(which, effect);
             if (_engine.LoadPlugin(strip, effect, _pluginPath(), plugin.Id, plugin.State) is { } problem)
                 Problems.Add(problem);
         }
@@ -282,6 +288,7 @@ public sealed class Mixer
         var path = _pluginPath();
         if (!File.Exists(path))
             return "CalmSynth's plugin was not found. Install CalmSynth, or say where the plugin is in Settings.";
+        BeforeLoad?.Invoke(which, effect);
         if (_engine.LoadPlugin(strip, effect, path, id, null) is { } problem)
             return problem;
         var plugin = new PluginSetting { Id = id };

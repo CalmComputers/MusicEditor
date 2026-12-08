@@ -51,6 +51,25 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
+  <!-- CalmSynth's controller, built in: the patch trees of the
+       instances on the tracks, with their commands, a Tab away from
+       the timeline. Its checkout is beside this one, or where the
+       CALMSYNTH_ROOT environment variable says. The reference is
+       private, so the program carries a copy of the controller's
+       assembly and, with it, the plugin and command line the
+       controller's own build carries (clap\CalmSynth.clap,
+       calmsynth.exe): the trees and the instances they show are one
+       build, and speak one protocol. -->
+  <PropertyGroup>
+    <CalmSynthRoot Condition="'$(CALMSYNTH_ROOT)' != ''">$(CALMSYNTH_ROOT)</CalmSynthRoot>
+    <CalmSynthRoot Condition="'$(CalmSynthRoot)' == ''">$(MSBuildThisFileDirectory)..\..\CalmSynth</CalmSynthRoot>
+    <CalmSynthRoot>$([MSBuild]::EnsureTrailingSlash('$(CalmSynthRoot)'))</CalmSynthRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(CalmSynthRoot)controller\CalmSynth\Lightspeed.CalmSynth.csproj" />
+  </ItemGroup>
+
   <!-- CalmDAW, the sound engine, is a native library of its own
        repository: its checkout is beside this one, or where the
        CALMDAW_ROOT environment variable says. The program carries

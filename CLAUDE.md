@@ -339,14 +339,38 @@ if it returns. `Mixer.Reconcile` makes the engine's strips match after
 every change.
 
 A track plays the engine's saw until Instrument gives it CalmSynth;
-Effect puts CalmSynth's effect on a track, a bus, or the master. Both
-are the CLAP plugin CalmSynth's own program installs
-(`Mixer.UsualPluginPath`, or the setting), so the plugin and the
-controller always speak one protocol; each instance appears in the
-controller as it does from any host, and is told its track's name.
-A plugin's state is read when the file is saved. A plugin telling
-the host its state changed, as when its patch is edited in the
-controller, makes the document unsaved.
+Effect puts CalmSynth's effect on a track, a bus, or the master. A
+plugin's state is read when the file is saved. A plugin telling the
+host its state changed, as when its patch is edited, makes the
+document unsaved.
+
+CalmSynth's controller is built in (`EmbeddedController`; CalmSynth's
+docs/controller/embedded.md is the contract). The program references
+the controller's project, `..\CalmSynth` or where `CALMSYNTH_ROOT`
+says, and so carries a copy of its assembly with the plugin and
+command line that travel with it: the plugin loaded is that one
+(`EmbeddedController.PluginPath`, unless the setting names another),
+so the trees and the instances are one build and speak one protocol
+whatever CalmSynth is installed. The instances connect to a socket of
+this instance's own, each under a name that says its strip
+(`Instance.Tag`), told to it by the environment just before it is made
+(`Mixer.BeforeLoad`). They do not appear in the CalmSynth program, or
+to its command line's `--live`. The controller is made only where the
+engine is CalmDAW; the tests' recording engine has none.
+
+The patch tree of the strip's instrument, and after it its effect's,
+are widgets in the window after the track list, a Tab on, each named
+for its track ("Piano", "Piano effect") and there once its instance
+has connected. They are those of the strip last chosen from the
+timeline or the track list, so going into a tree does not change
+whose it is (`PlaceTrees`, from the ticker). Every command of the
+controller is the tree's own, and answers there ahead of the
+program's on the same keys: Control+O opens a patch, Control+S saves
+one. The Mixer and Keyboard dialogs have the strip's trees too, after
+their controls, for as long as they are open; a tree keeps its line
+through the move. They go back to the window on the tick after the
+dialog has closed, since a widget made in the window while a dialog
+is open belongs to the dialog.
 
 The track list holds the tracks, then the buses ("Reverb, bus"), then
 "Master". The mixer's commands act on the strip chosen there while

@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Lightspeed.Core;
 using Lightspeed.Files;
 using Srui;
+using EmbeddedController = Lightspeed.CalmSynth.EmbeddedController;
 
 // The loader reads this one attribute rather than scanning every type.
 [assembly: ProgramAssembly(typeof(Lightspeed.MusicEditor.MusicEditorEntry))]
@@ -175,7 +176,20 @@ public static class MusicEditorProgram
             _render = render;
             _settings = context.Settings(MusicEditorJsonContext.Default.MusicEditorSettings);
             _dialogs = index is null ? null : new FileDialogs(_app, index, context.Shell.Bindings);
-            _mixer = new Mixer(_engine, () => _settings.PluginPath.Length > 0 ? _settings.PluginPath : Mixer.UsualPluginPath);
+            // The plugin is the one that travels with the controller built
+            // in, so the two are one build; else where CalmSynth installs it.
+            _mixer = new Mixer(_engine, () => _settings.PluginPath.Length > 0 ? _settings.PluginPath
+                : EmbeddedController.PluginPath ?? Mixer.UsualPluginPath);
+            _tagPrefix = $"musiceditor{Environment.ProcessId:x}-{Interlocked.Increment(ref _instancesMade)}";
+            // The controller is built in only where there is a real engine
+            // for its instances to live in.
+            if (_engine is CalmDawEngine)
+            {
+                var socket = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "CalmSynth", $"{_tagPrefix}.sock");
+                _controller = new EmbeddedController(context, index, socket, "musiceditor-calmsynth");
+                _mixer.BeforeLoad = (strip, effect) => _controller.Expect(Tag(strip, effect));
+            }
             _playback = new Playback(_engine, () => _app.PreciseNow.TotalMilliseconds) { Metronome = _settings.Metronome };
             _session.Names = _settings.BritishNames ? Names.British : Names.American;
             _savedVersion = _session.Version;
@@ -221,6 +235,97 @@ public static class MusicEditorProgram
             UpdateTaskName();
         }
 
+        // -- CalmSynth's trees --
+
+        private static int _instancesMade;
+        private readonly string _tagPrefix;
+        private readonly EmbeddedController? _controller;
+
+        /// <summary>The dialog the trees are in while one that shows them
+        /// is open, and the strip they are then of.</summary>
+        private IWidgetContainer? _treeHome;
+        private StripRef? _treeStrip;
+
+        /// <summary>The strip whose trees are shown in the window: the one
+        /// last chosen from the timeline or the track list, so that going
+        /// into a tree does not change whose it is.</summary>
+        private StripRef _treeTarget = StripRef.Master;
+        private IWidgetContainer? _treesIn;
+        private readonly List<string> _treesShown = new();
+
+        /// <summary>What an instance of CalmSynth on a strip calls itself
+        /// to the controller built in, which is how its tree is found.</summary>
+        private string Tag(StripRef strip, bool effect) => $"{_tagPrefix}-{strip.Kind}{strip.Id}-{(effect ? "e" : "i")}";
+
+        /// <summary>Keeps the patch trees shown those of the strip the
+        /// user is on: its instrument's, then its effect's, each once its
+        /// instance has connected, a Tab on from the track list; or in the
+        /// dialog that has them while it is open. A tree that stays is not
+        /// touched, so the cursor in it stays where it is.</summary>
+        private void PlaceTrees()
+        {
+            if (_controller is null)
+                return;
+            if (_treeStrip is null && (_timeline.IsFocused || _tracks.IsFocused))
+                _treeTarget = Target();
+            var strip = _treeStrip ?? _treeTarget;
+            var home = _treeHome ?? _app;
+            var wanted = new List<(string Tag, string Name)>();
+            // A strip that has gone, as a bus deleted, has no trees.
+            if (_mixer.StripOf(strip) is not null)
+            {
+                var setting = _mixer.Setting(strip);
+                if (strip.IsPart && setting.Instrument is not null)
+                    wanted.Add((Tag(strip, false), StripName(strip)));
+                if (setting.Effect is not null)
+                    wanted.Add((Tag(strip, true), $"{StripName(strip)} effect"));
+                wanted.RemoveAll(w => !_controller.Has(w.Tag));
+            }
+            foreach (var gone in _treesShown.Where(t => wanted.All(w => w.Tag != t)).ToList())
+            {
+                _controller.Hide(gone);
+                _treesShown.Remove(gone);
+            }
+            // Somewhere new: every tree is made there, each from where it was.
+            if (!ReferenceEquals(home, _treesIn))
+            {
+                if (_treeHome is null && _app.HasOpenDialog)
+                    return;
+                _treesShown.Clear();
+                _treesIn = home;
+            }
+            // A widget made in the window while a dialog is open is made in
+            // the dialog's layer, and goes when it closes: the window's trees
+            // wait until there is none.
+            if (_treeHome is null && _app.HasOpenDialog)
+                return;
+            foreach (var (tag, name) in wanted.Where(w => !_treesShown.Contains(w.Tag)))
+                if (_controller.Show(tag, home, name) is not null)
+                    _treesShown.Add(tag);
+        }
+
+        /// <summary>Puts a strip's trees in a dialog for as long as it is
+        /// open; <see cref="ReleaseTrees"/> puts them back.</summary>
+        private void HoldTrees(IWidgetContainer dialog, StripRef strip)
+        {
+            _treeHome = dialog;
+            _treeStrip = strip;
+            PlaceTrees();
+        }
+
+        /// <summary>Takes the trees out of the dialog, which is about to
+        /// close; the next tick, with it gone, puts them back in the window.</summary>
+        private void ReleaseTrees()
+        {
+            _treeHome = null;
+            _treeStrip = null;
+            if (_controller is not null)
+                foreach (var tag in _treesShown)
+                    _controller.Hide(tag);
+            _treesShown.Clear();
+            _treesIn = null;
+        }
+
         private void OpenKeyboard()
         {
             if (!_keyboardOpen)
@@ -258,6 +363,7 @@ public static class MusicEditorProgram
             if (_session.Version != _syncedVersion
                 || (_mixer.StripOfPart(_session.Track.Part) ?? -1) != _liveStrip)
                 Sync();
+            PlaceTrees();
             var wasPlaying = _playback.Playing;
             _playback.Tick();
             HearKeys();
@@ -991,10 +1097,13 @@ public static class MusicEditorProgram
                     UpdateTaskName();
                 };
             }
+            // The strip's CalmSynth, a Tab on from its sliders.
+            HoldTrees(dialog, strip);
             var close = new Button(dialog, "Close");
             close.Activated += () =>
             {
                 setting.Sends.RemoveAll(s => s.Db <= -90);
+                ReleaseTrees();
                 dialog.Close();
             };
             _app.SetPrimary(close);
@@ -1075,12 +1184,15 @@ public static class MusicEditorProgram
             keys.BindKey(KeyCombo.Plain(Key.Down), KeyPhase.Press, () => Velocity(-1));
             // Record is the program's command, and reaches here as it is.
             keys.BindKey(KeyCombo.Plain(Key.Space), KeyPhase.Press, () => TogglePlay(fromStart: false));
+            // The instrument being played, and its effect, a Tab on.
+            HoldTrees(dialog, StripRef.Part(_session.Track.Part));
             var close = new Button(dialog, "Close");
             close.Activated += () =>
             {
                 foreach (var c in sounding.Keys.ToList())
                     Release(c);
                 _computerKeyboard = false;
+                ReleaseTrees();
                 dialog.Close();
             };
             _app.SetCancel(close);
