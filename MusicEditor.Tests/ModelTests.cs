@@ -1,4 +1,4 @@
-using Lightspeed.MusicEditor;
+﻿using Lightspeed.MusicEditor;
 using Xunit;
 
 namespace MusicEditor.Tests;
@@ -197,12 +197,12 @@ public sealed class ModelTests
         var track = score.Tracks[0];
         score.Place(track, new Pos(0, new Fraction(3, 4)), Half, new[] { P("C4") });
         score.Place(track, new Pos(1, Quarter), Quarter, new[] { P("E4") });
-        var notes = Playback.Perform(score, new Pos(0, Fraction.Zero)).Where(e => (e.Status & 0xF0) == 0x90).ToList();
-        // At 120 a quarter is half a second: the tied C starts at 1.5 s
-        // and is one note; the E starts at 2.5 s.
-        Assert.Equal(new[] { (1500.0, 60), (2500.0, 64) }, notes.Select(n => (n.Time, n.Data1)));
-        var off = Playback.Perform(score, new Pos(0, Fraction.Zero)).First(e => (e.Status & 0xF0) == 0x80);
-        Assert.InRange(off.Time, 2400, 2500);
+        var notes = Playback.Perform(score).Notes;
+        // In quarter notes: the tied C starts on beat 3 and is one note;
+        // the E starts on beat 5.
+        Assert.Equal(new[] { (3.0, 60f), (5.0, 64f) }, notes.Select(n => (n.Start, n.Pitch)));
+        // It stops a little short of the E: a half note less 20 ms, which at 120 is a 25th of a beat.
+        Assert.Equal(1.96, notes[0].Length, 6);
     }
 
     private static Score WithBarlines(int bars, params (int Bar, string Xml)[] barlines)
@@ -258,8 +258,8 @@ public sealed class ModelTests
         score.Bars[0].RepeatEnd = 2;
         score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), Quarter, new[] { P("C4") });
         score.Place(score.Tracks[0], new Pos(1, Fraction.Zero), Quarter, new[] { P("E4") });
-        var notes = Playback.Perform(score, new Pos(0, Fraction.Zero)).Where(e => (e.Status & 0xF0) == 0x90).ToList();
-        Assert.Equal(new[] { (0.0, 60), (2000.0, 60), (4000.0, 64) }, notes.Select(n => (n.Time, n.Data1)));
+        var notes = Playback.Perform(score).Notes;
+        Assert.Equal(new[] { (0.0, 60f), (4.0, 60f), (8.0, 64f) }, notes.Select(n => (n.Start, n.Pitch)));
     }
 
     [Fact]
@@ -304,7 +304,7 @@ public sealed class ModelTests
         score.Bars[3].Key = new KeySig(2, false);
         score.AddRepeat(1, 2);
         var route = Playback.Route(score);
-        var before = Playback.Perform(score, new Pos(0, Fraction.Zero));
+        var before = Playback.Perform(score);
 
         Assert.Null(score.ExpandRepeat(1, 2, out var added));
         Assert.Equal(2, added);
@@ -318,7 +318,9 @@ public sealed class ModelTests
         Assert.Equal(new KeySig(2, false), score.Bars[5].Key);
         // It sounds exactly as it did.
         Assert.Equal(route.Count, score.Bars.Count);
-        Assert.Equal(before, Playback.Perform(score, new Pos(0, Fraction.Zero)));
+        var after = Playback.Perform(score);
+        Assert.Equal(before.Notes, after.Notes);
+        Assert.Equal(before.Tempo, after.Tempo);
     }
 
     [Fact]

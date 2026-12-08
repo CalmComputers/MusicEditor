@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Text.Json.Serialization;
 using Lightspeed.Core;
 using Lightspeed.Files;
@@ -10,7 +10,7 @@ using Srui;
 namespace Lightspeed.MusicEditor;
 
 /// <summary>Music Editor - notation written by ear: a track list and a
-/// timeline, MusicXML files, MIDI playback, print through MuseScore.</summary>
+/// timeline, MusicXML files, sound through CalmDAW, print through MuseScore.</summary>
 public sealed class MusicEditorEntry : IProgramEntry
 {
     /// <inheritdoc/>
@@ -21,16 +21,18 @@ public sealed class MusicEditorEntry : IProgramEntry
 public static class MusicEditorProgram
 {
     public const string ProgramName = "Music Editor";
-    public const string Extension = "musicxml";
+    public const string Extension = "mxl";
+    public const string PlainExtension = "musicxml";
 
     /// <summary>The registration. Tests call this directly and hand the
     /// result to <c>ShellTestUi</c>.</summary>
-    /// <param name="midi">Where playback goes; Windows' own synth when null.</param>
+    /// <param name="engine">What makes the sound; CalmDAW when null, and
+    /// silence where CalmDAW cannot be loaded.</param>
     /// <param name="index">The shell's index, which the file dialogs
     /// browse; without it there is no Open or Save As.</param>
     /// <param name="render">Turns a MusicXML file into the file named,
     /// returning null or why it could not; MuseScore when null.</param>
-    public static ProgramDefinition Create(Func<IMidiOut>? midi = null, FileIndexService? index = null,
+    public static ProgramDefinition Create(Func<SruiApp, IEngine>? engine = null, FileIndexService? index = null,
         Func<string, string, string, string?>? render = null) => new()
     {
         Name = ProgramName,
@@ -38,11 +40,25 @@ public static class MusicEditorProgram
         SettingsKey = "musiceditor",
         Capabilities = new Capability[]
         {
-            new Capability.OpensFiles(Extension, "mxl"),
+            new Capability.OpensFiles(Extension, PlainExtension),
             new Capability.DeclaresSettings(DeclareSettings),
         },
-        Build = context => _ = new Instance(context, (midi ?? (() => new WindowsMidiOut()))(), index, render ?? MuseScore.Render),
+        Build = context => _ = new Instance(context, engine ?? StartEngine, index, render ?? MuseScore.Render),
     };
+
+    /// <summary>CalmDAW, or silence with the reason kept to be said.</summary>
+    private static IEngine StartEngine(SruiApp app)
+    {
+        try
+        {
+            return new CalmDawEngine(app);
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException
+                                      or InvalidOperationException or Srui.Audio.AudioException)
+        {
+            return new SilentEngine { Why = e.Message };
+        }
+    }
 
     private static IReadOnlyList<SettingDescriptor> DeclareSettings(Shell shell)
     {
@@ -86,6 +102,30 @@ public static class MusicEditorProgram
             {
                 Keywords = new[] { "music", "musescore", "print", "pdf" },
             },
+            new SettingDescriptor.Text(
+                "MIDI keyboard",
+                "The name of the MIDI input to play and record from. Blank takes the first there is.",
+                Get: () => s.MidiInput,
+                Set: v =>
+                {
+                    s.MidiInput = v.Trim();
+                    return null;
+                })
+            {
+                Keywords = new[] { "music", "midi", "keyboard", "record", "input" },
+            },
+            new SettingDescriptor.Text(
+                "CalmSynth plugin",
+                "The CalmSynth.clap file instruments and effects are made from. Blank looks where CalmSynth puts it.",
+                Get: () => s.PluginPath,
+                Set: v =>
+                {
+                    s.PluginPath = v.Trim().Trim('"');
+                    return null;
+                })
+            {
+                Keywords = new[] { "music", "calmsynth", "clap", "plugin", "instrument", "effect" },
+            },
         };
     }
 
@@ -107,25 +147,36 @@ public static class MusicEditorProgram
         private readonly FileDialogs? _dialogs;
         private readonly Func<string, string, string, string?> _render;
         private readonly Session _session = new();
-        private readonly IMidiOut _midi;
+        private readonly IEngine _engine;
+        private readonly Mixer _mixer;
         private readonly Playback _playback;
         private readonly TimelineView _timeline;
         private readonly ListBox _tracks;
         private string? _path;
         private long _savedVersion;
+        private long _savedMix;
+        private long _syncedVersion = -1;
+        private int _liveStrip = -1;
+        private bool _recording;
+        private Pos _recordFrom;
+        private double _recordFromBeat;
+        private readonly List<KeyEvent> _take = new();
+        private Task<string?>? _bouncing;
+        private string _bouncingName = "";
         private Task<string?>? _rendering;
         private string _renderingName = "";
 
-        public Instance(ProgramContext context, IMidiOut midi, FileIndexService? index,
+        public Instance(ProgramContext context, Func<SruiApp, IEngine> engine, FileIndexService? index,
             Func<string, string, string, string?> render)
         {
             _context = context;
             _app = context.App;
-            _midi = midi;
+            _engine = engine(_app);
             _render = render;
             _settings = context.Settings(MusicEditorJsonContext.Default.MusicEditorSettings);
             _dialogs = index is null ? null : new FileDialogs(_app, index, context.Shell.Bindings);
-            _playback = new Playback(midi, () => _app.PreciseNow.TotalMilliseconds);
+            _mixer = new Mixer(_engine, () => _settings.PluginPath.Length > 0 ? _settings.PluginPath : Mixer.UsualPluginPath);
+            _playback = new Playback(_engine, () => _app.PreciseNow.TotalMilliseconds) { Metronome = _settings.Metronome };
             _session.Names = _settings.BritishNames ? Names.British : Names.American;
             _savedVersion = _session.Version;
 
@@ -142,7 +193,10 @@ public static class MusicEditorProgram
             _tracks = new ListBox(_app, "Tracks", TrackNames());
             _tracks.Changed += () =>
             {
-                if (_tracks.SelectedIndex == _session.TrackIndex || _tracks.SelectedIndex < 0)
+                // A bus or the master is chosen for the mixer's sake, and
+                // leaves the timeline on its track.
+                if (_tracks.SelectedIndex == _session.TrackIndex || _tracks.SelectedIndex < 0
+                    || _tracks.SelectedIndex >= _session.Score.Tracks.Count)
                     return;
                 _session.TrackIndex = _tracks.SelectedIndex;
                 _timeline.Reset();
@@ -153,8 +207,13 @@ public static class MusicEditorProgram
             context.Hosted.Closed += () =>
             {
                 _playback.Stop();
-                _midi.Dispose();
+                _engine.Dispose();
             };
+            // The keyboard is one program's at a time; whichever score was
+            // opened first has it until it closes.
+            context.Hosted.Activated += OpenKeyboard;
+            OpenKeyboard();
+            Sync();
             context.CloseGuard = OnCloseRequested;
             BuildCommands();
             if (context.Argument is { Length: > 0 } path)
@@ -162,9 +221,59 @@ public static class MusicEditorProgram
             UpdateTaskName();
         }
 
+        private void OpenKeyboard()
+        {
+            if (!_keyboardOpen)
+                _keyboardOpen = _engine.OpenMidi(_settings.MidiInput) is null;
+        }
+
+        private bool _keyboardOpen;
+
+        /// <summary>Makes the engine's strips and notes those of the
+        /// score, and the strip played by hand the current track's.</summary>
+        private void Sync()
+        {
+            _syncedVersion = _session.Version;
+            _mixer.Reconcile(_session.Score);
+            _playback.Sync(_session.Score, _mixer.StripOfPart);
+            var live = _mixer.StripOfPart(_session.Track.Part) ?? -1;
+            if (live != _liveStrip)
+                _engine.SetLive(_liveStrip = live);
+            if (_mixer.Problems.Count > 0)
+            {
+                _app.Announce(_mixer.Problems[0]);
+                _mixer.Problems.Clear();
+            }
+        }
+
         private void Pulse()
         {
+            // A plugin's own state changing, as its patch being edited in
+            // CalmSynth, is a change to save.
+            if (_engine.Tick())
+            {
+                _mixer.Touch();
+                UpdateTaskName();
+            }
+            if (_session.Version != _syncedVersion
+                || (_mixer.StripOfPart(_session.Track.Part) ?? -1) != _liveStrip)
+                Sync();
+            var wasPlaying = _playback.Playing;
             _playback.Tick();
+            HearKeys();
+            if (wasPlaying && !_playback.Playing && _recording)
+                EndTake();
+            if (_engine is SilentEngine { Why: { } why } silent)
+            {
+                silent.Why = null;
+                _app.Announce($"No sound: {why}");
+            }
+            if (_bouncing is { IsCompleted: true } bounced)
+            {
+                _bouncing = null;
+                var trouble = bounced.IsFaulted ? bounced.Exception?.GetBaseException().Message : bounced.Result;
+                _app.Announce(trouble is null ? $"Exported {_bouncingName}" : $"Couldn't export {_bouncingName}: {trouble}");
+            }
             // The names follow the setting, which the Settings screen can
             // change while this is open.
             _session.Names = _settings.BritishNames ? Names.British : Names.American;
@@ -176,16 +285,41 @@ public static class MusicEditorProgram
             }
         }
 
-        private IReadOnlyList<string> TrackNames() => _session.Score.Tracks.Select(t => t.Name).ToList();
+        /// <summary>The list beside the timeline: the score's tracks, then
+        /// the buses, then the master.</summary>
+        private IReadOnlyList<string> TrackNames() => _session.Score.Tracks.Select(t => t.Name)
+            .Concat(_mixer.Mix.Buses.Select(b => $"{b.Name}, bus")).Append("Master").ToList();
+
+        /// <summary>The strip the mixer's commands act on: in the track
+        /// list, the one chosen there; in the timeline, its track's.</summary>
+        private StripRef Target()
+        {
+            var tracks = _session.Score.Tracks.Count;
+            var row = _tracks.SelectedIndex;
+            if (_tracks.IsFocused && row >= tracks)
+                return row - tracks < _mixer.Mix.Buses.Count ? StripRef.Bus(_mixer.Mix.Buses[row - tracks].Id) : StripRef.Master;
+            return StripRef.Part(_session.Track.Part);
+        }
+
+        private string StripName(StripRef strip) => strip.Kind switch
+        {
+            'b' => _mixer.Mix.Buses.First(b => b.Id == strip.Id).Name,
+            'm' => "Master",
+            _ => _session.Score.Tracks.First(t => t.Part == strip.Id) is var t && t.PartName.Length > 0 ? t.PartName : t.Name,
+        };
 
         /// <summary>The track list follows the score: after tracks come,
         /// go, or are renamed, and after an undo.</summary>
         private void SyncTracks()
         {
             var names = TrackNames();
+            // A bus or the master stays chosen while the list is where the
+            // user is; otherwise the list follows the timeline's track.
+            var onStrip = _tracks.IsFocused && _tracks.SelectedIndex >= _session.Score.Tracks.Count
+                && _tracks.SelectedItem?.Value is { } chosen ? names.ToList().IndexOf(chosen) : -1;
             _tracks.SetItems(names);
-            _session.TrackIndex = Math.Clamp(_session.TrackIndex, 0, names.Count - 1);
-            _tracks.SelectedIndex = _session.TrackIndex;
+            _session.TrackIndex = Math.Clamp(_session.TrackIndex, 0, _session.Score.Tracks.Count - 1);
+            _tracks.SelectedIndex = onStrip >= 0 ? onStrip : _session.TrackIndex;
         }
 
         private void OnScoreChanged()
@@ -197,8 +331,10 @@ public static class MusicEditorProgram
 
         private void Audition(IReadOnlyList<Pitch> pitches)
         {
-            var parts = _session.Score.Tracks.Select(t => t.Part).Distinct().ToList();
-            _playback.Audition(pitches, Playback.ChannelFor(parts.IndexOf(_session.Track.Part)), _session.Track.Program);
+            if (_session.Version != _syncedVersion)
+                Sync();
+            if (_mixer.StripOfPart(_session.Track.Part) is { } strip)
+                _playback.Audition(pitches, strip);
         }
 
         private void TogglePlay(bool fromStart)
@@ -206,16 +342,109 @@ public static class MusicEditorProgram
             if (_playback.Playing)
             {
                 _playback.Stop();
+                if (_recording)
+                    EndTake();
                 return;
             }
-            _playback.Play(_session.Score, fromStart ? new Pos(0, Fraction.Zero) : _session.Pos);
-            if (!_playback.Playing)
+            Sync();
+            if (!_playback.Play(_session.Score, fromStart ? new Pos(0, Fraction.Zero) : _session.Pos))
                 _app.Announce("Nothing to play from here");
+        }
+
+        // -- The keyboard --
+
+        /// <summary>What the MIDI keyboard played since the last look.
+        /// Recording, it is kept for the take; stopped, in step mode,
+        /// each key is a note typed.</summary>
+        private void HearKeys()
+        {
+            var keys = _engine.TakeKeys();
+            if (keys.Count == 0)
+                return;
+            if (_recording)
+            {
+                _take.AddRange(keys.Where(k => k.Beat >= _recordFromBeat - 0.25));
+                return;
+            }
+            if (!_settings.KeyboardSteps || _playback.Playing || !_timeline.IsFocused)
+                return;
+            foreach (var key in keys.Where(k => k.Velocity > 0))
+                _timeline.EnterKey(key.Key);
+        }
+
+        /// <summary>Starts a take from the cursor, after a bar counted
+        /// in; or ends the one under way.</summary>
+        private void Record()
+        {
+            if (_recording)
+            {
+                _playback.Stop();
+                EndTake();
+                return;
+            }
+            if (_playback.Playing)
+                _playback.Stop();
+            if (!_keyboardOpen)
+            {
+                OpenKeyboard();
+                if (!_keyboardOpen)
+                {
+                    _app.Announce("No MIDI keyboard was found");
+                    return;
+                }
+            }
+            // The take is one change, begun here: recording at the double
+            // barline makes its bar.
+            _session.Remember("record");
+            _session.Score.EnsureBars(_session.Pos.Bar + 1);
+            Sync();
+            _engine.TakeKeys();
+            _take.Clear();
+            _recordFrom = _session.Pos;
+            _recordFromBeat = _playback.Performance.BeatOf(_recordFrom) ?? 0;
+            _recording = _playback.Play(_session.Score, _recordFrom, recording: true);
+            if (!_recording)
+                _session.Revert();
+        }
+
+        /// <summary>Writes the take into the score as one change, or takes
+        /// the change back where nothing was played.</summary>
+        private void EndTake()
+        {
+            _recording = false;
+            _take.AddRange(_engine.TakeKeys());
+            var end = _take.Count == 0 ? _recordFromBeat : Math.Max(_take.Max(k => k.Beat), _recordFromBeat);
+            var held = Recorder.Pair(_take.Where(k => k.Beat >= _recordFromBeat - 0.25)
+                .Select(k => k with { Beat = Math.Max(k.Beat, _recordFromBeat) }), end);
+            _take.Clear();
+            if (held.Count == 0)
+            {
+                _session.Revert();
+                _app.Announce("Nothing recorded");
+                SyncTracks();
+                _timeline.Reset();
+                _app.Quiet();
+                return;
+            }
+            var score = _session.Score;
+            var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration);
+            var outcome = Recorder.Write(score, _session.Track, written);
+            _session.Pos = _recordFrom;
+            var said = $"Recorded {outcome.Notes} {(outcome.Notes == 1 ? "note" : "notes")}";
+            if (outcome.Voices > 0)
+                said += $", {outcome.Voices} {(outcome.Voices == 1 ? "voice" : "voices")} added";
+            if (outcome.Dropped > 0)
+                said += $", {outcome.Dropped} left out";
+            _app.Announce(said);
+            SyncTracks();
+            _timeline.Reset();
+            _app.Quiet();
+            UpdateTaskName();
         }
 
         // -- Files --
 
-        private bool Dirty => _session.Version != _savedVersion;
+        private bool Dirty => _session.Version != _savedVersion || _mixer.Version != _savedMix;
 
         private string DocumentName => _path is null ? "Untitled" : Path.GetFileName(_path);
 
@@ -225,9 +454,10 @@ public static class MusicEditorProgram
         private void Load(string path)
         {
             Score score;
+            Dictionary<string, byte[]> extras;
             try
             {
-                score = MusicXml.ReadFile(path);
+                score = MusicXml.ReadFile(path, out extras);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or Unreadable)
             {
@@ -235,11 +465,13 @@ public static class MusicEditorProgram
                 return;
             }
             _playback.Stop();
+            _recording = false;
             _session.Load(score);
-            // A compressed file is read but not written: it is saved as
-            // plain MusicXML under a new name.
-            _path = Path.GetExtension(path).Equals(".mxl", StringComparison.OrdinalIgnoreCase) ? null : path;
+            _mixer.Load(Mixer.Read(extras));
+            Sync();
+            _path = path;
             _savedVersion = _session.Version;
+            _savedMix = _mixer.Version;
             _settings.LastFolder = Path.GetDirectoryName(path) ?? "";
             SyncTracks();
             _timeline.Reset();
@@ -258,17 +490,35 @@ public static class MusicEditorProgram
 
         private void SaveTo(string path, Action? afterSave)
         {
+            // A compressed file carries the mix and the plugins' patches
+            // beside the score; a plain one is the score alone.
+            var compressed = Path.GetExtension(path).Equals(".mxl", StringComparison.OrdinalIgnoreCase);
+            var score = ForFile();
             try
             {
-                File.WriteAllText(path, MusicXml.Write(ForFile()));
+                if (compressed)
+                    MusicXml.WriteCompressed(path, MusicXml.Write(score), _mixer.Save(score));
+                else
+                    File.WriteAllText(path, MusicXml.Write(score));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 _app.ShowMessage($"Couldn't save {Path.GetFileName(path)}: {e.Message}");
                 return;
             }
+            if (!compressed && _mixer.HasSomethingToKeep(score))
+            {
+                // The mix is not in the file, and still wants saving.
+                _path = path;
+                _savedVersion = _session.Version;
+                UpdateTaskName();
+                _app.Announce($"Saved {DocumentName} without its mix: a plain MusicXML file holds only the score. Save As an m x l file to keep both.");
+                afterSave?.Invoke();
+                return;
+            }
             _path = path;
             _savedVersion = _session.Version;
+            _savedMix = _mixer.Version;
             _settings.LastFolder = Path.GetDirectoryName(path) ?? "";
             UpdateTaskName();
             _context.Shell.Recency.Touch(path, isDirectory: false);
@@ -321,9 +571,13 @@ public static class MusicEditorProgram
             void Make()
             {
                 _playback.Stop();
+                _recording = false;
                 _session.Load(Score.New());
+                _mixer.Load(new Mix());
+                Sync();
                 _path = null;
                 _savedVersion = _session.Version;
+                _savedMix = _mixer.Version;
                 SyncTracks();
                 _timeline.Reset();
                 UpdateTaskName();
@@ -351,6 +605,7 @@ public static class MusicEditorProgram
             discard.Activated += () =>
             {
                 _savedVersion = _session.Version;
+                _savedMix = _mixer.Version;
                 _context.Hosted.Close();
                 dialog.Close();
             };
@@ -587,6 +842,26 @@ public static class MusicEditorProgram
 
         private void RenameTrack()
         {
+            if (Target() is { IsBus: true } strip)
+            {
+                var bus = _mixer.Mix.Buses.First(b => b.Id == strip.Id);
+                Ask(bus.Name, text =>
+                {
+                    if (text.Length == 0)
+                        return "Type a name";
+                    bus.Name = text;
+                    _mixer.Touch();
+                    _app.Announce(text);
+                    AfterMix();
+                    return null;
+                });
+                return;
+            }
+            if (Target().IsMaster)
+            {
+                _app.Announce("The master keeps its name");
+                return;
+            }
             var track = _session.Track;
             Ask(track.Name, text =>
             {
@@ -605,6 +880,22 @@ public static class MusicEditorProgram
 
         private void DeleteTrack()
         {
+            if (Target() is { IsBus: true } strip)
+            {
+                var name = StripName(strip);
+                _app.Confirm($"Delete the bus {name}?", () =>
+                {
+                    _mixer.RemoveBus(strip.Id);
+                    _app.Announce($"Deleted {name}");
+                    AfterMix();
+                });
+                return;
+            }
+            if (Target().IsMaster)
+            {
+                _app.Announce("The master cannot be deleted");
+                return;
+            }
             var score = _session.Score;
             if (score.Tracks.Count == 1)
             {
@@ -623,25 +914,324 @@ public static class MusicEditorProgram
                 Remove();
         }
 
-        private void AskInstrument()
+        // -- The mixer --
+
+        /// <summary>After the mix changed: the engine's strips, the list
+        /// beside the timeline, and the name that says there is
+        /// something to save.</summary>
+        private void AfterMix()
         {
-            var track = _session.Track;
+            _mixer.Reconcile(_session.Score);
+            _playback.Sync(_session.Score, _mixer.StripOfPart);
+            SyncTracks();
+            _app.Quiet();
+            UpdateTaskName();
+        }
+
+        private void Fader(double by)
+        {
+            var strip = Target();
+            var setting = _mixer.Setting(strip);
+            setting.Db = Math.Clamp(Math.Round(setting.Db + by, 1), -90, 12);
+            _mixer.Changed(strip);
+            _app.Announce(Mixer.Db(setting.Db));
+            UpdateTaskName();
+        }
+
+        private void AskVolume()
+        {
+            var strip = Target();
+            var setting = _mixer.Setting(strip);
+            Ask(setting.Db.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture), text =>
+            {
+                if (!double.TryParse(text.Replace("dB", "", StringComparison.OrdinalIgnoreCase).Trim(),
+                        System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var db)
+                    || db > 12)
+                    return "Type a level in dB, 12 at most; 0 is as it comes";
+                setting.Db = Math.Max(db, -90);
+                _mixer.Changed(strip);
+                _app.Announce($"{StripName(strip)} {Mixer.Db(setting.Db)}");
+                UpdateTaskName();
+                return null;
+            });
+        }
+
+        private void Pan(double by)
+        {
+            var strip = Target();
+            var setting = _mixer.Setting(strip);
+            setting.Pan = by == 0 ? 0 : Math.Clamp(Math.Round(setting.Pan + by, 2), -1, 1);
+            _mixer.Changed(strip);
+            _app.Announce(Mixer.PanName(setting.Pan));
+            UpdateTaskName();
+        }
+
+        private void ToggleMute()
+        {
+            var strip = Target();
+            var setting = _mixer.Setting(strip);
+            setting.Mute = !setting.Mute;
+            _mixer.Changed(strip);
+            _app.Announce(setting.Mute ? "Muted" : "Unmuted");
+            UpdateTaskName();
+        }
+
+        private void ToggleSolo()
+        {
+            var strip = Target();
+            if (!strip.IsPart)
+            {
+                _app.Announce("Only a track is soloed");
+                return;
+            }
+            var setting = _mixer.Setting(strip);
+            setting.Solo = !setting.Solo;
+            _mixer.Changed(strip);
+            _app.Announce(setting.Solo ? "Soloed" : "Unsoloed");
+            UpdateTaskName();
+        }
+
+        /// <summary>Everything a strip is set to, in one sentence.</summary>
+        private void SayStrip()
+        {
+            var strip = Target();
+            var setting = _mixer.Setting(strip);
+            var said = new List<string> { Mixer.Db(setting.Db), Mixer.PanName(setting.Pan) };
+            if (setting.Mute)
+                said.Add("muted");
+            if (setting.Solo)
+                said.Add("soloed");
+            if (strip.IsPart)
+                said.Add(setting.Instrument is null ? "saw" : "CalmSynth");
+            if (setting.Effect is not null)
+                said.Add("effect");
+            if (!strip.IsMaster && setting.Output != -1)
+                said.Add(setting.Output == -2 ? "to nothing" : $"to {StripName(StripRef.Bus(setting.Output))}");
+            foreach (var send in setting.Sends)
+                said.Add($"sends to {StripName(StripRef.Bus(send.Bus))}{(send.Port > 0 ? " " + Mixer.PortNames[send.Port] : "")} at {Mixer.Db(send.Db)}");
+            _app.Announce($"{StripName(strip)}: {string.Join(", ", said)}");
+        }
+
+        /// <summary>A list to choose one of, and OK.</summary>
+        private void Choose(string name, IReadOnlyList<string> options, int current, Action<int> take)
+        {
             var dialog = _app.OpenDialog();
-            var list = new FilterListBox(dialog, "Instrument", Instruments.Names);
+            var list = new ListBox(dialog, name, options);
+            list.SelectedIndex = Math.Clamp(current, 0, Math.Max(0, options.Count - 1));
             var ok = new Button(dialog, "OK");
             ok.Activated += () =>
             {
-                if (list.SelectedItem?.Value is { } name && Array.IndexOf(Instruments.Names, name) is var program and >= 0)
-                    Change("instrument", name, () =>
-                    {
-                        foreach (var other in _session.Score.Tracks.Where(t => t.Part == track.Part))
-                            other.Program = program;
-                    });
+                var chosen = list.SelectedIndex;
                 dialog.Close();
+                if (chosen >= 0)
+                    take(chosen);
             };
             _app.SetPrimary(ok);
             list.Focus();
             dialog.AnnounceOpened();
+        }
+
+        private void AskInstrument()
+        {
+            var strip = Target();
+            if (!strip.IsPart)
+            {
+                _app.Announce("Only a track has an instrument");
+                return;
+            }
+            var setting = _mixer.Setting(strip);
+            Choose("Instrument", new[] { "Saw", "CalmSynth" }, setting.Instrument is null ? 0 : 1, chosen =>
+            {
+                if ((chosen == 1) == (setting.Instrument is not null))
+                    return;
+                void Set()
+                {
+                    if (_mixer.SetPlugin(strip, effect: false, chosen == 1 ? Mixer.InstrumentId : null) is { } problem)
+                    {
+                        _app.Announce(problem);
+                        return;
+                    }
+                    _app.Announce(chosen == 1 ? "CalmSynth" : "Saw");
+                    AfterMix();
+                }
+                // Going back to the saw drops the patch.
+                if (chosen == 0)
+                    _app.Confirm($"Take CalmSynth off {StripName(strip)}? Its patch goes with it.", Set);
+                else
+                    Set();
+            });
+        }
+
+        private void ToggleEffect()
+        {
+            var strip = Target();
+            var setting = _mixer.Setting(strip);
+            if (setting.Effect is null)
+            {
+                if (_mixer.SetPlugin(strip, effect: true, Mixer.EffectId) is { } problem)
+                    _app.Announce(problem);
+                else
+                {
+                    _app.Announce($"Effect on {StripName(strip)}");
+                    AfterMix();
+                }
+                return;
+            }
+            _app.Confirm($"Take the effect off {StripName(strip)}? Its patch goes with it.", () =>
+            {
+                _mixer.SetPlugin(strip, effect: true, null);
+                _app.Announce("Effect removed");
+                AfterMix();
+            });
+        }
+
+        private void NewBus()
+        {
+            var bus = _mixer.AddBus($"Bus {_mixer.Mix.Buses.Count + 1}");
+            _app.Announce(bus.Name);
+            AfterMix();
+        }
+
+        private void AskOutput()
+        {
+            var strip = Target();
+            if (strip.IsMaster)
+            {
+                _app.Announce("The master goes to the speakers");
+                return;
+            }
+            var setting = _mixer.Setting(strip);
+            var buses = _mixer.Mix.Buses.Where(b => !(strip.IsBus && b.Id == strip.Id)).ToList();
+            var options = new[] { "Master" }.Concat(buses.Select(b => b.Name)).Append("Nothing").ToList();
+            var current = setting.Output == -1 ? 0 : setting.Output == -2 ? options.Count - 1
+                : buses.FindIndex(b => b.Id == setting.Output) + 1;
+            Choose("Output", options, current, chosen =>
+            {
+                var wanted = chosen == 0 ? -1 : chosen == options.Count - 1 ? -2 : buses[chosen - 1].Id;
+                setting.Output = wanted;
+                _mixer.Changed(strip);
+                // The engine refuses what would have a strip hear itself.
+                _app.Announce(setting.Output == wanted ? $"{StripName(strip)} to {options[chosen]}" : "A strip cannot hear itself");
+                UpdateTaskName();
+            });
+        }
+
+        /// <summary>A send: the bus, which of its inputs, and how loud.
+        /// A level of "off" takes it away.</summary>
+        private void AskSend()
+        {
+            var strip = Target();
+            if (strip.IsMaster)
+            {
+                _app.Announce("The master sends nowhere");
+                return;
+            }
+            var buses = _mixer.Mix.Buses.Where(b => !(strip.IsBus && b.Id == strip.Id)).ToList();
+            if (buses.Count == 0)
+            {
+                _app.Announce("There is no bus to send to. New Bus makes one.");
+                return;
+            }
+            var setting = _mixer.Setting(strip);
+            var dialog = _app.OpenDialog();
+            var to = new ListBox(dialog, "Send to", buses.Select(b => b.Name).ToList());
+            var port = new ListBox(dialog, "Input", new[] { "Input", "Sidechain 1", "Sidechain 2", "Sidechain 3" });
+            var level = new EditBox(dialog, "Level in dB") { Text = "0" };
+            void ShowLevel()
+            {
+                if (to.SelectedIndex < 0 || port.SelectedIndex < 0)
+                    return;
+                var now = setting.Sends.FirstOrDefault(s => s.Bus == buses[to.SelectedIndex].Id && s.Port == port.SelectedIndex);
+                level.Text = now is null ? "0" : now.Db.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            }
+            to.Changed += ShowLevel;
+            port.Changed += ShowLevel;
+            to.SelectedIndex = 0;
+            port.SelectedIndex = 0;
+            ShowLevel();
+            var ok = new Button(dialog, "OK");
+            ok.Activated += () =>
+            {
+                var text = level.Text.Replace("dB", "", StringComparison.OrdinalIgnoreCase).Trim();
+                var off = text.Equals("off", StringComparison.OrdinalIgnoreCase) || text.Length == 0;
+                if (!off && (!double.TryParse(text, System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out _) || double.Parse(text,
+                        System.Globalization.CultureInfo.InvariantCulture) > 12))
+                {
+                    _app.Announce("Type a level in dB, 12 at most, or off");
+                    return;
+                }
+                var bus = buses[Math.Max(0, to.SelectedIndex)];
+                var input = Math.Max(0, port.SelectedIndex);
+                setting.Sends.RemoveAll(s => s.Bus == bus.Id && s.Port == input);
+                var db = off ? -90 : Math.Max(-90, double.Parse(text, System.Globalization.CultureInfo.InvariantCulture));
+                if (db > -90)
+                    setting.Sends.Add(new SendSetting { Bus = bus.Id, Port = input, Db = db });
+                _mixer.Changed(strip);
+                dialog.Close();
+                var where = $"{bus.Name}{(input > 0 ? " " + Mixer.PortNames[input] : "")}";
+                _app.Announce(db > -90 ? $"{StripName(strip)} sends to {where} at {Mixer.Db(db)}" : $"No send to {where}");
+                UpdateTaskName();
+            };
+            _app.SetPrimary(ok);
+            to.Focus();
+            dialog.AnnounceOpened();
+        }
+
+        private void ToggleMetronome()
+        {
+            _settings.Metronome = _playback.Metronome = !_playback.Metronome;
+            _app.Announce(_playback.Metronome ? "Metronome on" : "Metronome off");
+        }
+
+        private void ToggleKeyboardMode()
+        {
+            _settings.KeyboardSteps = !_settings.KeyboardSteps;
+            _app.Announce(_settings.KeyboardSteps
+                ? "Step entry: each key of the keyboard is a note typed"
+                : "Live: the keyboard plays, and Record writes down what it played");
+        }
+
+        private void ToggleQuickMonitoring()
+        {
+            _settings.QuickMonitoring = !_settings.QuickMonitoring;
+            _engine.SetQuickMonitoring(_settings.QuickMonitoring);
+            _app.Announce(_settings.QuickMonitoring
+                ? "Quick monitoring on: slow effects on the track being played are passed over"
+                : "Quick monitoring off");
+        }
+
+        /// <summary>The whole piece as sound, to a WAV file.</summary>
+        private void ExportAudio()
+        {
+            if (_dialogs is null)
+                return;
+            if (_bouncing is not null)
+            {
+                _app.Announce("Still exporting");
+                return;
+            }
+            Sync();
+            if (_playback.Performance.Notes.Count == 0)
+            {
+                _app.Announce("Nothing to export");
+                return;
+            }
+            var suggested = Path.GetFileNameWithoutExtension(_path ?? "Untitled") + ".wav";
+            _dialogs.PushSaveFile(StartFolder(), suggested, picked =>
+            {
+                if (picked is null)
+                    return;
+                if (!Path.GetFileName(picked).Contains('.'))
+                    picked += ".wav";
+                _playback.Stop();
+                var (engine, target, length) = (_engine, picked, _playback.Performance.Length);
+                _bouncingName = Path.GetFileName(picked);
+                _app.Announce($"Exporting {_bouncingName}");
+                // Three seconds past the last bar, for what rings on. The
+                // worker holds the engine and strings, nothing of this instance.
+                _bouncing = Task.Run(() => engine.Bounce(target, 0, length, 3));
+            });
         }
 
         private void BuildCommands()
@@ -673,7 +1263,32 @@ public static class MusicEditorProgram
                 "Another voice of this track's instrument, on the same staff: for notes of different lengths at once");
             Add("Rename Track", "Tracks", KeyCombo.Plain(Key.F(2)), RenameTrack);
             Add("Delete Track", "Tracks", null, DeleteTrack);
-            Add("Instrument", "Tracks", KeyCombo.WithCtrl(Key.Char('i')), AskInstrument, "The sound this track plays with");
+            Add("Instrument", "Mixer", KeyCombo.WithCtrl(Key.Char('i')), AskInstrument,
+                "What this track plays with: the saw, or CalmSynth");
+            Add("Effect", "Mixer", KeyCombo.CtrlShift(Key.Char('e')), ToggleEffect,
+                "Puts a CalmSynth effect on this track, bus, or the master, or takes it off");
+            Add("Volume Up", "Mixer", KeyCombo.WithAlt(Key.Up), () => Fader(1));
+            Add("Volume Down", "Mixer", KeyCombo.WithAlt(Key.Down), () => Fader(-1));
+            Add("Volume", "Mixer", null, AskVolume, "This strip's level, typed in dB");
+            Add("Pan Left", "Mixer", KeyCombo.WithAlt(Key.Left), () => Pan(-0.1));
+            Add("Pan Right", "Mixer", KeyCombo.WithAlt(Key.Right), () => Pan(0.1));
+            Add("Pan Centre", "Mixer", null, () => Pan(0));
+            Add("Mute", "Mixer", KeyCombo.WithAlt(Key.Char('m')), ToggleMute);
+            Add("Solo", "Mixer", KeyCombo.WithAlt(Key.Char('s')), ToggleSolo);
+            Add("Mixer Status", "Mixer", KeyCombo.WithAlt(Key.Char('i')), SayStrip, "Says what this strip is set to");
+            Add("New Bus", "Mixer", KeyCombo.CtrlShift(Key.Char('b')), NewBus,
+                "A strip other strips are sent to, with an effect of its own");
+            Add("Send", "Mixer", null, AskSend, "Sends this strip to a bus, or to a sidechain of its effect");
+            Add("Output", "Mixer", null, AskOutput, "Where this strip goes: the master, a bus, or nowhere but its sends");
+            Add("Metronome", "Play", null, ToggleMetronome);
+            Add("Record", "Play", KeyCombo.Plain(Key.F(9)), Record,
+                "Writes down what the MIDI keyboard plays from here, after a bar counted in");
+            Add("Keyboard Mode", "Play", KeyCombo.Plain(Key.F(8)), ToggleKeyboardMode,
+                "Whether the MIDI keyboard plays, or types notes");
+            Add("Quick Monitoring", "Play", null, ToggleQuickMonitoring,
+                "Passes over slow effects on the track being played");
+            Add("Export Audio", "File", KeyCombo.CtrlShift(Key.Char('p')), ExportAudio,
+                "The piece as sound, in a WAV file", () => _dialogs is not null);
 
             for (var fifths = -7; fifths <= 7; fifths++)
             {
@@ -749,6 +1364,18 @@ public sealed class MusicEditorSettings
     public bool SoundMoves { get; set; } = true;
     public string MuseScorePath { get; set; } = "";
     public string LastFolder { get; set; } = "";
+
+    /// <summary>The MIDI input's name; blank is the first there is.</summary>
+    public string MidiInput { get; set; } = "";
+
+    /// <summary>Whether the MIDI keyboard types notes; otherwise it
+    /// plays, and Record writes it down.</summary>
+    public bool KeyboardSteps { get; set; }
+    public bool Metronome { get; set; }
+    public bool QuickMonitoring { get; set; }
+
+    /// <summary>Where CalmSynth.clap is; blank is where CalmSynth puts it.</summary>
+    public string PluginPath { get; set; } = "";
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true)]

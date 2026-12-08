@@ -1,0 +1,170 @@
+﻿namespace Lightspeed.MusicEditor;
+
+/// <summary>What was played on a keyboard, made into notation: each
+/// note's start and length brought to the grid, a note that runs a
+/// little into the next cut where the next begins, notes struck
+/// together given one length, and whatever still overlaps put in
+/// another voice. The score's rules stand: no voice ever holds notes
+/// of different lengths at once.</summary>
+public static class Recorder
+{
+    /// <summary>A key held: the beats it went down and came up on.</summary>
+    public readonly record struct Held(double On, double Off, int Key, float Velocity);
+
+    /// <summary>A note ready to be written: where it starts in the
+    /// score, how long it is, and which key, how hard.</summary>
+    public readonly record struct Written(Pos Start, Fraction Length, int Key, int Velocity);
+
+    /// <summary>What a take came to.</summary>
+    public readonly record struct Outcome(int Notes, int Voices, int Dropped);
+
+    /// <summary>The most voices a take will spread over on one staff.</summary>
+    public const int MostVoices = 4;
+
+    /// <summary>Pairs each key going down with its coming up. A key
+    /// still down at the end is let go there.</summary>
+    public static List<Held> Pair(IEnumerable<KeyEvent> keys, double end)
+    {
+        var held = new List<Held>();
+        var down = new Dictionary<int, (double Beat, float Velocity)>();
+        foreach (var key in keys)
+        {
+            if (key.Velocity > 0)
+            {
+                // Struck again without a release between: the first ends here.
+                if (down.Remove(key.Key, out var before))
+                    held.Add(new Held(before.Beat, key.Beat, key.Key, before.Velocity));
+                down[key.Key] = (key.Beat, key.Velocity);
+            }
+            else if (down.Remove(key.Key, out var began))
+                held.Add(new Held(began.Beat, key.Beat, key.Key, began.Velocity));
+        }
+        foreach (var (key, began) in down)
+            held.Add(new Held(began.Beat, Math.Max(end, began.Beat), key, began.Velocity));
+        held.Sort((a, b) => a.On.CompareTo(b.On));
+        return held;
+    }
+
+    /// <summary>Brings a take to the grid. Starts are rounded within
+    /// their bar, so the grid lines up with every barline whatever the
+    /// time signatures; a start that rounds to the barline is the next
+    /// bar's first place. Lengths are rounded to grid units, one at
+    /// least. Beats past the end of the piece fall in bars that carry
+    /// on in the last time signature.</summary>
+    public static List<Written> Quantise(IReadOnlyList<Held> take, Score score, Performance performance, Fraction grid)
+    {
+        var notes = new List<(Fraction Start, Fraction Length, int Key, int Velocity)>();
+        long Units(double wholes) => (long)Math.Round(wholes / grid.ToDouble());
+        foreach (var held in take)
+        {
+            int bar;
+            double into;
+            if (held.On < performance.Length || performance.Bars.Count == 0)
+            {
+                var played = performance.Bars.Count == 0 ? default : performance.Bars[performance.IndexAt(held.On)];
+                bar = played.Bar;
+                into = Math.Max(0, held.On - played.Start) / 4;
+            }
+            else
+            {
+                // Past the end: bars of the last time signature.
+                var last = score.Bars.Count;
+                var length = score.BarLength(last).ToDouble();
+                var past = (held.On - performance.Length) / 4;
+                bar = last + (int)Math.Floor(past / length);
+                into = past - Math.Floor(past / length) * length;
+            }
+            var length_ = score.BarLength(bar);
+            var offset = grid * Units(into);
+            var start = offset >= length_
+                ? score.Absolute(new Pos(bar + 1, Fraction.Zero))
+                : score.Absolute(new Pos(bar, offset));
+            var units = Math.Max(1, Units((held.Off - held.On) / 4));
+            notes.Add((start, grid * units, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127)));
+        }
+        notes.Sort((a, b) => a.Start != b.Start ? a.Start.CompareTo(b.Start) : a.Key.CompareTo(b.Key));
+
+        // Legato: a note that ends within a grid unit after a later one
+        // begins is cut where that one begins.
+        for (var i = 0; i < notes.Count; i++)
+        {
+            var end = notes[i].Start + notes[i].Length;
+            foreach (var later in notes.Skip(i + 1))
+            {
+                if (later.Start <= notes[i].Start)
+                    continue;
+                if (later.Start >= end)
+                    break;
+                if (end - later.Start <= grid)
+                {
+                    notes[i] = notes[i] with { Length = later.Start - notes[i].Start };
+                    break;
+                }
+            }
+        }
+        // Chords: notes that start together and end within a grid unit
+        // of each other are as long as the shortest.
+        for (var i = 0; i < notes.Count;)
+        {
+            var j = i;
+            while (j < notes.Count && notes[j].Start == notes[i].Start)
+                j++;
+            var shortest = notes.Skip(i).Take(j - i).Min(n => n.Length);
+            for (var k = i; k < j; k++)
+                if (notes[k].Length - shortest <= grid)
+                    notes[k] = notes[k] with { Length = shortest };
+            i = j;
+        }
+        return notes.Select(n => new Written(score.Locate(n.Start), n.Length, n.Key, n.Velocity)).ToList();
+    }
+
+    /// <summary>Writes a take into a track, beside what is there. A note
+    /// the track will not take, having notes of another length where it
+    /// falls, goes to the next voice of the same staff that will, and
+    /// to a new voice where none will, up to <see cref="MostVoices"/>;
+    /// past that it is dropped.</summary>
+    public static Outcome Write(Score score, Track target, IReadOnlyList<Written> notes)
+    {
+        int placed = 0, voices = 0, dropped = 0;
+        foreach (var note in notes)
+        {
+            var end = score.Locate(score.Absolute(note.Start) + note.Length);
+            score.EnsureBars(Math.Max(note.Start.Bar, end.Offset == Fraction.Zero ? end.Bar - 1 : end.Bar) + 1);
+            var pitch = Spelling.FromKey(note.Key, score.KeyAt(note.Start.Bar).Fifths);
+            var lanes = score.Tracks.Where(t => t.Part == target.Part && t.Staff == target.Staff)
+                .OrderBy(t => t == target ? 0 : 1).ThenBy(t => t.Voice).ToList();
+            var into = lanes.FirstOrDefault(t => score.PlaceOrJoin(t, note.Start, note.Length, new[] { pitch }) is null);
+            if (into is null && lanes.Count < MostVoices)
+            {
+                var siblings = score.Tracks.Where(t => t.Part == target.Part).ToList();
+                var partName = target.PartName.Length > 0 ? target.PartName : target.Name;
+                into = new Track
+                {
+                    Name = $"{partName}, voice {lanes.Count + 1}",
+                    PartName = partName,
+                    Part = target.Part,
+                    Staff = target.Staff,
+                    Voice = siblings.Max(t => t.Voice) + 1,
+                    Clef = target.Clef,
+                    Program = target.Program,
+                };
+                while (into.Measures.Count < score.Bars.Count)
+                    into.Measures.Add(new List<Element>());
+                score.Tracks.Insert(score.Tracks.IndexOf(siblings[^1]) + 1, into);
+                voices++;
+                if (score.PlaceOrJoin(into, note.Start, note.Length, new[] { pitch }) is not null)
+                    into = null;
+            }
+            if (into is null)
+            {
+                dropped++;
+                continue;
+            }
+            placed++;
+            if (score.Lookup(into, note.Start) is At.On { Element: var element }
+                && element.Notes.FirstOrDefault(n => n.Pitch == pitch) is { } written)
+                written.Velocity = note.Velocity;
+        }
+        return new Outcome(placed, voices, dropped);
+    }
+}

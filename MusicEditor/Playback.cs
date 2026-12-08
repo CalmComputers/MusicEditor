@@ -1,140 +1,120 @@
-using System.Runtime.InteropServices;
+﻿namespace Lightspeed.MusicEditor;
 
-namespace Lightspeed.MusicEditor;
+/// <summary>A note as it is played: which part plays it, where it starts
+/// and how long it sounds, in quarter notes from the start of the route,
+/// its pitch as MIDI counts keys, and how hard it is struck, 0 to 1.</summary>
+public readonly record struct PlayedNote(int Part, double Start, double Length, float Pitch, float Velocity);
 
-/// <summary>Where MIDI messages go. Playback is behind this so the synth
-/// can change - Windows' built-in one now, a soundfont later - and so the
-/// tests can listen.</summary>
-public interface IMidiOut : IDisposable
+/// <summary>The score as it is played from its first bar to its last,
+/// repeats taken: every note of every part with its time in quarter
+/// notes, the bars in the order they come, and the tempo.</summary>
+public sealed class Performance
 {
-    void Send(int status, int data1, int data2);
-}
+    /// <summary>One bar as it is played: which bar, the beat it starts
+    /// on, and how many beats it lasts.</summary>
+    public readonly record struct Played(int Bar, double Start, double Length);
 
-/// <summary>Windows' default MIDI output, which is the Microsoft GS
-/// Wavetable Synth on a machine with nothing else set up: on every
-/// machine, about a tenth of a second late. Opened on the first message;
-/// if it will not open, messages go nowhere.</summary>
-public sealed class WindowsMidiOut : IMidiOut
-{
-    private const uint MidiMapper = 0xFFFFFFFF;
-    private IntPtr _handle;
-    private bool _tried;
+    public List<Played> Bars { get; } = new();
+    public List<PlayedNote> Notes { get; } = new();
+    public List<(double Beat, double Bpm)> Tempo { get; } = new();
 
-    [DllImport("winmm.dll")]
-    private static extern int midiOutOpen(out IntPtr handle, uint device, IntPtr callback, IntPtr instance, uint flags);
+    /// <summary>How many beats the whole lasts.</summary>
+    public double Length => Bars.Count == 0 ? 0 : Bars[^1].Start + Bars[^1].Length;
 
-    [DllImport("winmm.dll")]
-    private static extern int midiOutShortMsg(IntPtr handle, uint message);
-
-    [DllImport("winmm.dll")]
-    private static extern int midiOutReset(IntPtr handle);
-
-    [DllImport("winmm.dll")]
-    private static extern int midiOutClose(IntPtr handle);
-
-    public void Send(int status, int data1, int data2)
+    /// <summary>The beat a place is played at, the first time its bar
+    /// comes up; null for a bar that is never played.</summary>
+    public double? BeatOf(Pos pos)
     {
-        if (!_tried)
+        var index = Bars.FindIndex(b => b.Bar == pos.Bar);
+        return index < 0 ? null : Bars[index].Start + pos.Offset.ToDouble() * 4;
+    }
+
+    /// <summary>The bar a beat falls in, as an index into <see cref="Bars"/>.</summary>
+    public int IndexAt(double beat) => Math.Max(0, Bars.FindLastIndex(b => b.Start <= beat));
+
+    /// <summary>The place a beat falls on: its bar and how far into it.
+    /// The offset is rounded to a 128th of a whole note.</summary>
+    public Pos PosAt(double beat)
+    {
+        if (Bars.Count == 0)
+            return new Pos(0, Fraction.Zero);
+        var bar = Bars[IndexAt(beat)];
+        var into = Math.Clamp(beat - bar.Start, 0, Math.Max(0, bar.Length));
+        return new Pos(bar.Bar, new Fraction((long)Math.Round(into * 32), 128));
+    }
+
+    /// <summary>The metronome's clicks: one on every counted beat of
+    /// every bar, the first of each marked, and a bar of them before
+    /// <paramref name="from"/> for the count-in. Also how long that
+    /// count-in is, in beats.</summary>
+    public (List<(double Beat, bool Accent)> Clicks, double CountIn) Clicks(Score score, double from, bool countIn)
+    {
+        var clicks = new List<(double, bool)>();
+        var before = 0.0;
+        if (countIn && Bars.Count > 0)
         {
-            _tried = true;
-            try
-            {
-                if (midiOutOpen(out _handle, MidiMapper, IntPtr.Zero, IntPtr.Zero, 0) != 0)
-                    _handle = IntPtr.Zero;
-            }
-            catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
-            {
-                _handle = IntPtr.Zero;
-            }
+            // One bar of the time signature playing starts in, ending on
+            // the beat it starts from.
+            var time = score.TimeAt(Bars[IndexAt(from)].Bar);
+            var beat = time.Beat.ToDouble() * 4;
+            var count = Math.Max(1, (int)Math.Round(time.Length.ToDouble() * 4 / beat));
+            before = count * beat;
+            for (var i = 0; i < count; i++)
+                clicks.Add((from - before + i * beat, i == 0));
         }
-        if (_handle != IntPtr.Zero)
-            midiOutShortMsg(_handle, (uint)(status | (data1 << 8) | (data2 << 16)));
-    }
-
-    public void Dispose()
-    {
-        if (_handle == IntPtr.Zero)
-            return;
-        midiOutReset(_handle);
-        midiOutClose(_handle);
-        _handle = IntPtr.Zero;
+        foreach (var bar in Bars)
+        {
+            var beat = score.TimeAt(bar.Bar).Beat.ToDouble() * 4;
+            for (var at = 0.0; at < bar.Length - 1e-9; at += beat)
+                if (bar.Start + at >= from - 1e-9)
+                    clicks.Add((bar.Start + at, at == 0));
+        }
+        return (clicks, before);
     }
 }
-
-/// <summary>One MIDI message at a time in milliseconds from where
-/// playback starts.</summary>
-public readonly record struct MidiEvent(double Time, int Status, int Data1, int Data2);
 
 /// <summary>The score as sound: the performance pass, and the player that
-/// sends it out in time.</summary>
+/// keeps the engine's notes those of the score and says where it is.</summary>
 public sealed class Playback
 {
-    private readonly IMidiOut _out;
-    private readonly Func<double> _now;
-    private List<MidiEvent> _events = new();
-    private int _next;
-    private double _startedAt;
-    private readonly HashSet<(int Channel, int Note)> _sounding = new();
-    private readonly List<(double At, int Channel, int Note)> _auditionOffs = new();
+    /// <summary>How hard a note is struck when nothing says: mezzo forte.</summary>
+    public const float Velocity = 80 / 127f;
 
-    public Playback(IMidiOut midiOut, Func<double> now)
-    {
-        _out = midiOut;
-        _now = now;
-    }
-
-    public bool Playing { get; private set; }
-
-    /// <summary>The MIDI channel a part plays on: its place in the score,
-    /// stepping over channel 10, which is drums.</summary>
+    /// <summary>The MIDI channel a part has in a file, for another
+    /// program that plays it by MIDI: its place in the score, stepping
+    /// over channel 10, which is drums.</summary>
     public static int ChannelFor(int part)
     {
         var channel = part % 15;
         return channel >= 9 ? channel + 1 : channel;
     }
 
-    /// <summary>The score as timed messages, from a place onward. Tied
-    /// notes are one note; a note that started before the place is left
-    /// out.</summary>
-    public static List<MidiEvent> Perform(Score score, Pos from) => Perform(score, from, out _);
-
-    /// <summary>One measure as it is played: which measure, when it starts
-    /// from where playback began, and how long a whole note lasts in it.</summary>
-    public readonly record struct Played(int Bar, double Start, double PerWhole);
-
-    /// <summary>As <see cref="Perform(Score, Pos)"/>, also giving the
-    /// measures in the order they are played, repeats taken, which is
-    /// what says where the playhead is.</summary>
-    public static List<MidiEvent> Perform(Score score, Pos from, out List<Played> played)
+    /// <summary>The score as it is played. Tied notes are one note.</summary>
+    public static Performance Perform(Score score)
     {
-        played = new List<Played>();
-        var events = new List<MidiEvent>();
-        if (from.Bar >= score.Bars.Count)
-            return events;
-        // The route from the first time the starting measure comes up.
+        var performance = new Performance();
         var route = Route(score);
-        var first = route.IndexOf(from.Bar);
-        if (first < 0)
-            return events;
-        var clock = -from.Offset.ToDouble() * (4 * 60000.0 / score.TempoAt(from.Bar));
-        for (var k = first; k < route.Count; k++)
+        var clock = 0.0;
+        double? tempo = null;
+        foreach (var bar in route)
         {
-            var perWhole = 4 * 60000.0 / score.TempoAt(route[k]);
-            played.Add(new Played(route[k], clock, perWhole));
-            clock += score.BarLength(route[k]).ToDouble() * perWhole;
+            var length = score.BarLength(bar).ToDouble() * 4;
+            performance.Bars.Add(new Performance.Played(bar, clock, length));
+            var here = score.TempoAt(bar);
+            if (here != tempo)
+                performance.Tempo.Add((clock, here));
+            tempo = here;
+            clock += length;
         }
 
-        var parts = score.Tracks.Select(t => t.Part).Distinct().ToList();
         foreach (var track in score.Tracks)
         {
-            var channel = ChannelFor(parts.IndexOf(track.Part));
-            events.Add(new MidiEvent(0, 0xC0 | channel, track.Program, 0));
-            for (var k = 0; k < played.Count; k++)
+            foreach (var (b, start, _) in performance.Bars)
             {
-                var (b, start, perWhole) = played[k];
+                var bpm = score.TempoAt(b);
                 foreach (var element in track.Measures[b])
                 {
-                    if (element.IsRest || (k == 0 && element.Offset < from.Offset))
+                    if (element.IsRest)
                         continue;
                     var previous = score.Preceding(track, b, element);
                     foreach (var note in element.Notes)
@@ -143,33 +123,34 @@ public sealed class Playback
                         if (previous is { } before && before.Element.Notes.Any(n => n.Tied && n.Pitch == note.Pitch))
                             continue;
                         // A tied note lasts as long as its pieces do.
-                        var length = element.Duration.ToDouble() * perWhole;
+                        var length = element.Duration.ToDouble() * 4;
                         var (endBar, end, tied) = (b, element, note.Tied);
                         while (tied && score.Following(track, endBar, end) is { } next
                             && next.Element.Notes.FirstOrDefault(n => n.Pitch == note.Pitch) is { } carried)
                         {
                             (endBar, end) = next;
                             tied = carried.Tied;
-                            length += end.Duration.ToDouble() * (4 * 60000.0 / score.TempoAt(endBar));
+                            length += end.Duration.ToDouble() * 4;
                         }
-                        var on = start + element.Offset.ToDouble() * perWhole;
                         // The marks: staccato is half the note, tenuto all of
-                        // it, and the accents are louder.
+                        // it, and otherwise it stops a little short, by 20 ms
+                        // or a tenth of itself; the accents are louder.
                         var marks = element.Marks;
+                        var millisecond = bpm / 60000;
                         var sounding = (marks & Marks.Staccato) != 0 ? length * 0.5
-                            : (marks & Marks.Tenuto) != 0 ? length - 1
-                            : length - Math.Min(20, length * 0.1);
-                        var off = on + sounding;
-                        var velocity = (marks & Marks.Marcato) != 0 ? 118 : (marks & Marks.Accent) != 0 ? 104 : 80;
-                        var midi = Math.Clamp(note.Pitch.Midi, 0, 127);
-                        events.Add(new MidiEvent(on, 0x90 | channel, midi, velocity));
-                        events.Add(new MidiEvent(off, 0x80 | channel, midi, 0));
+                            : (marks & Marks.Tenuto) != 0 ? length - millisecond
+                            : length - Math.Min(20 * millisecond, length * 0.1);
+                        var velocity = note.Velocity > 0 ? note.Velocity / 127f
+                            : (marks & Marks.Marcato) != 0 ? 118 / 127f
+                            : (marks & Marks.Accent) != 0 ? 104 / 127f : Velocity;
+                        performance.Notes.Add(new PlayedNote(track.Part, start + element.Offset.ToDouble() * 4, sounding,
+                            Math.Clamp(note.Pitch.Midi, 0, 127), velocity));
                     }
                 }
             }
         }
-        // Stable by time, with note-offs ahead of note-ons at the same instant.
-        return events.OrderBy(e => e.Time).ThenBy(e => (e.Status & 0xF0) == 0x90 ? 1 : 0).ToList();
+        performance.Notes.Sort((a, b) => a.Start.CompareTo(b.Start));
+        return performance;
     }
 
     /// <summary>The measures in the order they are played: repeat signs
@@ -257,94 +238,123 @@ public sealed class Playback
         return route;
     }
 
-    private List<Played> _played = new();
+    private readonly IEngine _engine;
+    private readonly Func<double> _now;
+    private readonly List<(double At, int Strip, uint Id, float Pitch)> _auditionOffs = new();
+    private Performance _performance = new();
+    private uint _auditioned;
+    private bool _recording;
+
+    public Playback(IEngine engine, Func<double> now)
+    {
+        _engine = engine;
+        _now = now;
+    }
+
+    public bool Playing => _engine.Playing;
+
+    /// <summary>The performance the engine has.</summary>
+    public Performance Performance => _performance;
+
+    /// <summary>Whether the metronome clicks while playing.</summary>
+    public bool Metronome { get; set; }
+
+    /// <summary>Gives the engine the score as it now is: each part's
+    /// notes to its strip, the tempo, and the bars. Called after every
+    /// change, playing or not, so what is heard is what is written.</summary>
+    public void Sync(Score score, Func<int, int?> stripOf)
+    {
+        _performance = Perform(score);
+        foreach (var part in score.Tracks.Select(t => t.Part).Distinct())
+        {
+            if (stripOf(part) is not { } strip)
+                continue;
+            _engine.SetNotes(strip, _performance.Notes.Where(n => n.Part == part)
+                .Select(n => new EngineNote(n.Start, n.Length, n.Pitch, n.Velocity)).ToList());
+        }
+        _engine.SetTempo(_performance.Tempo);
+        _engine.SetBars(_performance.Bars.Select(b => (b.Start, b.Length)).ToList());
+    }
 
     /// <summary>Where the playhead is: the bar being played, the beat
     /// counted from 1, and how far through that beat as a percentage.
     /// Null when nothing is playing.</summary>
     public (int Bar, int Beat, int Percent)? Playhead(Score score)
     {
-        if (!Playing || _played.Count == 0)
+        if (!Playing || _performance.Bars.Count == 0)
             return null;
-        var elapsed = _now() - _startedAt;
-        var index = _played.FindLastIndex(p => p.Start <= elapsed);
-        if (index < 0)
-            index = 0;
-        var (bar, start, perWhole) = _played[index];
-        var beat = score.TimeAt(bar).Beat;
-        var beats = Math.Max(0, elapsed - start) / (beat.ToDouble() * perWhole);
+        var now = _engine.Beat;
+        var (bar, start, _) = _performance.Bars[_performance.IndexAt(now)];
+        var beats = Math.Max(0, now - start) / (score.TimeAt(bar).Beat.ToDouble() * 4);
         var whole = (int)Math.Floor(beats);
         return (bar, whole + 1, Math.Min(99, (int)Math.Floor((beats - whole) * 100)));
     }
 
-    public void Play(Score score, Pos from)
+    /// <summary>Plays from a place, the first time its bar comes up.
+    /// Recording, or with the metronome on, it clicks, and recording it
+    /// counts a bar in first. False where there is nothing to play.</summary>
+    public bool Play(Score score, Pos from, bool recording = false)
     {
-        Stop();
-        _events = Perform(score, from, out _played);
-        _next = 0;
-        _startedAt = _now();
-        Playing = _events.Any(e => (e.Status & 0xF0) == 0x90);
-        if (Playing)
-            Tick();
+        if (_performance.BeatOf(from) is not { } beat)
+            return false;
+        if (!recording && !_performance.Notes.Any(n => n.Start >= beat - 1e-9))
+            return false;
+        ReleaseAuditions();
+        var (clicks, countIn) = recording || Metronome
+            ? _performance.Clicks(score, beat, countIn: recording)
+            : (new List<(double, bool)>(), 0.0);
+        _engine.SetClicks(clicks);
+        _recording = recording;
+        _engine.Play(beat, countIn);
+        return true;
     }
 
     public void Stop()
     {
-        foreach (var (channel, note) in _sounding)
-            _out.Send(0x80 | channel, note, 0);
-        _sounding.Clear();
-        _auditionOffs.Clear();
-        Playing = false;
+        ReleaseAuditions();
+        _recording = false;
+        _engine.Stop();
     }
 
-    /// <summary>Sounds pitches briefly, now: what a note sounds like as it
-    /// is typed or landed on.</summary>
-    public void Audition(IEnumerable<Pitch> pitches, int channel, int program, double milliseconds = 350)
+    private void ReleaseAuditions()
+    {
+        foreach (var (_, strip, id, pitch) in _auditionOffs)
+            _engine.NoteOff(strip, id, pitch);
+        _auditionOffs.Clear();
+    }
+
+    /// <summary>Sounds pitches briefly, now, on a strip: what a note
+    /// sounds like as it is typed or landed on.</summary>
+    public void Audition(IEnumerable<Pitch> pitches, int strip, double milliseconds = 350)
     {
         if (Playing)
             return;
-        foreach (var (_, c, n) in _auditionOffs)
-            if (_sounding.Remove((c, n)))
-                _out.Send(0x80 | c, n, 0);
-        _auditionOffs.Clear();
-        _out.Send(0xC0 | channel, program, 0);
+        ReleaseAuditions();
         foreach (var pitch in pitches)
         {
             var midi = Math.Clamp(pitch.Midi, 0, 127);
-            _out.Send(0x90 | channel, midi, 80);
-            _sounding.Add((channel, midi));
-            _auditionOffs.Add((_now() + milliseconds, channel, midi));
+            var id = 0x1000_0000 | (_auditioned++ & 0xFFFF);
+            _engine.NoteOn(strip, id, midi, Velocity);
+            _auditionOffs.Add((_now() + milliseconds, strip, id, midi));
         }
     }
 
-    /// <summary>Sends what is due. Called from the program's ticker.</summary>
+    /// <summary>Lets go what was auditioned once its time is up, and
+    /// stops at the end of the piece. Called from the program's ticker.</summary>
     public void Tick()
     {
         var now = _now();
         for (var i = _auditionOffs.Count - 1; i >= 0; i--)
         {
-            var (at, channel, note) = _auditionOffs[i];
+            var (at, strip, id, pitch) = _auditionOffs[i];
             if (at > now)
                 continue;
-            if (_sounding.Remove((channel, note)))
-                _out.Send(0x80 | channel, note, 0);
+            _engine.NoteOff(strip, id, pitch);
             _auditionOffs.RemoveAt(i);
         }
-        if (!Playing)
-            return;
-        var elapsed = now - _startedAt;
-        while (_next < _events.Count && _events[_next].Time <= elapsed)
-        {
-            var e = _events[_next++];
-            _out.Send(e.Status, e.Data1, e.Data2);
-            var key = (e.Status & 0x0F, e.Data1);
-            if ((e.Status & 0xF0) == 0x90)
-                _sounding.Add(key);
-            else if ((e.Status & 0xF0) == 0x80)
-                _sounding.Remove(key);
-        }
-        if (_next >= _events.Count)
-            Playing = false;
+        // Recording runs on past the end, into bars not yet written.
+        if (Playing && !_recording && _engine.Beat >= _performance.Length)
+            _engine.Stop();
     }
 }
 

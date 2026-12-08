@@ -1,4 +1,4 @@
-using Lightspeed.Core;
+﻿using Lightspeed.Core;
 using Srui;
 
 namespace Lightspeed.MusicEditor;
@@ -66,6 +66,7 @@ public sealed class TimelineView : Widget, ICommandOwner
     private Pos _pendingStart;
     private Fraction _pendingDuration;
     private int _hold;
+    private bool _shiftDown;
 
     // The note just typed, which the nudges act on until the cursor moves.
     private (Pos Pos, Pitch Pitch)? _entered;
@@ -78,7 +79,12 @@ public sealed class TimelineView : Widget, ICommandOwner
         _session = session;
         Commands = new CommandSet(bindings, "Music");
         // A hold of Shift ends when Shift comes up: the next chord is new.
-        BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Release, () => _hold++);
+        BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Press, () => _shiftDown = true);
+        BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Release, () =>
+        {
+            _shiftDown = false;
+            _hold++;
+        });
         BuildCommands();
         Refresh(landing: true, force: true);
     }
@@ -976,7 +982,13 @@ public sealed class TimelineView : Widget, ICommandOwner
         return pitch;
     }
 
-    private void TypeNote(int step, bool shifted)
+    /// <summary>A key of a MIDI keyboard as a typed note: it goes in for
+    /// the current duration as a letter does, and with Shift held joins
+    /// the chord. The key says its own octave, and is named as the key
+    /// signature names it. It is not sounded here: the keyboard has.</summary>
+    public void EnterKey(int midi) => TypeNote(0, _shiftDown, Math.Clamp(midi, 0, 127));
+
+    private void TypeNote(int step, bool shifted, int? midi = null)
     {
         var duration = CurrentDuration;
         var pos = _session.Pos;
@@ -991,8 +1003,9 @@ public sealed class TimelineView : Widget, ICommandOwner
                 _pending = false;
             }
         }
-        var pitch = Spelling.FromLetter(step, Score.KeyAt(pos.Bar).Fifths, Reference());
-        if (Score.Lookup(Track, pos) is At.On { Element: { IsRest: false } chord })
+        var fifths = Score.KeyAt(pos.Bar).Fifths;
+        var pitch = midi is { } key ? Spelling.FromKey(key, fifths) : Spelling.FromLetter(step, fifths, Reference());
+        if (midi is null && Score.Lookup(Track, pos) is At.On { Element: { IsRest: false } chord })
             pitch = FreeOctave(pitch, chord);
         _session.Remember("note");
         if (_session.InsertNote(pos, duration, pitch) is { } refusal)
@@ -1016,7 +1029,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             _session.Pos = _session.After(pos, duration);
         Refresh();
         Say(Words.PitchName(pitch));
-        Sound?.Invoke(new[] { pitch });
+        if (midi is null)
+            Sound?.Invoke(new[] { pitch });
         Edited();
     }
 

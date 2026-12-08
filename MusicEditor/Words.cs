@@ -1,4 +1,4 @@
-namespace Lightspeed.MusicEditor;
+﻿namespace Lightspeed.MusicEditor;
 
 /// <summary>Which names note values go by.</summary>
 public enum Names
@@ -51,6 +51,10 @@ public static class Spelling
         var chosenAlter = ((pc - Pitch.Semitones[chosen] + 18) % 12) - 6;
         return At(chosen, chosenAlter, target);
     }
+
+    /// <summary>The name of a key of a keyboard, by its MIDI number: as
+    /// the key signature names it, else a natural, else a sharp.</summary>
+    public static Pitch FromKey(int midi, int fifths) => Semitone(new Pitch(0, midi - 1, -1), 1, fifths);
 
     /// <summary>The pitch one staff position up or down, as the key has it.</summary>
     public static Pitch Diatonic(Pitch pitch, int direction, int fifths)

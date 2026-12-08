@@ -47,9 +47,35 @@
     <InternalsVisibleTo Include="MusicEditor.Tests" />
   </ItemGroup>
 
-  <ItemGroup>
-    <InternalsVisibleTo Include="MusicEditor.Tests" />
-  </ItemGroup>
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- CalmDAW, the sound engine, is a native library of its own
+       repository: its checkout is beside this one, or where the
+       CALMDAW_ROOT environment variable says. The program carries
+       calmdaw.dll beside its assembly; a publish builds it first, and
+       any other build takes what target\release has. Without it the
+       program runs and is silent. -->
+  <PropertyGroup>
+    <CalmDawRoot Condition="'$(CALMDAW_ROOT)' != ''">$(CALMDAW_ROOT)</CalmDawRoot>
+    <CalmDawRoot Condition="'$(CalmDawRoot)' == ''">$(MSBuildThisFileDirectory)..\..\calmdaw</CalmDawRoot>
+    <CalmDawRoot>$([MSBuild]::EnsureTrailingSlash('$(CalmDawRoot)'))</CalmDawRoot>
+    <CalmDawLibrary>$(CalmDawRoot)target\release\calmdaw.dll</CalmDawLibrary>
+  </PropertyGroup>
+
+  <Target Name="BuildCalmDaw" BeforeTargets="BeforeBuild" Condition="'$(_IsPublishing)' == 'true'">
+    <Exec Command="cargo build --release -p calmdaw" WorkingDirectory="$(CalmDawRoot)" />
+  </Target>
+
+  <Target Name="AddCalmDaw" BeforeTargets="AssignTargetPaths">
+    <Warning Condition="!Exists('$(CalmDawLibrary)')"
+             Text="$(CalmDawLibrary) is not there, so the program will be silent: run cargo build --release -p calmdaw in the CalmDAW checkout." />
+    <ItemGroup>
+      <None Include="$(CalmDawLibrary)" Condition="Exists('$(CalmDawLibrary)')"
+            Link="calmdaw.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
   <!-- Conditioned so a missing checkout reaches Directory.Build.props'
        error, which names the variable, rather than an import failure. -->

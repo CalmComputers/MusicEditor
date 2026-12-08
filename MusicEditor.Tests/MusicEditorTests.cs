@@ -1,38 +1,18 @@
-using Lightspeed.MusicEditor;
+﻿using Lightspeed.MusicEditor;
 using Srui;
 using Xunit;
 
 namespace MusicEditor.Tests;
 
-/// <summary>A MIDI output that writes down what it was sent.</summary>
-public sealed class RecordingMidi : IMidiOut
-{
-    public List<(int Status, int Data1, int Data2)> Sent { get; } = new();
-
-    public void Send(int status, int data1, int data2) => Sent.Add((status, data1, data2));
-
-    public void Dispose()
-    {
-    }
-
-    /// <summary>The MIDI notes turned on since the last call, in order.</summary>
-    public List<int> TakeNotesOn()
-    {
-        var notes = Sent.Where(m => (m.Status & 0xF0) == 0x90).Select(m => m.Data1).ToList();
-        Sent.Clear();
-        return notes;
-    }
-}
-
 /// <summary>The program as it is heard: every key is a step, and Expect
 /// is exactly what that step spoke.</summary>
 public sealed class MusicEditorTests
 {
-    private readonly RecordingMidi _midi = new();
+    private readonly RecordingEngine _midi = new();
 
     private ShellTestUi Start(string? argument = null)
     {
-        var ui = new ShellTestUi(MusicEditorProgram.Create(() => _midi));
+        var ui = new ShellTestUi(MusicEditorProgram.Create(_midi.For));
         ui.Spawn(MusicEditorProgram.ProgramName, argument);
         return ui;
     }

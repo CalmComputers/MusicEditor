@@ -24,7 +24,12 @@ public sealed class Note
     public Pitch Pitch;
     public bool Tied;
 
-    public Note Clone() => new() { Pitch = Pitch, Tied = Tied };
+    /// <summary>How hard the note is struck, 1 to 127 as MIDI counts
+    /// it, where it was played in from a keyboard; 0 where nothing
+    /// says, and the marks decide.</summary>
+    public int Velocity;
+
+    public Note Clone() => new() { Pitch = Pitch, Tied = Tied, Velocity = Velocity };
 }
 
 /// <summary>What a note is marked with, apart from its pitch and length:

@@ -80,12 +80,10 @@ public sealed class MusicXmlTests
         Assert.Contains("<strong-accent />", file);
         Assert.Equal(Shape(score), Shape(MusicXml.Read(file)));
         Assert.Contains("0:C 4 quarter, staccato, accent 1/4:D 4 quarter, marcato, fermata", Shape(score));
-        var events = Playback.Perform(score, new Pos(0, Fraction.Zero));
-        var on = events.Where(e => (e.Status & 0xF0) == 0x90).ToList();
-        var off = events.Where(e => (e.Status & 0xF0) == 0x80).ToList();
-        Assert.Equal(new[] { 104, 118, 80, 80 }, on.Select(e => e.Data2));
-        // At 120 a quarter is 500 ms: the staccato one stops at 250.
-        Assert.Equal(250, off.First(e => e.Data1 == 60).Time, 3);
+        var notes = Playback.Perform(score).Notes;
+        Assert.Equal(new[] { 104, 118, 80, 80 }, notes.Select(n => (int)Math.Round(n.Velocity * 127)));
+        // The staccato quarter sounds for half of itself.
+        Assert.Equal(0.5, notes.First(n => n.Pitch == 60).Length, 6);
     }
 
     [Fact]

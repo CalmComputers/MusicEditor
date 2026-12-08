@@ -192,6 +192,11 @@ public static class MusicXml
                                 var stops = previous is { } before
                                     && before.Element.Notes.Any(x => x.Tied && x.Pitch == note.Pitch);
                                 var xml = new XElement("note");
+                                // How hard it was struck, as the format has it:
+                                // a percentage of forte, which is 90.
+                                if (note.Velocity > 0)
+                                    xml.Add(new XAttribute("dynamics",
+                                        (note.Velocity / 0.9).ToString("0.##", CultureInfo.InvariantCulture)));
                                 if (n > 0)
                                     xml.Add(new XElement("chord"));
                                 var pitch = new XElement("pitch", new XElement("step", StepNames[note.Pitch.Step]));
@@ -459,8 +464,19 @@ public static class MusicXml
     // -- Reading --
 
     /// <summary>Reads a .musicxml or .xml file, or a compressed .mxl.</summary>
-    public static Score ReadFile(string path)
+    public static Score ReadFile(string path) => ReadFile(path, out _);
+
+    /// <summary>The folder of a compressed file that holds what this
+    /// program keeps beside the score: the mix and the plugins' states.
+    /// Another program passes it over.</summary>
+    public const string ExtrasFolder = "calmdaw/";
+
+    /// <summary>As <see cref="ReadFile(string)"/>, also giving the files
+    /// a compressed file carries under <see cref="ExtrasFolder"/>, by
+    /// their names within it; none for a plain file.</summary>
+    public static Score ReadFile(string path, out Dictionary<string, byte[]> extras)
     {
+        extras = new Dictionary<string, byte[]>(StringComparer.Ordinal);
         if (Path.GetExtension(path).Equals(".mxl", StringComparison.OrdinalIgnoreCase))
         {
             using var zip = ZipFile.OpenRead(path);
@@ -473,13 +489,54 @@ public static class MusicXml
             }
             var entry = (rootFile is null ? null : zip.GetEntry(rootFile))
                 ?? zip.Entries.FirstOrDefault(e => !e.FullName.StartsWith("META-INF", StringComparison.OrdinalIgnoreCase)
+                    && !e.FullName.StartsWith(ExtrasFolder, StringComparison.OrdinalIgnoreCase)
                     && (e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
                         || e.FullName.EndsWith(".musicxml", StringComparison.OrdinalIgnoreCase)))
                 ?? throw new Unreadable("That compressed file has no score in it.");
+            foreach (var extra in zip.Entries.Where(e => e.FullName.StartsWith(ExtrasFolder, StringComparison.Ordinal)
+                         && e.Length is > 0 and < 256 * 1024 * 1024))
+            {
+                using var from = extra.Open();
+                using var bytes = new MemoryStream();
+                from.CopyTo(bytes);
+                extras[extra.FullName[ExtrasFolder.Length..]] = bytes.ToArray();
+            }
             using var score = entry.Open();
             return Read(new StreamReader(score).ReadToEnd());
         }
         return Read(File.ReadAllText(path));
+    }
+
+    /// <summary>Writes a compressed .mxl: the score, the container that
+    /// names it, and the extras under <see cref="ExtrasFolder"/>. It is
+    /// written beside the file and moved over it, so a failure leaves
+    /// what was there.</summary>
+    public static void WriteCompressed(string path, string xml, IReadOnlyDictionary<string, byte[]> extras)
+    {
+        var temporary = path + ".saving";
+        using (var file = File.Create(temporary))
+        using (var zip = new ZipArchive(file, ZipArchiveMode.Create))
+        {
+            void Put(string name, byte[] bytes, CompressionLevel level)
+            {
+                using var to = zip.CreateEntry(name, level).Open();
+                to.Write(bytes);
+            }
+            const string container = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <container>
+                  <rootfiles>
+                    <rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/>
+                  </rootfiles>
+                </container>
+                """;
+            Put("META-INF/container.xml", System.Text.Encoding.UTF8.GetBytes(container), CompressionLevel.Optimal);
+            Put("score.musicxml", System.Text.Encoding.UTF8.GetBytes(xml), CompressionLevel.Optimal);
+            // A plugin's state is compressed already, as CalmSynth's is; fastest costs little either way.
+            foreach (var (name, bytes) in extras)
+                Put(ExtrasFolder + name, bytes, CompressionLevel.Fastest);
+        }
+        File.Move(temporary, path, overwrite: true);
     }
 
     private static XDocument Load(string text)
@@ -684,6 +741,8 @@ public static class MusicXml
                                         {
                                             Pitch = spelled,
                                             Tied = child.Elements("tie").Any(t => t.Attribute("type")?.Value == "start"),
+                                            Velocity = ParseDouble(child.Attribute("dynamics")?.Value) is { } dynamics
+                                                ? Math.Clamp((int)Math.Round(dynamics * 0.9), 1, 127) : 0,
                                         });
                                     element.Sort();
                                 }
