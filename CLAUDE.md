@@ -262,8 +262,8 @@ The program's own file is the compressed form, `.mxl`: a zip holding
 the score, the container that names it, and, in a folder `calmdaw/`,
 the mix as `mix.json` and each plugin's state as a file of its own
 (`MusicXml.WriteCompressed`, `Mixer.Save`). Another program reads the
-score and passes the folder over; a file it saves again has lost the
-mix. A plain `.musicxml` is read and saved as it always was, and holds
+score and passes the folder over (MuseScore 4.7.6 opens one and
+prints it); a file it saves again has lost the mix. A plain `.musicxml` is read and saved as it always was, and holds
 the score alone: saving one whose mix is more than a new score's says
 so, and the mix still counts as unsaved.
 
@@ -410,7 +410,8 @@ are later than 12 ms, so playing stays quick under a slow chain.
 - `cargo build --release -p calmdaw` in the CalmDAW checkout, after
   a change there or on a fresh clone, before building this.
 - `dotnet test` - the whole suite, headless, in a few seconds.
-  `MUSICEDITOR_PDF=<path>` keeps the PDF the print test makes.
+  `MUSICEDITOR_PDF=<path>` keeps the PDF the print test makes, and
+  `MUSICEDITOR_MXL=<path>` a compressed file with a mix in it.
 - `dotnet publish MusicEditor` - packs a signed
   `artifacts\musiceditor-<version>.lsi` in the Lightspeed checkout.
 

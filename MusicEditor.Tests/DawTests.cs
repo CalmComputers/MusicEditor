@@ -195,6 +195,9 @@ public sealed class DawTests : IDisposable
         ui.Press("alt+=");
         ui.Press("ctrl+s");
         ui.Expect("Saved song.mxl");
+        // MUSICEDITOR_MXL keeps the file, for trying in another program.
+        if (Environment.GetEnvironmentVariable("MUSICEDITOR_MXL") is { Length: > 0 } keep)
+            File.Copy(path, keep, overwrite: true);
         MusicXml.ReadFile(path, out var extras);
         var saved = Mixer.Read(extras);
         Assert.Equal(-2, saved.Parts[0].Db);
@@ -270,6 +273,20 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void ATakeThatRunsPastTheEndMakesItsBars()
+    {
+        // One bar of three four; the take's notes fall in the second and third.
+        var score = Score.New();
+        score.Bars[0].Time = new TimeSig(3, 4);
+        var held = new[] { new Recorder.Held(4.0, 5.0, 60, 0.7f), new Recorder.Held(8.02, 8.98, 62, 0.7f) };
+        var written = Recorder.Quantise(held, score, Playback.Perform(score), new Fraction(1, 4));
+        Assert.Equal(new[] { new Pos(1, new Fraction(1, 4)), new Pos(2, new Fraction(1, 2)) }, written.Select(w => w.Start));
+        Assert.Equal(new Recorder.Outcome(2, 0, 0), Recorder.Write(score, score.Tracks[0], written));
+        Assert.Equal(3, score.Bars.Count);
+        Assert.Equal("D 4 quarter", Words.Element(score.Tracks[0].Measures[2][0], Names.American));
+    }
+
+    [Fact]
     public void NotesStruckTogetherAreAChord()
     {
         var score = Score.New();
@@ -294,6 +311,9 @@ public sealed class DawTests : IDisposable
         ui.ExpectNoSpeech();
         // A bar is counted in: four clicks before the beat it starts from.
         Assert.Equal(new[] { -4.0, -3.0, -2.0, -1.0 }, _engine.Clicks.Take(4).Select(c => c.Beat));
+        // And they carry on past the one bar there is, for the take to run into.
+        Assert.Contains((8.0, true), _engine.Clicks);
+        Assert.Contains((9.0, false), _engine.Clicks);
         Assert.Contains("play 0 4", _engine.Asked);
         ui.Wait(2100);
         // Two quarter notes, the first beginning as the count-in ends.

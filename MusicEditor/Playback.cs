@@ -43,11 +43,17 @@ public sealed class Performance
         return new Pos(bar.Bar, new Fraction((long)Math.Round(into * 32), 128));
     }
 
+    /// <summary>How many bars past the end a recording's clicks carry on for.</summary>
+    public const int CarriedBars = 500;
+
     /// <summary>The metronome's clicks: one on every counted beat of
     /// every bar, the first of each marked, and a bar of them before
     /// <paramref name="from"/> for the count-in. Also how long that
-    /// count-in is, in beats.</summary>
-    public (List<(double Beat, bool Accent)> Clicks, double CountIn) Clicks(Score score, double from, bool countIn)
+    /// count-in is, in beats. With <paramref name="carryOn"/> the clicks
+    /// go on past the last bar, in its time signature, for a recording
+    /// that runs into bars not yet written.</summary>
+    public (List<(double Beat, bool Accent)> Clicks, double CountIn) Clicks(Score score, double from, bool countIn,
+        bool carryOn = false)
     {
         var clicks = new List<(double, bool)>();
         var before = 0.0;
@@ -68,6 +74,14 @@ public sealed class Performance
             for (var at = 0.0; at < bar.Length - 1e-9; at += beat)
                 if (bar.Start + at >= from - 1e-9)
                     clicks.Add((bar.Start + at, at == 0));
+        }
+        if (carryOn)
+        {
+            var time = score.TimeAt(score.Bars.Count);
+            var (beat, length) = (time.Beat.ToDouble() * 4, time.Length.ToDouble() * 4);
+            for (var bar = 0; bar < CarriedBars; bar++)
+                for (var at = 0.0; at < length - 1e-9; at += beat)
+                    clicks.Add((Length + bar * length + at, at == 0));
         }
         return (clicks, before);
     }
@@ -243,6 +257,8 @@ public sealed class Playback
     private readonly List<(double At, int Strip, uint Id, float Pitch)> _auditionOffs = new();
     private Performance _performance = new();
     private uint _auditioned;
+    private List<(double Beat, double Bpm)>? _sentTempo;
+    private List<(double Start, double Length)>? _sentBars;
     private bool _recording;
 
     public Playback(IEngine engine, Func<double> now)
@@ -272,8 +288,13 @@ public sealed class Playback
             _engine.SetNotes(strip, _performance.Notes.Where(n => n.Part == part)
                 .Select(n => new EngineNote(n.Start, n.Length, n.Pitch, n.Velocity)).ToList());
         }
-        _engine.SetTempo(_performance.Tempo);
-        _engine.SetBars(_performance.Bars.Select(b => (b.Start, b.Length)).ToList());
+        // The tempo and the bars only when they have changed: setting them
+        // holds the engine's rendering up for a moment, which notes do not.
+        var bars = _performance.Bars.Select(b => (b.Start, b.Length)).ToList();
+        if (_sentTempo is null || !_sentTempo.SequenceEqual(_performance.Tempo))
+            _engine.SetTempo(_sentTempo = _performance.Tempo.ToList());
+        if (_sentBars is null || !_sentBars.SequenceEqual(bars))
+            _engine.SetBars(_sentBars = bars);
     }
 
     /// <summary>Where the playhead is: the bar being played, the beat
@@ -301,7 +322,7 @@ public sealed class Playback
             return false;
         ReleaseAuditions();
         var (clicks, countIn) = recording || Metronome
-            ? _performance.Clicks(score, beat, countIn: recording)
+            ? _performance.Clicks(score, beat, countIn: recording, carryOn: recording)
             : (new List<(double, bool)>(), 0.0);
         _engine.SetClicks(clicks);
         _recording = recording;
