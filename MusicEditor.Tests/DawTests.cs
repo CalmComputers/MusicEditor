@@ -382,4 +382,30 @@ public sealed class DawTests : IDisposable
         Assert.Equal("a strip cannot hear itself", engine.SetSend(mixer.StripOf(StripRef.Bus(bus.Id))!.Value, mixer.StripOfPart(0)!.Value, 0, 1));
         Assert.Null(engine.PluginState(mixer.StripOfPart(0)!.Value, effect: false));
     }
+
+    /// <summary>The engine heard through this machine's sound device, with
+    /// the master turned right down so nothing is heard: the device asks
+    /// the native library for sound, and the song moves on. Only where
+    /// MUSICEDITOR_DEVICE is set, since a test machine may have no device;
+    /// SRUI's native libraries (its native\out folder) must then be on the
+    /// path, as the headless suite carries none of them.</summary>
+    [Fact]
+    public void TheDeviceDrivesTheEngine()
+    {
+        if (Environment.GetEnvironmentVariable("MUSICEDITOR_DEVICE") is null)
+            return;
+        var app = SruiApp.Headless();
+        using var engine = new CalmDawEngine(app);
+        engine.SetGain(0, 0);
+        var strip = engine.AddStrip(bus: false);
+        engine.SetNotes(strip, new[] { new EngineNote(0, 1, 60, 0.8f) });
+        engine.Play(0, 0);
+        var before = engine.Beat;
+        Thread.Sleep(500);
+        engine.Tick();
+        var after = engine.Beat;
+        engine.Stop();
+        // Half a second at 120 is a beat, less what the device holds.
+        Assert.InRange(after - before, 0.7, 1.2);
+    }
 }

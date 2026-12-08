@@ -1,9 +1,10 @@
 # Music Editor
 
 A Lightspeed program for writing music in notation by ear: a list of
-tracks and a timeline, notes typed by letter as MuseScore has it,
-MusicXML as the file format, playback through MIDI, and print through
-MuseScore. The repository, the namespace, and the package key are
+tracks and a timeline, notes typed by letter as MuseScore has it or
+played on a MIDI keyboard, MusicXML as the file format, sound through
+CalmDAW (a mixer of strips and buses, with CalmSynth as instrument and
+effect), and print through MuseScore. The repository, the namespace, and the package key are
 `musiceditor`; the name the user hears is Music Editor, a working name.
 
 It ships as a signed assembly the Lightspeed shell loads at startup,
@@ -33,15 +34,28 @@ program.
     lengths in beats, keys. Also `Spelling`: which name a pitch gets.
   - `TimelineView.cs` - the timeline widget (section 3).
   - `MusicXml.cs` - reading and writing (section 4).
-  - `Playback.cs` - the performance pass, the player, and the MIDI
-    output behind `IMidiOut` (section 5).
+  - `Playback.cs` - the performance pass, which turns the score into
+    notes in beats, and the player that keeps the engine's notes those
+    of the score (section 5).
+  - `Engine.cs` - `IEngine`, what makes the sound, and `CalmDawEngine`,
+    which is CalmDAW's library behind it (section 5).
+  - `Mix.cs` - the mix: what each strip is set to, kept apart from the
+    score, and `Mixer`, which keeps the engine's strips those of the
+    score's parts and the mix's buses (section 6).
+  - `Recorder.cs` - a take from the keyboard made into notation
+    (section 7).
   - `MusicEditorProgram.cs` - the entry point, the definition, the
     instance (files, tracks, the event commands, the dialogs), and
     `MuseScore`, which runs the engraver.
 - `MusicEditor.Tests\` - xUnit, headless, through Lightspeed's
   harness. `ModelTests` hold the score's rules, `MusicXmlTests` the
   files (and print, on a machine with MuseScore 4), `MusicEditorTests`
-  what is heard key by key, with a MIDI output that records.
+  what is heard key by key, and `DawTests` the mixer, the keyboard,
+  and the mix in a file. `RecordingEngine` is an `IEngine` that makes
+  no sound and writes down what it was asked; it plays in the app's
+  time, so a test waits and asks what was heard. One test goes the
+  whole way through CalmDAW's library to a WAV file, and one, only
+  where `MUSICEDITOR_DEVICE` is set, through the sound device.
 - `MusicEditor.slnx` - both.
 
 Lightspeed is a separate checkout, found through the `LIGHTSPEED_ROOT`
@@ -50,6 +64,13 @@ build, `c:\CalmcomputersCentral\repos\lscs` when unset - and reached
 from both project files as `LightspeedRoot`. SRUI must sit beside it.
 `Lightspeed.Core` and `Lightspeed.Files` are project references with
 `Private=false`: they are the shell's, shared with every program.
+
+CalmDAW is a separate checkout too, `..\calmdaw` or where the
+`CALMDAW_ROOT` environment variable says. The program carries its
+`calmdaw.dll` beside its assembly: a publish builds it first, and any
+other build takes what its `target\release` has, warning when there is
+none. Without the library the program runs and is silent, and says so
+once.
 
 # 2. The Score
 
@@ -209,9 +230,10 @@ where the user is, and can be rebound. The track list is a list beside
 the timeline, reached with Tab; choosing a track there changes the
 lane and keeps the time.
 
-The program's own commands: New, Open, Save, Save As, Export PDF, Play
-From Start, New Track, New Voice, Rename Track, Delete Track,
-Instrument, a Key command for each of the fifteen signatures (the
+The program's own commands: New, Open, Save, Save As, Export PDF,
+Export Audio, Play From Start, New Track, New Voice, Rename Track,
+Delete Track, the mixer's (section 6), the keyboard's (section 7), a
+Key command for each of the fifteen signatures (the
 major and minor that share one are one command, said as the pair:
 `KeySig.Paired`; a file that states a mode keeps it), Time commands
 for the common signatures and Time Signature for any, Tempo, and a
@@ -233,8 +255,17 @@ kept only if it holds something else (an ending); the writer puts
 the sign back on that barline, or on one of its own. Tuplets are written with their brackets,
 worked out from where a run of them is back on the plain grid
 (`TupletBrackets`); for print the rests that fill a gap finish an
-unfinished tuplet. A compressed `.mxl` is
-read; it is saved as plain `.musicxml`.
+unfinished tuplet. How hard a note was struck, where it was played in,
+is the note's `dynamics` attribute, a percentage of forte.
+
+The program's own file is the compressed form, `.mxl`: a zip holding
+the score, the container that names it, and, in a folder `calmdaw/`,
+the mix as `mix.json` and each plugin's state as a file of its own
+(`MusicXml.WriteCompressed`, `Mixer.Save`). Another program reads the
+score and passes the folder over; a file it saves again has lost the
+mix. A plain `.musicxml` is read and saved as it always was, and holds
+the score alone: saving one whose mix is more than a new score's says
+so, and the mix still counts as unsaved.
 
 Empty space is written as a `forward` element, so a saved file reads
 back exactly; another program shows it as nothing. For print
@@ -249,28 +280,126 @@ in.musicxml`, on a worker; the outcome is announced. Its place is a
 setting, defaulting to `C:\Program Files\MuseScore 4\bin`. MuseScore
 4.7.6 does not export braille from the command line.
 
-# 5. Playback
+# 5. Sound
 
-`Playback.Perform` turns the score into timed MIDI messages from a
-place: ties merged, tempo followed, one channel per part (stepping
-over channel 10). Repeats are taken: `Playback.Route` is the measures
-in the order they are played, read from the bars' repeat signs and
+`IEngine` is what makes the sound, and the one seam the tests
+replace. In the program it is `CalmDawEngine`: CalmDAW's library
+(`repos\calmdaw`, whose own guide says how it works), heard through
+the shell's sound device. SRUI is handed the library's read function
+as a `NativeAudioSource`, so nothing of this program runs on the audio
+thread, and the library is never unloaded. Lightspeed's audio service
+is not used: the program takes the host's `SoundManager`
+(`context.App.Audio`) and disposes its one sound, and then the engine,
+when the instance closes. A sound fed this way is dropped when the
+device is rebuilt, as on a change of buffer size; `Tick` gives it
+again.
+
+`Playback.Perform` turns the score into a `Performance`: every note
+of every part with its start and length in quarter notes from the
+start of the route, ties merged, with its velocity (the note's own
+where it was played in, else by its marks); the bars in the order
+they are played; and the tempo. Repeats are taken: `Playback.Route`
+is the measures in that order, read from the bars' repeat signs and
 from the numbered endings on the barlines a file carried, which are
-passengers and not part of the model, so endings can be heard and
-kept but not yet written from the keyboard. A repeat with no start sign goes back to the
-beginning; an ending is played only on its own time through. Segno,
-coda, and da capo are not followed. Playing from the cursor starts at
-the first time its measure comes up. `Playback.Playhead` is the
-measure and beat being played, and Control+Shift+J says it ("bar 20
-beat 2 50%, playing") while something plays, in place of the cursor. `Playback` sends them from the instance's 5 ms
-ticker, on the app's clock, so the tests drive it with `Wait`. A note
-is also sounded as it is typed and as the cursor lands on it (a
-setting). `WindowsMidiOut` is winmm's default output, which is the
-Microsoft GS Wavetable Synth unless the machine is set up otherwise:
-about a tenth of a second late. Lightspeed's audio service is not
-used; a soundfont synth behind `IMidiOut` is the way to it later.
+passengers and not part of the model. A repeat with no start sign
+goes back to the beginning; an ending is played only on its own time
+through. Segno, coda, and da capo are not followed.
 
-# 6. Build, Test, Publish
+The engine always has the score as it is: after every change, the
+instance's ticker sees the session's version has moved and gives the
+engine each part's notes again (`Playback.Sync`), playing or not, so
+an edit made while playing is heard. Playing is then only "from this
+beat": the first time the cursor's measure comes up. It stops at the
+end of the last bar. `Playback.Playhead` is the measure and beat
+being heard, from the engine's own clock less how late the mix and the
+device are, and Control+Shift+J says it while something plays.
+
+A note is sounded as it is typed and as the cursor lands on it (a
+setting), on the current track's strip, which is the engine's live
+strip: heard at once, where every other strip is rendered ahead.
+
+The metronome (the Metronome command) clicks on every counted beat
+(`TimeSig.Beat`, so twice a bar in 6/8), higher on the first of a bar.
+Recording always clicks, and counts one bar in first.
+
+Export Audio renders the whole piece to a WAV file, with three seconds
+after it, on a worker that holds the engine and strings only.
+
+# 6. The Mixer
+
+A strip for each part of the score (not each track: a piano's two
+staves, and every voice, are one instrument), one for each bus, and
+the master. `Mix` is what each is set to: level in dB, pan, mute,
+solo, its plugins, where its output goes, and its sends. It is kept
+apart from the score, so undo, which copies the score, carries none
+of it and does not undo it; a part that leaves the score, as by an
+undo or Delete Track, keeps its settings in the mix, with its plugins'
+states read from them as it went, and gets them back with its strip
+if it returns. `Mixer.Reconcile` makes the engine's strips match after
+every change.
+
+A track plays the engine's saw until Instrument gives it CalmSynth;
+Effect puts CalmSynth's effect on a track, a bus, or the master. Both
+are the CLAP plugin CalmSynth's own program installs
+(`Mixer.UsualPluginPath`, or the setting), so the plugin and the
+controller always speak one protocol; each instance appears in the
+controller as it does from any host, and is told its track's name.
+A plugin's state is read when the file is saved. A plugin telling
+the host its state changed, as when its patch is edited in the
+controller, makes the document unsaved.
+
+The track list holds the tracks, then the buses ("Reverb, bus"), then
+"Master". The mixer's commands act on the strip chosen there while
+the list is where the user is, and otherwise on the timeline's
+track's:
+
+- Volume Up and Down (Alt+Equals, Alt+Dash) a dB at a time, and
+  Volume, typed; Pan Left and Right (Alt+Comma, Alt+Period) a tenth
+  at a time, and Pan Centre. Alt with the arrows is the framework's.
+- Mute (Alt+M) and Solo (Alt+S): a solo silences the other tracks,
+  not the buses or the master.
+- Mixer Status (Alt+I) says everything the strip is set to.
+- Instrument (Control+I), Effect (Control+Shift+E).
+- New Bus (Control+Shift+B); Rename Track and Delete Track act on a
+  bus chosen in the list.
+- Send: to a bus, to its main input or one of its three sidechains,
+  which are the inputs of its CalmSynth effect, at a level in dB;
+  "off" takes the send away. Output: the master, a bus, or nothing
+  but the sends. What would have a strip hear itself is refused.
+
+# 7. The MIDI Keyboard
+
+The engine opens the MIDI input (a setting names it; blank is the
+first there is), plays its keys on the live strip itself, and stamps
+each with the beat that was being heard; the program only reads them
+from its ticker. So the keyboard plays the current track's instrument
+whatever the app's thread is doing, and from any tab of the shell.
+The input is one program's at a time: the first score opened has it
+until it closes.
+
+Keyboard Mode (F8) turns between two uses of it:
+
+- Live, the default: the keyboard plays. Record (F9) plays from the
+  cursor after a bar counted in, and again, or Space, ends the take,
+  which is written into the score as one change ("Recorded 12 notes,
+  1 voice added"). `Recorder` makes it notation: starts are rounded
+  to the grid within their bar and lengths to grid units, so the
+  digit keys choose the resolution and a triplet grid gives triplets;
+  a note that runs up to a grid unit into the next is cut where the
+  next begins; notes struck together and let go within a grid unit of
+  each other are one chord; and whatever still overlaps goes to the
+  next voice of the same staff that will take it, a new voice where
+  none will, up to four. A take goes in beside what is there, by the
+  score's rules, on the cursor's staff. Each note keeps how hard it
+  was struck (`Note.Velocity`), which is how it plays.
+- Step entry: each key is a note typed, for the current duration, as
+  a letter is, named as the key signature names it; with Shift held
+  the keys join one chord (`TimelineView.EnterKey`).
+
+Quick Monitoring passes over effects on the track being played that
+are later than 12 ms, so playing stays quick under a slow chain.
+
+# 8. Build, Test, Publish
 
 - `dotnet build` - builds the program and, because `Lightspeed.Core`
   is a project reference, whatever of Lightspeed it needs. A Debug
@@ -278,6 +407,8 @@ used; a soundfont synth behind `IMidiOut` is the way to it later.
   `artifacts\dev\`, which a Debug Lightspeed shell installs from at
   startup and while it runs. Packing needs this machine's signing key
   (`Pack keygen` in Lightspeed's `Tools\Pack`).
+- `cargo build --release -p calmdaw` in the CalmDAW checkout, after
+  a change there or on a fresh clone, before building this.
 - `dotnet test` - the whole suite, headless, in a few seconds.
   `MUSICEDITOR_PDF=<path>` keeps the PDF the print test makes.
 - `dotnet publish MusicEditor` - packs a signed
@@ -286,7 +417,7 @@ used; a soundfont synth behind `IMidiOut` is the way to it later.
 Bump `Version` in `Lightspeed.MusicEditor.csproj` for a release; the
 key (`musiceditor`) never changes.
 
-# 7. Conventions
+# 9. Conventions
 
 - What is said follows REAPER where it has a word: a measure is a
   "bar", and a place is "bar 3 beat 2 50%", the percentage being how
