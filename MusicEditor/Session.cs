@@ -6,8 +6,13 @@
 /// the score: a score is small, and a copy cannot be wrong.</summary>
 public sealed class Session
 {
-    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With)> _undo = new();
-    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With)> _redo = new();
+    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside)> _undo = new();
+    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside)> _redo = new();
+
+    /// <summary>Whether the step last undone or redone changed only what
+    /// is kept beside the score, the mix, and nothing in the score: then
+    /// nothing under the cursor is different, and nothing is read again.</summary>
+    public bool LastAside { get; private set; }
 
     /// <summary>What is kept with each copy of the score and put back
     /// with it: the mix, which is not part of the score but is undone
@@ -102,9 +107,10 @@ public sealed class Session
 
     /// <summary>Call before a change: keeps the score as it is, to go
     /// back to.</summary>
-    public void Remember(string what)
+    /// <param name="aside">The change is to the mix alone.</param>
+    public void Remember(string what, bool aside = false)
     {
-        _undo.Add((Score.Clone(), TrackIndex, Pos, what, Keep?.Invoke()));
+        _undo.Add((Score.Clone(), TrackIndex, Pos, what, Keep?.Invoke(), aside));
         if (_undo.Count > 200)
             _undo.RemoveAt(0);
         _redo.Clear();
@@ -114,7 +120,7 @@ public sealed class Session
     /// <summary>As <see cref="Remember"/>, but a change of the same name
     /// as the last one kept is part of it: a fader moved ten steps is
     /// one thing to undo, back to where it was before the first.</summary>
-    public void RememberOnce(string what)
+    public void RememberOnce(string what, bool aside = false)
     {
         if (_undo.Count > 0 && _undo[^1].What == what)
         {
@@ -122,7 +128,7 @@ public sealed class Session
             Version++;
             return;
         }
-        Remember(what);
+        Remember(what, aside);
     }
 
     /// <summary>Takes back the last <see cref="Remember"/>: for a change
@@ -137,14 +143,15 @@ public sealed class Session
 
     public string? Redo() => Swap(_redo, _undo);
 
-    private string? Swap(List<(Score Score, int Track, Pos Pos, string What, object? With)> from,
-        List<(Score Score, int Track, Pos Pos, string What, object? With)> to)
+    private string? Swap(List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside)> from,
+        List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside)> to)
     {
         if (from.Count == 0)
             return null;
         var entry = from[^1];
         from.RemoveAt(from.Count - 1);
-        to.Add((Score, TrackIndex, Pos, entry.What, Keep?.Invoke()));
+        to.Add((Score, TrackIndex, Pos, entry.What, Keep?.Invoke(), entry.Aside));
+        LastAside = entry.Aside;
         entry.Score.Names = Score.Names;
         Score = entry.Score;
         TrackIndex = Math.Clamp(entry.Track, 0, Score.Tracks.Count - 1);

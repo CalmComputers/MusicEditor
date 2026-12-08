@@ -47,6 +47,14 @@
     <InternalsVisibleTo Include="MusicEditor.Tests" />
   </ItemGroup>
 
+  <!-- The patch every track's instrument starts with: a CalmSynth
+       patch file, made and changed with CalmSynth's own command line
+       (calmsynth show -p MusicEditor\saw.calmsynth), built into the
+       assembly so that it ships inside what is signed. -->
+  <ItemGroup>
+    <EmbeddedResource Include="saw.calmsynth" LogicalName="saw.calmsynth" />
+  </ItemGroup>
+
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>

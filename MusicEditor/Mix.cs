@@ -14,6 +14,12 @@ public sealed class PluginSetting
 
     [JsonIgnore]
     public byte[]? State { get; set; }
+
+    /// <summary>Whether this is the instrument every track starts with,
+    /// written down because its patch was changed: a step of undo from
+    /// before it was written down means this one, and not none.</summary>
+    [JsonIgnore]
+    public bool FromDefault { get; set; }
 }
 
 /// <summary>A send: to which bus, to which of its inputs (0 the main
@@ -35,6 +41,14 @@ public class StripSetting
     public double Pan { get; set; }
     public bool Mute { get; set; }
     public bool Solo { get; set; }
+
+    /// <summary>Whether the strip's effect is passed over.</summary>
+    public bool Bypass { get; set; }
+
+    /// <summary>The strip's instrument, where its patch is its own. A
+    /// part with none here has the one every track starts with, a
+    /// CalmSynth playing a filtered saw, which is not written down
+    /// until its patch is changed.</summary>
     public PluginSetting? Instrument { get; set; }
     public PluginSetting? Effect { get; set; }
 
@@ -49,14 +63,14 @@ public class StripSetting
     /// in a step of undo, it is that plugin, with its state as last read.</summary>
     public void CopyTo(StripSetting other)
     {
-        (other.Db, other.Pan, other.Mute, other.Solo, other.Output) = (Db, Pan, Mute, Solo, Output);
+        (other.Db, other.Pan, other.Mute, other.Solo, other.Output, other.Bypass) = (Db, Pan, Mute, Solo, Output, Bypass);
         (other.Instrument, other.Effect) = (Instrument, Effect);
         other.Sends = Sends.Select(s => new SendSetting { Bus = s.Bus, Port = s.Port, Db = s.Db }).ToList();
     }
 
     public bool SameAs(StripSetting other) =>
         Db == other.Db && Pan == other.Pan && Mute == other.Mute && Solo == other.Solo && Output == other.Output
-        && ReferenceEquals(Instrument, other.Instrument) && ReferenceEquals(Effect, other.Effect)
+        && Bypass == other.Bypass && ReferenceEquals(Instrument, other.Instrument) && ReferenceEquals(Effect, other.Effect)
         && Sends.Count == other.Sends.Count
         && Sends.All(s => other.Sends.Any(o => o.Bus == s.Bus && o.Port == s.Port && o.Db == s.Db));
 }
@@ -125,6 +139,61 @@ public sealed class Mixer
     private readonly Func<string> _pluginPath;
     private readonly Dictionary<int, int> _partStrips = new();
     private readonly Dictionary<int, int> _busStrips = new();
+    private readonly Dictionary<int, bool> _bypassed = new();
+
+    /// <summary>What an instrument no one has touched saves as, read
+    /// from the first one made: a part whose instrument still saves as
+    /// this has nothing of its own to keep.</summary>
+    private string? _untouched;
+
+    private static byte[]? _defaultState;
+
+    /// <summary>The state of the instrument every track starts with: the
+    /// patch built into this assembly, saw.calmsynth, a saw through a
+    /// low pass that opens with each note, as a plugin's saved state has
+    /// a patch: eight bytes of length, then JSON holding the patch
+    /// file's text (CalmSynth's docs/plugin/clap.md, section 11).</summary>
+    public static byte[] DefaultState
+    {
+        get
+        {
+            if (_defaultState is not null)
+                return _defaultState;
+            using var stream = typeof(Mixer).Assembly.GetManifestResourceStream("saw.calmsynth")
+                ?? throw new InvalidOperationException("saw.calmsynth is not built in");
+            var patch = new StreamReader(stream).ReadToEnd();
+            var json = new System.Text.Json.Nodes.JsonObject
+            {
+                ["version"] = "0.1.0",
+                ["params"] = new System.Text.Json.Nodes.JsonObject(),
+                ["fields"] = new System.Text.Json.Nodes.JsonObject { ["patch"] = patch },
+                ["slots"] = new System.Text.Json.Nodes.JsonArray(),
+            };
+            var text = System.Text.Encoding.UTF8.GetBytes(json.ToJsonString());
+            return _defaultState = BitConverter.GetBytes((ulong)text.Length).Concat(text).ToArray();
+        }
+    }
+
+    /// <summary>A saved state's patch with its name taken out, which the
+    /// track gives it: two states with the same patch come out the same.
+    /// A state that cannot be read so comes out as itself.</summary>
+    private static string Patch(byte[]? state)
+    {
+        if (state is null)
+            return "";
+        try
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(state.AsSpan(8));
+            var patch = System.Text.Json.Nodes.JsonNode.Parse(root!["fields"]!["patch"]!.GetValue<string>())!.AsObject();
+            patch.Remove("name");
+            return patch.ToJsonString();
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException
+                                      or NullReferenceException or FormatException)
+        {
+            return Convert.ToBase64String(state);
+        }
+    }
 
     public Mixer(IEngine engine, Func<string> pluginPath)
     {
@@ -181,6 +250,7 @@ public sealed class Mixer
             _engine.RemoveStrip(strip);
         _partStrips.Clear();
         _busStrips.Clear();
+        _bypassed.Clear();
         _engine.ClearPlugin(0, effect: true);
         Mix = mix;
         Apply(StripRef.Master, 0, fresh: true);
@@ -235,16 +305,37 @@ public sealed class Mixer
         var setting = Setting(which);
         _engine.SetGain(strip, Gain(setting.Db));
         _engine.SetPan(strip, (float)setting.Pan);
+        // Only when it changes: the engine works its delays out again for it.
+        if (_bypassed.GetValueOrDefault(strip) != setting.Bypass)
+            _engine.SetBypass(strip, _bypassed[strip] = setting.Bypass);
         if (!fresh)
             return;
-        foreach (var (plugin, effect) in new[] { (setting.Instrument, false), (setting.Effect, true) })
+        if (which.IsPart)
+            LoadInstrument(which, strip, setting.Instrument);
+        if (setting.Effect is { } effect)
         {
-            if (plugin is null)
-                continue;
-            BeforeLoad?.Invoke(which, effect);
-            if (_engine.LoadPlugin(strip, effect, _pluginPath(), plugin.Id, plugin.State) is { } problem)
-                Problems.Add(problem);
+            BeforeLoad?.Invoke(which, true);
+            if (_engine.LoadPlugin(strip, true, _pluginPath(), effect.Id, effect.State) is { } problem)
+                Trouble(problem);
         }
+    }
+
+    /// <summary>Gives a part its instrument: its own, or with none the
+    /// one every track starts with. Where CalmSynth cannot be had the
+    /// strip keeps the engine's own saw, and why is said once.</summary>
+    private void LoadInstrument(StripRef which, int strip, PluginSetting? own)
+    {
+        BeforeLoad?.Invoke(which, false);
+        if (_engine.LoadPlugin(strip, false, _pluginPath(), own?.Id ?? InstrumentId, own?.State ?? DefaultState) is { } problem)
+            Trouble(problem);
+        else if (own is null)
+            _untouched ??= Patch(_engine.PluginState(strip, effect: false));
+    }
+
+    private void Trouble(string problem)
+    {
+        if (!Problems.Contains(problem))
+            Problems.Add(problem);
     }
 
     /// <summary>Sets where a strip's output and sends go.</summary>
@@ -332,6 +423,13 @@ public sealed class Mixer
             foreach (var effect in new[] { false, true })
             {
                 var (here, there) = effect ? (now.Effect, then.Effect) : (now.Instrument, then.Instrument);
+                // The step is from before the track's first instrument was
+                // written down: it is that instrument still.
+                if (!effect && there is null && here is { FromDefault: true })
+                {
+                    then.Instrument = here;
+                    continue;
+                }
                 if (ReferenceEquals(here, there))
                     continue;
                 if (here is not null)
@@ -339,11 +437,13 @@ public sealed class Mixer
                     here.State = _engine.PluginState(strip, effect) ?? here.State;
                     _engine.ClearPlugin(strip, effect);
                 }
-                if (there is not null)
+                if (!effect && which.IsPart)
+                    LoadInstrument(which, strip, there);
+                else if (there is not null)
                 {
                     BeforeLoad?.Invoke(which, effect);
                     if (_engine.LoadPlugin(strip, effect, _pluginPath(), there.Id, there.State) is { } problem)
-                        Problems.Add(problem);
+                        Trouble(problem);
                 }
             }
         }
@@ -399,6 +499,11 @@ public sealed class Mixer
         var setting = Setting(which);
         if (setting.Instrument is { } instrument)
             instrument.State = _engine.PluginState(strip, effect: false) ?? instrument.State;
+        // The instrument every track starts with is written down once its
+        // patch is not the one it started with.
+        else if (which.IsPart && _untouched is not null && _engine.PluginState(strip, effect: false) is { } state
+                 && Patch(state) != _untouched)
+            setting.Instrument = new PluginSetting { Id = InstrumentId, State = state, FromDefault = true };
         if (setting.Effect is { } effect)
             effect.State = _engine.PluginState(strip, effect: true) ?? effect.State;
     }
@@ -463,7 +568,7 @@ public sealed class Mixer
     }
 
     private static bool IsPlain(StripSetting s) =>
-        s.Db == 0 && s.Pan == 0 && !s.Mute && !s.Solo && s.Instrument is null && s.Effect is null && s.Output == -1
+        s.Db == 0 && s.Pan == 0 && !s.Mute && !s.Solo && !s.Bypass && s.Instrument is null && s.Effect is null && s.Output == -1
         && s.Sends.Count == 0;
 
     private static bool IsPlain(Mix mix) =>
@@ -473,7 +578,10 @@ public sealed class Mixer
     /// file would lose.</summary>
     public bool HasSomethingToKeep(Score score)
     {
-        var parts = score.Tracks.Select(t => t.Part).Distinct();
+        var parts = score.Tracks.Select(t => t.Part).Distinct().ToList();
+        // An instrument whose patch has been changed is something to keep.
+        foreach (var part in parts)
+            Capture(StripRef.Part(part));
         return Mix.Buses.Count > 0 || !IsPlain(Mix.Master) || parts.Any(p => !IsPlain(Setting(StripRef.Part(p))));
     }
 

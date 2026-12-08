@@ -284,10 +284,10 @@ public static class MusicEditorProgram
             if (_mixer.StripOf(strip) is not null)
             {
                 var setting = _mixer.Setting(strip);
-                if (strip.IsPart && setting.Instrument is not null)
-                    wanted.Add((Tag(strip, false), StripName(strip)));
+                if (strip.IsPart)
+                    wanted.Add((Tag(strip, false), "Instrument"));
                 if (setting.Effect is not null)
-                    wanted.Add((Tag(strip, true), $"{StripName(strip)} effect"));
+                    wanted.Add((Tag(strip, true), "Effect"));
                 wanted.RemoveAll(w => !_controller.Has(w.Tag));
             }
             foreach (var gone in _treesShown.Where(t => wanted.All(w => w.Tag != t)).ToList())
@@ -997,7 +997,7 @@ public static class MusicEditorProgram
                 {
                     if (text.Length == 0)
                         return "Type a name";
-                    _session.Remember("rename");
+                    _session.Remember("rename", aside: true);
                     // The bus as the mix has it now: a step of undo may have put another in its place.
                     _mixer.Mix.Buses.First(b => b.Id == strip.Id).Name = text;
                     _mixer.Touch();
@@ -1035,7 +1035,7 @@ public static class MusicEditorProgram
                 var name = StripName(strip);
                 _app.Confirm($"Delete the bus {name}?", () =>
                 {
-                    _session.Remember("delete bus");
+                    _session.Remember("delete bus", aside: true);
                     _mixer.RemoveBus(strip.Id);
                     _app.Announce($"Deleted {name}");
                     AfterMix();
@@ -1092,7 +1092,7 @@ public static class MusicEditorProgram
             var volume = new Slider(dialog, "Volume", Math.Max(setting.Db, Bottom), Bottom, 12, 1, 6, " dB");
             volume.Changed += () =>
             {
-                _session.RememberOnce($"volume of {StripName(strip)}");
+                _session.RememberOnce($"volume of {StripName(strip)}", aside: true);
                 setting.Db = volume.Number <= Bottom ? -90 : volume.Number;
                 _mixer.Changed(strip);
                 UpdateTaskName();
@@ -1100,7 +1100,7 @@ public static class MusicEditorProgram
             var pan = new Slider(dialog, "Pan", setting.Pan * 100, -100, 100, 5, 25, "%");
             pan.Changed += () =>
             {
-                _session.RememberOnce($"pan of {StripName(strip)}");
+                _session.RememberOnce($"pan of {StripName(strip)}", aside: true);
                 setting.Pan = pan.Number / 100;
                 _mixer.Changed(strip);
                 UpdateTaskName();
@@ -1108,7 +1108,7 @@ public static class MusicEditorProgram
             var mute = new CheckBox(dialog, "Mute", setting.Mute);
             mute.Changed += () =>
             {
-                _session.Remember(mute.Checked ? "mute" : "unmute");
+                _session.Remember(mute.Checked ? "mute" : "unmute", aside: true);
                 setting.Mute = mute.Checked;
                 _mixer.Changed(strip);
                 UpdateTaskName();
@@ -1118,8 +1118,19 @@ public static class MusicEditorProgram
                 var solo = new CheckBox(dialog, "Solo", setting.Solo);
                 solo.Changed += () =>
                 {
-                    _session.Remember(solo.Checked ? "solo" : "unsolo");
+                    _session.Remember(solo.Checked ? "solo" : "unsolo", aside: true);
                     setting.Solo = solo.Checked;
+                    _mixer.Changed(strip);
+                    UpdateTaskName();
+                };
+            }
+            if (setting.Effect is not null)
+            {
+                var bypass = new CheckBox(dialog, "Bypass effect", setting.Bypass);
+                bypass.Changed += () =>
+                {
+                    _session.Remember(bypass.Checked ? "bypass" : "effect on", aside: true);
+                    setting.Bypass = bypass.Checked;
                     _mixer.Changed(strip);
                     UpdateTaskName();
                 };
@@ -1131,7 +1142,7 @@ public static class MusicEditorProgram
                 level.Changed += () =>
                 {
                     // At the bottom the send is off, and is gone once the dialog is.
-                    _session.RememberOnce($"send to {where}");
+                    _session.RememberOnce($"send to {where}", aside: true);
                     send.Db = level.Number <= Bottom ? -90 : level.Number;
                     _mixer.Changed(strip, routing: true);
                     UpdateTaskName();
@@ -1166,7 +1177,9 @@ public static class MusicEditorProgram
 
         private readonly List<KeyEvent> _computerKeys = new();
         private bool _computerKeyboard;
-        private int _octave = 4;
+        /// <summary>The note Z plays: the keyboard's centre note, middle C
+        /// until it is moved.</summary>
+        private int _centre = 60;
         private float _keyVelocity = 0.8f;
 
         /// <summary>A keyboard played from the computer's: while its dialog
@@ -1184,8 +1197,9 @@ public static class MusicEditorProgram
             var dialog = _app.OpenDialog();
             var keys = new CustomWidget(dialog, "Keyboard")
             {
-                KeyHelp = "Z to M and Q to P play, with the keys above each row its black keys. Left and Right move an octave, "
-                    + "Up and Down set the velocity. F9 records, Space plays, Escape closes.",
+                KeyHelp = "Z plays the centre note, and Z to M the white keys up from it where it is a C, with the keys above "
+                    + "the row its black keys; Q to P are the octave above. Left and Right move an octave, Up and Down set "
+                    + "the velocity. F9 records, Space plays, Escape closes.",
             };
             var sounding = new Dictionary<char, int>();
             void Release(char c)
@@ -1199,7 +1213,7 @@ public static class MusicEditorProgram
             {
                 keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Press, () =>
                 {
-                    var key = (_octave + 1) * 12 + semitone;
+                    var key = _centre + semitone;
                     if (key is < 0 or > 127 || sounding.ContainsKey(c))
                         return;
                     sounding[c] = key;
@@ -1208,10 +1222,15 @@ public static class MusicEditorProgram
                 });
                 keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Release, () => Release(c));
             }
+            int Fifths() => _session.Score.KeyAt(Math.Min(_session.Pos.Bar, Math.Max(0, _session.Score.Bars.Count - 1))).Fifths;
+            NoteSlider? centre = null;
             void Octave(int by)
             {
-                _octave = Math.Clamp(_octave + by, 0, 8);
-                _app.Announce($"Octave {_octave}");
+                if (_centre + by * 12 is var moved and >= NoteSlider.Lowest and <= NoteSlider.Highest)
+                    _centre = moved;
+                if (centre is not null)
+                    centre.Note = _centre;
+                _app.Announce(Words.PitchName(NoteSlider.Spelled(_centre, Fifths())));
             }
             void Velocity(int by)
             {
@@ -1226,6 +1245,9 @@ public static class MusicEditorProgram
             keys.BindKey(KeyCombo.Plain(Key.Space), KeyPhase.Press, () => TogglePlay(fromStart: false));
             // The instrument being played, and its effect, a Tab on.
             HoldTrees(dialog, StripRef.Part(_session.Track.Part));
+            // Then the note Z plays, as a slider that takes a note typed.
+            centre = new NoteSlider(dialog, "Centre note", _centre, Fifths);
+            centre.Changed += () => _centre = centre.Note;
             var close = new Button(dialog, "Close");
             close.Activated += () =>
             {
@@ -1245,7 +1267,7 @@ public static class MusicEditorProgram
         {
             var strip = Target();
             var setting = _mixer.Setting(strip);
-            _session.RememberOnce($"volume of {StripName(strip)}");
+            _session.RememberOnce($"volume of {StripName(strip)}", aside: true);
             setting.Db = Math.Clamp(Math.Round(setting.Db + by, 1), -90, 12);
             _mixer.Changed(strip);
             _app.Announce(Mixer.Db(setting.Db));
@@ -1262,7 +1284,7 @@ public static class MusicEditorProgram
                         System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var db)
                     || db > 12)
                     return "Type a level in dB, 12 at most; 0 is as it comes";
-                _session.RememberOnce($"volume of {StripName(strip)}");
+                _session.RememberOnce($"volume of {StripName(strip)}", aside: true);
                 setting.Db = Math.Max(db, -90);
                 _mixer.Changed(strip);
                 _app.Announce($"{StripName(strip)} {Mixer.Db(setting.Db)}");
@@ -1275,7 +1297,7 @@ public static class MusicEditorProgram
         {
             var strip = Target();
             var setting = _mixer.Setting(strip);
-            _session.RememberOnce($"pan of {StripName(strip)}");
+            _session.RememberOnce($"pan of {StripName(strip)}", aside: true);
             setting.Pan = by == 0 ? 0 : Math.Clamp(Math.Round(setting.Pan + by, 2), -1, 1);
             _mixer.Changed(strip);
             _app.Announce(Mixer.PanName(setting.Pan));
@@ -1286,7 +1308,7 @@ public static class MusicEditorProgram
         {
             var strip = Target();
             var setting = _mixer.Setting(strip);
-            _session.Remember(setting.Mute ? "unmute" : "mute");
+            _session.Remember(setting.Mute ? "unmute" : "mute", aside: true);
             setting.Mute = !setting.Mute;
             _mixer.Changed(strip);
             _app.Announce(setting.Mute ? "Muted" : "Unmuted");
@@ -1302,7 +1324,7 @@ public static class MusicEditorProgram
                 return;
             }
             var setting = _mixer.Setting(strip);
-            _session.Remember(setting.Solo ? "unsolo" : "solo");
+            _session.Remember(setting.Solo ? "unsolo" : "solo", aside: true);
             setting.Solo = !setting.Solo;
             _mixer.Changed(strip);
             _app.Announce(setting.Solo ? "Soloed" : "Unsoloed");
@@ -1320,9 +1342,9 @@ public static class MusicEditorProgram
             if (setting.Solo)
                 said.Add("soloed");
             if (strip.IsPart)
-                said.Add(setting.Instrument is null ? "saw" : "CalmSynth");
+                said.Add(Instruments.Names[Math.Clamp(_session.Score.Tracks.First(t => t.Part == strip.Id).Program, 0, 127)]);
             if (setting.Effect is not null)
-                said.Add("effect");
+                said.Add(setting.Bypass ? "effect bypassed" : "effect");
             if (!strip.IsMaster && setting.Output != -1)
                 said.Add(setting.Output == -2 ? "to nothing" : $"to {StripName(StripRef.Bus(setting.Output))}");
             foreach (var send in setting.Sends)
@@ -1349,37 +1371,46 @@ public static class MusicEditorProgram
             dialog.AnnounceOpened();
         }
 
+        /// <summary>Which instrument the track is: its name in the score
+        /// and in print. Every one of them plays the same patch for now,
+        /// a CalmSynth with a filtered saw, which is the track's own to
+        /// change in its tree.</summary>
         private void AskInstrument()
         {
-            var strip = Target();
-            if (!strip.IsPart)
+            var track = _session.Track;
+            var dialog = _app.OpenDialog();
+            var list = new FilterListBox(dialog, "Instrument", Instruments.Names);
+            var ok = new Button(dialog, "OK");
+            ok.Activated += () =>
             {
-                _app.Announce("Only a track has an instrument");
+                if (list.SelectedItem?.Value is { } name && Array.IndexOf(Instruments.Names, name) is var program and >= 0)
+                    Change("instrument", name, () =>
+                    {
+                        foreach (var other in _session.Score.Tracks.Where(t => t.Part == track.Part))
+                            other.Program = program;
+                    });
+                dialog.Close();
+            };
+            _app.SetPrimary(ok);
+            list.Focus();
+            dialog.AnnounceOpened();
+        }
+
+        /// <summary>Passes the strip's effect over, or stops passing it over.</summary>
+        private void ToggleBypass()
+        {
+            var strip = Target();
+            var setting = _mixer.Setting(strip);
+            if (setting.Effect is null)
+            {
+                _app.Announce($"{StripName(strip)} has no effect");
                 return;
             }
-            var setting = _mixer.Setting(strip);
-            Choose("Instrument", new[] { "Saw", "CalmSynth" }, setting.Instrument is null ? 0 : 1, chosen =>
-            {
-                if ((chosen == 1) == (setting.Instrument is not null))
-                    return;
-                void Set()
-                {
-                    _session.Remember("instrument");
-                    if (_mixer.SetPlugin(strip, effect: false, chosen == 1 ? Mixer.InstrumentId : null) is { } problem)
-                    {
-                        _session.Forget();
-                        _app.Announce(problem);
-                        return;
-                    }
-                    _app.Announce(chosen == 1 ? "CalmSynth" : "Saw");
-                    AfterMix();
-                }
-                // Going back to the saw drops the patch.
-                if (chosen == 0)
-                    _app.Confirm($"Take CalmSynth off {StripName(strip)}? Its patch goes with it.", Set);
-                else
-                    Set();
-            });
+            _session.Remember(setting.Bypass ? "effect on" : "bypass", aside: true);
+            setting.Bypass = !setting.Bypass;
+            _mixer.Changed(strip);
+            _app.Announce(setting.Bypass ? "Bypassed" : "Effect on");
+            UpdateTaskName();
         }
 
         private void ToggleEffect()
@@ -1388,7 +1419,7 @@ public static class MusicEditorProgram
             var setting = _mixer.Setting(strip);
             if (setting.Effect is null)
             {
-                _session.Remember("effect");
+                _session.Remember("effect", aside: true);
                 if (_mixer.SetPlugin(strip, effect: true, Mixer.EffectId) is { } problem)
                 {
                     _session.Forget();
@@ -1403,7 +1434,7 @@ public static class MusicEditorProgram
             }
             _app.Confirm($"Take the effect off {StripName(strip)}? Its patch goes with it.", () =>
             {
-                _session.Remember("remove effect");
+                _session.Remember("remove effect", aside: true);
                 _mixer.SetPlugin(strip, effect: true, null);
                 _app.Announce("Effect removed");
                 AfterMix();
@@ -1412,7 +1443,7 @@ public static class MusicEditorProgram
 
         private void NewBus()
         {
-            _session.Remember("new bus");
+            _session.Remember("new bus", aside: true);
             var bus = _mixer.AddBus($"Bus {_mixer.Mix.Buses.Count + 1}");
             _app.Announce(bus.Name);
             AfterMix();
@@ -1434,7 +1465,7 @@ public static class MusicEditorProgram
             Choose("Output", options, current, chosen =>
             {
                 var wanted = chosen == 0 ? -1 : chosen == options.Count - 1 ? -2 : buses[chosen - 1].Id;
-                _session.Remember("output");
+                _session.Remember("output", aside: true);
                 setting.Output = wanted;
                 _mixer.Changed(strip, routing: true);
                 // The engine refuses what would have a strip hear itself.
@@ -1490,7 +1521,7 @@ public static class MusicEditorProgram
                 }
                 var bus = buses[Math.Max(0, to.SelectedIndex)];
                 var input = Math.Max(0, port.SelectedIndex);
-                _session.Remember("send");
+                _session.Remember("send", aside: true);
                 setting.Sends.RemoveAll(s => s.Bus == bus.Id && s.Port == input);
                 var db = off ? -90 : Math.Max(-90, double.Parse(text, System.Globalization.CultureInfo.InvariantCulture));
                 if (db > -90)
@@ -1591,8 +1622,8 @@ public static class MusicEditorProgram
                 "Another voice of this track's instrument, on the same staff: for notes of different lengths at once");
             Add("Rename Track", "Tracks", KeyCombo.Plain(Key.F(2)), RenameTrack);
             Add("Delete Track", "Tracks", null, DeleteTrack);
-            Add("Instrument", "Mixer", KeyCombo.WithCtrl(Key.Char('i')), AskInstrument,
-                "What this track plays with: the saw, or CalmSynth");
+            Add("Instrument", "Tracks", KeyCombo.WithCtrl(Key.Char('i')), AskInstrument,
+                "Which instrument this track is");
             Add("Effect", "Mixer", KeyCombo.CtrlShift(Key.Char('e')), ToggleEffect,
                 "Puts a CalmSynth effect on this track, bus, or the master, or takes it off");
             Add("Volume Up", "Mixer", KeyCombo.WithAlt(Key.Char('=')), () => Fader(1));
@@ -1601,8 +1632,10 @@ public static class MusicEditorProgram
             Add("Pan Left", "Mixer", KeyCombo.WithAlt(Key.Char(',')), () => Pan(-0.1));
             Add("Pan Right", "Mixer", KeyCombo.WithAlt(Key.Char('.')), () => Pan(0.1));
             Add("Pan Centre", "Mixer", null, () => Pan(0));
-            Add("Mute", "Mixer", KeyCombo.WithAlt(Key.Char('m')), ToggleMute);
-            Add("Solo", "Mixer", KeyCombo.WithAlt(Key.Char('s')), ToggleSolo);
+            Add("Mute", "Mixer", KeyCombo.Plain(Key.F(5)), ToggleMute);
+            Add("Solo", "Mixer", KeyCombo.Plain(Key.F(6)), ToggleSolo);
+            Add("Bypass Effect", "Mixer", KeyCombo.Plain(Key.F(7)), ToggleBypass,
+                "Passes this strip's effect over, or stops passing it over");
             Add("Mixer Status", "Mixer", KeyCombo.WithAlt(Key.Char('i')), SayStrip, "Says what this strip is set to");
             Add("Mixer", "Mixer", KeyCombo.WithAlt(Key.Char('p')), OpenMixer,
                 "This strip's level, pan, mute, solo and sends, as sliders");

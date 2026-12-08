@@ -350,7 +350,9 @@ copy of the mix beside its copy of the score (`Session.Keep`,
 `Mix.Clone`) and puts it back with it (`Session.PutBack`,
 `Mixer.Restore`), so every command of the mixer is a step of
 Control+Z like any other. A fader or pan moved several steps running
-is one step (`Session.RememberOnce`). A copy shares its plugins with
+is one step (`Session.RememberOnce`). A step that changed only the
+mix says what it undid and reads nothing again, the cursor being on
+what it was on (`Session.LastAside`). A copy shares its plugins with
 the mix and does not copy them: a `PluginSetting` is one plugin as it
 was once put on a strip, with its state as last read. Taking a plugin
 off, by a command or by an undo, reads its state first, so the step
@@ -362,9 +364,24 @@ with its plugins' states read from them as it went, and gets them
 back with its strip if it returns. `Mixer.Reconcile` makes the
 engine's strips match after every change.
 
-A track plays the engine's saw until Instrument gives it CalmSynth;
-Effect puts CalmSynth's effect on a track, a bus, or the master. A
-plugin's state is read when the file is saved. A plugin telling the
+Every track's instrument is a CalmSynth. It starts with the patch
+built into the program, `MusicEditor\saw.calmsynth` (a saw through a
+low pass that opens with each note and with how hard it is struck;
+made and changed with CalmSynth's command line), wrapped as a
+plugin's saved state (`Mixer.DefaultState`). The Instrument command
+is which instrument the track is, its name in the score and in print,
+from the General MIDI list; every one of them plays that patch for
+now, and the patch is the track's own to change in its tree. An
+instrument nobody has changed is not written down: `StripSetting.
+Instrument` is null, the file keeps nothing of it, and a plain
+MusicXML file loses nothing by it. It is written down the first time
+its state is read and its patch is no longer the one it started with
+(`Mixer.Capture`, comparing patches with their names taken out
+against what the first untouched one saved as), and is then kept as
+any plugin is. Where CalmSynth cannot be loaded a track plays the
+engine's own saw, and why is said once. Effect puts CalmSynth's
+effect on a track, a bus, or the master, and Bypass Effect passes it
+over. A plugin's state is read when the file is saved. A plugin telling the
 host its state changed, as when its patch is edited, makes the
 document unsaved.
 
@@ -383,9 +400,9 @@ to its command line's `--live`. The controller is made only where the
 engine is CalmDAW; the tests' recording engine has none.
 
 The patch tree of the strip's instrument, and after it its effect's,
-are widgets in the window after the track list, a Tab on, each named
-for its track ("Piano", "Piano effect") and there once its instance
-has connected. They are those of the strip last chosen from the
+are widgets in the window after the track list, a Tab on, named
+"Instrument" and "Effect" whatever their patches are called, and
+there once their instances have connected. They are those of the strip last chosen from the
 timeline or the track list, so going into a tree does not change
 whose it is (`PlaceTrees`, from the ticker). Every command of the
 controller is the tree's own, and answers there ahead of the
@@ -404,13 +421,13 @@ track's:
 - Volume Up and Down (Alt+Equals, Alt+Dash) a dB at a time, and
   Volume, typed; Pan Left and Right (Alt+Comma, Alt+Period) a tenth
   at a time, and Pan Centre. Alt with the arrows is the framework's.
-- Mute (Alt+M) and Solo (Alt+S): a solo silences the other tracks,
-  not the buses or the master.
+- Mute (F5) and Solo (F6): a solo silences the other tracks, not the
+  buses or the master. Bypass Effect (F7).
 - Mixer Status (Alt+I) says everything the strip is set to.
 - Mixer (Alt+P, as OSARA has a track's parameters) is the strip as a
   dialog of sliders: level, pan, mute, solo, and each send's level.
   A level at the bottom of its slider, minus 60, is off.
-- Instrument (Control+I), Effect (Control+Shift+E).
+- Effect (Control+Shift+E) puts a strip's effect on or takes it off.
 - New Bus (Control+Shift+B); Rename Track and Delete Track act on a
   bus chosen in the list.
 - Send: to a bus, to its main input or one of its three sidechains,
@@ -448,11 +465,17 @@ Keyboard Mode (F8) turns between two uses of it:
   the keys join one chord (`TimelineView.EnterKey`).
 
 Keyboard (Alt+B, as REAPER's virtual keyboard) is a keyboard played
-from the computer's, for as long as its dialog is open: Z to M are the
+from the computer's, for as long as its dialog is open: Z plays the
+centre note, middle C until it is moved, and from a C, Z to M are the
 white keys of an octave with S, D, G, H, J its black keys, and Q to P
 with the digits the octave above, each sounding for as long as it is
 held. Left and Right move it an octave and Up and Down set how hard it
-strikes. Its keys are stamped by the program as they are pressed, so
+strikes. Its dialog is the keyboard, the track's Instrument tree and
+its Effect's, the centre note, and Close. The centre note is a
+`NoteSlider`: the arrows move it a semitone, the page keys an octave,
+and a letter takes it to the nearest note of that name, with Shift
+its sharp, or its flat where the key signature is of flats; it is
+read as a note is. Its keys are stamped by the program as they are pressed, so
 they are as steady as the app's thread, and are recorded as a MIDI
 keyboard's are: Record works with it and no MIDI keyboard. It does not
 type notes; the letters do that in the timeline.

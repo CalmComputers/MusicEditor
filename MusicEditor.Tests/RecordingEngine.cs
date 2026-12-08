@@ -113,6 +113,7 @@ public sealed class RecordingEngine : IEngine
     public void SetGain(int strip, float gain) => Asked.Add($"gain {strip} {gain:0.###}");
     public void SetPan(int strip, float pan) => Asked.Add($"pan {strip} {pan:0.##}");
     public void SetMute(int strip, bool mute) => Asked.Add($"mute {strip} {mute}");
+    public void SetBypass(int strip, bool bypass) => Asked.Add($"bypass {strip} {bypass}");
 
     public string? SetOutput(int strip, int to)
     {

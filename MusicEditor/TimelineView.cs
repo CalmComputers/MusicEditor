@@ -1167,8 +1167,17 @@ public sealed class TimelineView : Widget, ICommandOwner
         Leave();
         _reference = null;
         Name = Track.Name;
-        Announce($"{(undo ? "Undid" : "Redid")} {what}");
-        Refresh(landing: true, force: true);
+        if (_session.LastAside)
+        {
+            // Only the mix changed: what is under the cursor is as it was.
+            Refresh();
+            Say($"{(undo ? "Undid" : "Redid")} {what}");
+        }
+        else
+        {
+            Announce($"{(undo ? "Undid" : "Redid")} {what}");
+            Refresh(landing: true, force: true);
+        }
         Edited();
     }
 

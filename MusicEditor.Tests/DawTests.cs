@@ -77,12 +77,12 @@ public sealed class DawTests : IDisposable
         Assert.Contains($"gain {strip} 0.794", _engine.Asked);
         ui.Press("alt+,");
         ui.Expect("10% left");
-        ui.Press("alt+m");
+        ui.Press("f5");
         ui.Expect("Muted");
         Assert.Contains($"mute {strip} True", _engine.Asked);
         ui.Press("alt+i");
-        ui.Expect("Track 1: minus 2 dB, 10% left, muted, saw");
-        ui.Press("alt+m");
+        ui.Expect("Track 1: minus 2 dB, 10% left, muted, Acoustic Grand Piano");
+        ui.Press("f5");
         ui.Expect("Unmuted");
         // The mix is something to save.
         Assert.StartsWith("*", ui.Host.Apps.Last().Name);
@@ -96,29 +96,64 @@ public sealed class DawTests : IDisposable
         ui.Wait(10);
         var strips = _engine.Strips.Keys.OrderBy(k => k).ToList();
         _engine.Asked.Clear();
-        ui.Press("alt+s");
+        ui.Press("f6");
         ui.Expect("Soloed");
         Assert.Contains($"mute {strips[0]} True", _engine.Asked);
         Assert.Contains($"mute {strips[1]} False", _engine.Asked);
     }
 
     [Fact]
-    public void ATrackPlaysTheSawUntilItIsGivenCalmSynth()
+    public void EveryTrackIsACalmSynthAndItsInstrumentIsItsName()
     {
         using var ui = Start();
         var strip = _engine.Strips.Keys.Single();
+        // A new track has the instrument every track starts with: a CalmSynth, with the patch built in.
+        Assert.Equal((Mixer.InstrumentId, Mixer.DefaultState), _engine.Plugins[(strip, false)]);
+        // Which instrument it is is its name, in the score and in print.
         ui.Press("ctrl+i");
-        ui.Expect("Instrument list Saw");
-        ui.Press("down");
-        ui.Expect("CalmSynth");
+        ui.Expect("Instrument list Acoustic Grand Piano 1 of 128 no filter");
+        ui.Type("violin");
         ui.Press("enter");
-        ui.Expect("CalmSynth");
-        Assert.Equal(Mixer.InstrumentId, _engine.Plugins[(strip, false)].Id);
+        ui.Expect("Violin");
+        Assert.Contains("<instrument-name>Violin</instrument-name>", MusicXml.Write(Score.New() is var score
+            && (score.Tracks[0].Program = 40) == 40 ? score : score));
+        ui.Press("f7");
+        ui.Expect("Track 1 has no effect");
         ui.Press("ctrl+shift+e");
         ui.Expect("Effect on Track 1");
         Assert.Equal(Mixer.EffectId, _engine.Plugins[(strip, true)].Id);
+        ui.Press("f7");
+        ui.Expect("Bypassed");
+        Assert.Contains($"bypass {strip} True", _engine.Asked);
         ui.Press("alt+i");
-        ui.Expect("Track 1: 0 dB, centre, CalmSynth, effect");
+        ui.Expect("Track 1: 0 dB, centre, Violin, effect bypassed");
+        ui.Press("f7");
+        ui.Expect("Effect on");
+        Assert.Equal($"bypass {strip} False", _engine.Asked.Last(a => a.StartsWith("bypass")));
+    }
+
+    [Fact]
+    public void AnInstrumentIsKeptOnlyOnceItsPatchIsChanged()
+    {
+        var path = Path.Combine(_folder, "plain.musicxml");
+        File.WriteAllText(path, MusicXml.Write(Score.New()));
+        using var ui = Start(path);
+        var strip = _engine.Strips.Keys.Single();
+        // Untouched, the instrument is no reason for a compressed file.
+        ui.Press("c");
+        ui.Press("ctrl+s");
+        ui.Expect("Saved plain.musicxml");
+        // Its patch changed, it is.
+        var changed = Mixer.DefaultState.ToArray();
+        changed[^3] ^= 1;
+        _engine.Plugins[(strip, false)] = (Mixer.InstrumentId, changed);
+        ui.Press("d");
+        ui.Press("ctrl+s");
+        ui.Expect("Saved plain.musicxml without its mix: a plain MusicXML file holds only the score. Save As an m x l file to keep both.");
+        // And a step of undo from before then still means that instrument.
+        ui.Press("ctrl+z");
+        ui.Wait(10);
+        Assert.Equal(changed, _engine.Plugins[(strip, false)].State);
     }
 
     [Fact]
@@ -190,7 +225,7 @@ public sealed class DawTests : IDisposable
         Assert.Contains($"gain {track} 0.708", _engine.Asked);
         Assert.Contains($"send {track} {bus} 0 0.251", _engine.Asked);
         ui.Press("alt+i");
-        ui.Expect("Track 1: minus 3 dB, 50% right, CalmSynth, sends to Room at minus 12 dB");
+        ui.Expect("Track 1: minus 3 dB, 50% right, Acoustic Grand Piano, sends to Room at minus 12 dB");
         // Saved, it is the same again, the states read from the plugins.
         ui.Press("alt+=");
         ui.Press("ctrl+s");
@@ -351,7 +386,7 @@ public sealed class DawTests : IDisposable
         ui.Press("escape");
         ui.Expect("Track 1 timeline bar 1, empty, 4 beats");
         ui.Press("alt+i");
-        ui.Expect("Track 1: minus 1 dB, 5% right, muted, saw");
+        ui.Expect("Track 1: minus 1 dB, 5% right, muted, Acoustic Grand Piano");
     }
 
     [Fact]
@@ -369,9 +404,29 @@ public sealed class DawTests : IDisposable
         ui.Up(KeyCombo.Plain(Key.Char('q')));
         Assert.Equal(new[] { 60, 72 }, _engine.TakeNotesOn());
         ui.Press("right");
-        ui.Expect("Octave 5");
+        ui.Expect("C 5");
         ui.Press("left");
-        ui.Expect("Octave 4");
+        ui.Expect("C 4");
+        // The centre note, the note Z plays, is a slider a Tab on, which takes a note typed.
+        ui.Press("tab");
+        ui.Expect("Centre note slider C 4");
+        ui.Press("up");
+        ui.Expect("C sharp 4");
+        ui.Press("e");
+        ui.Expect("E 4");
+        ui.Press("shift+f");
+        ui.Expect("F sharp 4");
+        ui.Press("pagedown");
+        ui.Expect("F sharp 3");
+        ui.Press("c");
+        ui.Expect("C 4");
+        ui.Press("d");
+        ui.Expect("D 4");
+        ui.Press("shift+tab");
+        ui.Down(KeyCombo.Plain(Key.Char('z')));
+        ui.Up(KeyCombo.Plain(Key.Char('z')));
+        Assert.Equal(new[] { 62 }, _engine.TakeNotesOn());
+        Keys(ui, "tab", "c", "shift+tab");
         ui.Press("down");
         ui.Expect("Velocity 70%");
         // With no MIDI keyboard it is what Record writes down.
@@ -454,20 +509,21 @@ public sealed class DawTests : IDisposable
         using var ui = Start();
         var strip = _engine.Strips.Keys.Single();
         ui.Press("c");
-        // Three steps of the fader are one thing to undo.
+        // Three steps of the fader are one thing to undo, and nothing under
+        // the cursor is read again for a step that changed only the mix.
         Keys(ui, "alt+-", "alt+-", "alt+-");
-        ui.Press("alt+m");
+        ui.Press("f5");
         ui.Press("ctrl+z");
-        ui.Expect("Undid mute", "bar 1, empty, 3 beats");
+        ui.Expect("Undid mute");
         ui.Press("ctrl+z");
-        ui.Expect("Undid volume of Track 1", "bar 1, empty, 3 beats");
+        ui.Expect("Undid volume of Track 1");
         Assert.Equal($"gain {strip} 1", _engine.Asked.Last(a => a.StartsWith("gain")));
         ui.Press("alt+i");
-        ui.Expect("Track 1: 0 dB, centre, saw");
+        ui.Expect("Track 1: 0 dB, centre, Acoustic Grand Piano");
         ui.Press("ctrl+y");
-        ui.Expect("Redid volume of Track 1", "bar 1, empty, 3 beats");
+        ui.Expect("Redid volume of Track 1");
         ui.Press("alt+i");
-        ui.Expect("Track 1: minus 3 dB, centre, saw");
+        ui.Expect("Track 1: minus 3 dB, centre, Acoustic Grand Piano");
         // The note typed before any of it is still a step further back.
         Keys(ui, "ctrl+z");
         ui.Press("ctrl+z");
@@ -475,27 +531,27 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
-    public void ABusAndAnInstrumentComeBackWithUndo()
+    public void ABusAndAnEffectComeBackWithUndo()
     {
         using var ui = Start();
         var strip = _engine.Strips.Keys.Single();
-        Keys(ui, "ctrl+i", "down", "enter");
-        // The patch as it is when the instrument is taken off.
-        _engine.Plugins[(strip, false)] = (Mixer.InstrumentId, new byte[] { 4, 5, 6 });
+        ui.Press("ctrl+shift+e");
+        // The patch as it is when the effect is taken off.
+        _engine.Plugins[(strip, true)] = (Mixer.EffectId, new byte[] { 4, 5, 6 });
         ui.Press("ctrl+shift+b");
         ui.Expect("Bus 1");
         Assert.Equal(2, _engine.Strips.Count);
         ui.Press("ctrl+z");
-        ui.Expect("Undid new bus", "bar 1, empty, 4 beats");
+        ui.Expect("Undid new bus");
         ui.Wait(10);
         Assert.Single(_engine.Strips);
         ui.Press("ctrl+z");
-        ui.Expect("Undid instrument", "bar 1, empty, 4 beats");
-        Assert.False(_engine.Plugins.ContainsKey((strip, false)));
-        // Redone, the instrument is made again from its patch as it was.
+        ui.Expect("Undid effect");
+        Assert.False(_engine.Plugins.ContainsKey((strip, true)));
+        // Redone, the effect is made again from its patch as it was.
         ui.Press("ctrl+y");
-        ui.Expect("Redid instrument", "bar 1, empty, 4 beats");
-        Assert.Equal(new byte[] { 4, 5, 6 }, _engine.Plugins[(strip, false)].State);
+        ui.Expect("Redid effect");
+        Assert.Equal(new byte[] { 4, 5, 6 }, _engine.Plugins[(strip, true)].State);
         ui.Press("ctrl+y");
         ui.Wait(10);
         Assert.Equal(2, _engine.Strips.Count);
@@ -623,15 +679,12 @@ public sealed class DawTests : IDisposable
                 ui.Wait(25);
             }
         }
-        Keys(ui, "ctrl+i", "down");
-        ui.Press("enter");
-        ui.Expect("CalmSynth");
         LetItConnect();
-        // Past the track list is the instrument's patch, named for its track.
+        // Past the track list is the instrument's patch.
         ui.Press("tab");
         ui.Expect("Tracks list Track 1");
         ui.Press("tab");
-        Assert.StartsWith("Track 1 tree view ", ui.Spoken().Single());
+        Assert.StartsWith("Instrument tree view ", ui.Spoken().Single());
         ui.Press("down");
         var line = ui.Spoken().Single();
         ui.Press("tab");
@@ -640,19 +693,50 @@ public sealed class DawTests : IDisposable
         ui.Press("alt+p");
         ui.Expect("Track 1 Volume slider 0 dB");
         Keys(ui, "tab", "tab", "tab", "tab");
-        ui.Expect($"Track 1 tree view {line}");
+        ui.Expect($"Instrument tree view {line}");
         ui.Press("tab");
         ui.Expect("Close button");
         // And it is back in the window once the dialog has gone.
         ui.Press("escape");
         ui.Wait(10);
         Keys(ui, "tab", "tab");
-        ui.Expect($"Track 1 tree view {line}");
+        ui.Expect($"Instrument tree view {line}");
         // An effect is a second tree after it.
         ui.Press("ctrl+shift+e");
         ui.Expect("Effect on Track 1");
         LetItConnect();
         ui.Press("tab");
-        Assert.StartsWith("Track 1 effect tree view ", ui.Spoken().Single());
+        Assert.StartsWith("Effect tree view ", ui.Spoken().Single());
+    }
+
+    /// <summary>The instrument every track starts with, in the real
+    /// plugin: the patch built in loads, plays the score to a file, and
+    /// counts as untouched. Passes having done nothing where the
+    /// library or the plugin has not been built.</summary>
+    [Fact]
+    public void TheInstrumentEveryTrackStartsWithPlaysInCalmSynth()
+    {
+        var plugin = Path.Combine(AppContext.BaseDirectory, "clap", "CalmSynth.clap");
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "calmdaw.dll")) || !File.Exists(plugin))
+            return;
+        var score = Score.New();
+        score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 2), new[] { new Pitch(0, 0, 4), new Pitch(4, 0, 4) });
+        using var engine = new CalmDawEngine(48000.0);
+        var mixer = new Mixer(engine, () => plugin);
+        mixer.Reconcile(score);
+        Assert.Empty(mixer.Problems);
+        var playback = new Playback(engine, () => 0);
+        playback.Sync(score, mixer.StripOfPart);
+        var path = Path.Combine(_folder, "saw.wav");
+        Assert.Null(engine.Bounce(path, 0, playback.Performance.Length, 1));
+        var bytes = File.ReadAllBytes(path);
+        var samples = new float[(bytes.Length - 44) / 4];
+        Buffer.BlockCopy(bytes, 44, samples, 0, samples.Length * 4);
+        // Two notes of the saw patch: well above silence, well under full scale.
+        Assert.InRange(samples.Take(48_000 * 2).Max(Math.Abs), 0.03f, 0.9f);
+        Assert.True(samples.Skip(samples.Length - 9_600).Max(Math.Abs) < 0.01f, "died away by the end");
+        // Nobody has changed its patch, so there is nothing of it to keep.
+        Assert.False(mixer.HasSomethingToKeep(score));
+        Assert.Empty(mixer.Save(score));
     }
 }

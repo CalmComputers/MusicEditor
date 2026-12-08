@@ -28,6 +28,9 @@ public interface IEngine : IDisposable
     void SetPan(int strip, float pan);
     void SetMute(int strip, bool mute);
 
+    /// <summary>Whether a strip's effect is passed over.</summary>
+    void SetBypass(int strip, bool bypass);
+
     /// <summary>Where a strip's output goes: a strip, or -1 for nowhere
     /// but its sends. Null, or why not.</summary>
     string? SetOutput(int strip, int to);
@@ -133,6 +136,7 @@ public sealed unsafe class CalmDawEngine : IEngine
     [DllImport(Lib)] private static extern int calmdaw_strip_gain(IntPtr daw, int strip, float gain);
     [DllImport(Lib)] private static extern int calmdaw_strip_pan(IntPtr daw, int strip, float pan);
     [DllImport(Lib)] private static extern int calmdaw_strip_mute(IntPtr daw, int strip, int mute);
+    [DllImport(Lib)] private static extern int calmdaw_strip_bypass(IntPtr daw, int strip, int bypass);
     [DllImport(Lib)] private static extern int calmdaw_set_live(IntPtr daw, int strip);
     [DllImport(Lib)] private static extern void calmdaw_set_quick_monitoring(IntPtr daw, int on);
     [DllImport(Lib)] private static extern int calmdaw_plugin_load(IntPtr daw, int strip, int slot, byte* path, byte* id, byte* state, nuint length);
@@ -231,6 +235,8 @@ public sealed unsafe class CalmDawEngine : IEngine
     public void SetPan(int strip, float pan) => calmdaw_strip_pan(_daw, strip, pan);
 
     public void SetMute(int strip, bool mute) => calmdaw_strip_mute(_daw, strip, mute ? 1 : 0);
+
+    public void SetBypass(int strip, bool bypass) => calmdaw_strip_bypass(_daw, strip, bypass ? 1 : 0);
 
     public string? SetOutput(int strip, int to) => Done(calmdaw_strip_output(_daw, strip, to));
 
@@ -379,6 +385,7 @@ public sealed class SilentEngine : IEngine
     public void SetGain(int strip, float gain) { }
     public void SetPan(int strip, float pan) { }
     public void SetMute(int strip, bool mute) { }
+    public void SetBypass(int strip, bool bypass) { }
     public string? SetOutput(int strip, int to) => null;
     public string? SetSend(int strip, int to, int port, float gain) => null;
     public void SetLive(int strip) { }
