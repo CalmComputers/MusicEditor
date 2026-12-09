@@ -279,10 +279,12 @@ Key command for each of the fifteen signatures (the
 major and minor that share one are one command, said as the pair:
 `KeySig.Paired`; a file that states a mode keeps it), Time commands
 for the common signatures and Time Signature for any, Tempo, and a
-Clef command for each clef. A dialog that is left with something done says
-what was done and no more: the timeline it goes back to is not read
-again (`SruiApp.Quiet`), and Project Settings says only what it
-changed, nothing where that is nothing. Key, time, and tempo go on the measure
+Clef command for each clef. A dialog left with its work done says nothing
+of it (`FromDialog`, `Tell`): the user typed it, nothing went wrong,
+and where they go back to is read as any landing is. What is wrong
+is said, and leaves the dialog open. The same command from a key,
+with no dialog, says its outcome. Project Settings with nothing
+changed is no step of undo. Key, time, and tempo go on the measure
 the cursor is in; a time signature that would cut notes off is
 refused.
 
@@ -530,7 +532,11 @@ held. Left and Right move it an octave and Up and Down set how hard it
 strikes; Control with the right and left brackets are the
 instrument's next and previous patch, passed on to CalmSynth
 (`EmbeddedController.StepPatch`). Its dialog is the keyboard, the centre note, the track's
-Instrument tree and its Effect's, and Close. The centre note is a
+Instrument tree and its Effect's, and Close. Closed, it leaves the
+user on the timeline wherever it was opened from; the Mixer dialog
+goes back to where it was opened, but for a patch tree, which is not
+in the window again until the next tick, and then to the timeline
+(`LandOffTrees`). The centre note is a
 `NoteSlider`: the arrows move it a semitone, the page keys an octave,
 and a letter takes it to the nearest note of that name, with Shift
 its sharp, or its flat where the key signature is of flats; it is

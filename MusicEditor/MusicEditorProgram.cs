@@ -456,6 +456,23 @@ public static class MusicEditorProgram
             _treesIn = null;
         }
 
+        /// <summary>A dialog that held the patch trees has closed. Opened
+        /// from a tree, focus would go back to a tree that is only put
+        /// in the window again on the next tick, and nothing would be
+        /// read: it goes to the timeline, or on a bus, where there is
+        /// none, to the track list. The keyboard always leaves the
+        /// user on the timeline, where what was played is written.</summary>
+        private void LandOffTrees(bool always)
+        {
+            var on = _app.FocusedWidget;
+            if (!always && (on == _timeline || on == _tracks))
+                return;
+            if (_timeline.Hidden)
+                _tracks.Focus();
+            else
+                _timeline.Focus();
+        }
+
         private void OpenKeyboard()
         {
             if (!_keyboardOpen)
@@ -943,7 +960,9 @@ public static class MusicEditorProgram
             var ok = new Button(dialog, "OK");
             ok.Activated += () =>
             {
-                if (take(box.Text.Trim()) is { } problem)
+                string? problem = null;
+                FromDialog(() => problem = take(box.Text.Trim()));
+                if (problem is not null)
                 {
                     _app.Announce(problem);
                     return;
@@ -990,7 +1009,6 @@ public static class MusicEditorProgram
                 return "Type a length as a fraction of a whole note, like 1/8";
             if (_timeline.SetGrid(new Fraction(top, bottom)) is { } problem)
                 return problem;
-            _app.Announce(_timeline.GridName);
             return null;
         });
 
@@ -1044,7 +1062,7 @@ public static class MusicEditorProgram
                     changed.Add(keys[fifths + 7]);
                 if (changed.Count == 0)
                     return;
-                Change("project settings", string.Join(", ", changed), () =>
+                FromDialog(() => Change("project settings", string.Join(", ", changed), () =>
                 {
                     var first = _session.Score.Bars[0];
                     first.Tempo = bpm;
@@ -1053,7 +1071,7 @@ public static class MusicEditorProgram
                         first.Key = new KeySig(fifths, false, Paired: true);
                     if (_session.Pos.Bar == 0 && _session.Pos.Offset >= signature.Length)
                         _session.Pos = new Pos(0, Fraction.Zero);
-                });
+                }));
             };
             cancel.Activated += dialog.Close;
             _app.SetPrimary(ok);
@@ -1104,11 +1122,44 @@ public static class MusicEditorProgram
         {
             _session.Remember(what);
             change();
-            _app.Announce(said);
             SyncTracks();
+            if (_fromDialog)
+            {
+                // Where the dialog goes back to is read, and is the whole of it.
+                _timeline.Landing();
+                UpdateTaskName();
+                return;
+            }
+            _app.Announce(said);
             _timeline.Reset();
             _app.Quiet();
             UpdateTaskName();
+        }
+
+        /// <summary>A dialog's OK is being taken. What it did is not said:
+        /// the user typed it, nothing went wrong, and they are going back
+        /// to where they were, which is read as any landing is. What is
+        /// wrong is still said.</summary>
+        private bool _fromDialog;
+
+        /// <summary>Says how a command came out, unless a dialog asked.</summary>
+        private void Tell(string outcome)
+        {
+            if (!_fromDialog)
+                _app.Announce(outcome);
+        }
+
+        private void FromDialog(Action take)
+        {
+            _fromDialog = true;
+            try
+            {
+                take();
+            }
+            finally
+            {
+                _fromDialog = false;
+            }
         }
 
         private int EventBar()
@@ -1229,7 +1280,6 @@ public static class MusicEditorProgram
                     // The bus as the mix has it now: a step of undo may have put another in its place.
                     _mixer.Mix.Buses.First(b => b.Id == strip.Id).Name = text;
                     _mixer.Touch();
-                    _app.Announce(text);
                     AfterMix();
                     return null;
                 });
@@ -1303,7 +1353,8 @@ public static class MusicEditorProgram
             _mixer.Reconcile(_session.Score);
             _playback.Sync(_session.Score, _mixer.StripOfPart);
             SyncTracks();
-            _app.Quiet();
+            if (!_fromDialog)
+                _app.Quiet();
             UpdateTaskName();
         }
 
@@ -1476,6 +1527,7 @@ public static class MusicEditorProgram
                 _mixerShows = null;
                 ReleaseTrees();
                 dialog.Close();
+                LandOffTrees(always: false);
             };
             _app.SetPrimary(close);
             _app.SetCancel(close);
@@ -1586,6 +1638,7 @@ public static class MusicEditorProgram
                 _computerKeyboard = false;
                 ReleaseTrees();
                 dialog.Close();
+                LandOffTrees(always: true);
             };
             _app.SetCancel(close);
             _computerKeyboard = true;
@@ -1617,7 +1670,6 @@ public static class MusicEditorProgram
                 _session.RememberOnce($"volume of {StripName(strip)}", aside: true);
                 setting.Db = Math.Max(db, -90);
                 _mixer.Changed(strip);
-                _app.Announce($"{StripName(strip)} {Mixer.Db(setting.Db)}");
                 UpdateTaskName();
                 return null;
             });
@@ -1714,11 +1766,11 @@ public static class MusicEditorProgram
             ok.Activated += () =>
             {
                 if (list.SelectedItem?.Value is { } name && Array.IndexOf(Instruments.Names, name) is var program and >= 0)
-                    Change("instrument", name, () =>
+                    FromDialog(() => Change("instrument", name, () =>
                     {
                         foreach (var other in _session.Score.Tracks.Where(t => t.Part == track.Part))
                             other.Program = program;
-                    });
+                    }));
                 dialog.Close();
             };
             _app.SetPrimary(ok);
@@ -1799,9 +1851,9 @@ public static class MusicEditorProgram
                 setting.Output = wanted;
                 _mixer.Changed(strip, routing: true);
                 // The engine refuses what would have a strip hear itself.
-                _app.Announce(setting.Output == wanted ? $"{StripName(strip)} to {options[chosen]}" : "A strip cannot hear itself");
-                // The outcome is what is heard: where focus goes back to is not read again.
-                _app.Quiet();
+                // Done, nothing is said. The engine refuses what would have a strip hear itself.
+                if (setting.Output != wanted)
+                    _app.Announce("A strip cannot hear itself");
                 UpdateTaskName();
             });
         }
@@ -1860,9 +1912,6 @@ public static class MusicEditorProgram
                     setting.Sends.Add(new SendSetting { Bus = bus.Id, Port = input, Db = db });
                 _mixer.Changed(strip, routing: true);
                 dialog.Close();
-                var where = $"{bus.Name}{(input > 0 ? " " + Mixer.PortNames[input] : "")}";
-                _app.Announce(db > -90 ? $"{StripName(strip)} sends to {where} at {Mixer.Db(db)}" : $"No send to {where}");
-                _app.Quiet();
                 UpdateTaskName();
             };
             _app.SetPrimary(ok);

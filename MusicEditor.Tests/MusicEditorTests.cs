@@ -290,12 +290,12 @@ public sealed class MusicEditorTests
         ui.Expect("edit selected 1/4");
         ui.Type("1 12");
         ui.Press("enter");
-        ui.Expect("eighth triplet", "timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats");
         ui.Press("backspace");
         ui.Expect("edit selected 1/12");
         ui.Type("3/16");
         ui.Press("enter");
-        ui.Expect("dotted eighth", "timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats");
         ui.Press("backspace");
         ui.Type("1/9");
         ui.Press("enter");

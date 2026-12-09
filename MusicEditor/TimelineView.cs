@@ -311,6 +311,16 @@ public sealed class TimelineView : Widget, ICommandOwner
         Refresh(landing: true, force: true);
     }
 
+    /// <summary>The score changed from a dialog the timeline is about
+    /// to be come back to: what is at the cursor is made afresh, to be
+    /// read as the landing, with nothing forced into it.</summary>
+    public void Landing()
+    {
+        Leave();
+        _reference = null;
+        Refresh(landing: true);
+    }
+
     /// <summary>The score changed under the cursor from outside the
     /// timeline (a key signature, an undo of the program's).</summary>
     public void Reread()
@@ -1656,7 +1666,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             if (velocity > 0)
                 note.Velocity = Math.Clamp((note.Velocity > 0 ? note.Velocity : 80) + Chance.Next(-velocity, velocity + 1), 1, 127);
         }
-        Say($"Humanized {notes.Count} {(notes.Count == 1 ? "note" : "notes")}");
+        // Asked for in a dialog, which the timeline is read after: nothing more is said.
+        Refresh();
         Edited();
     }
 
