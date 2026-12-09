@@ -927,8 +927,23 @@ public static class MusicEditorProgram
             if (held.Count == 0)
                 return;
             var score = _session.Score;
-            var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration,
-                _mixer.Mono(_session.Track.Part));
+            var mono = _mixer.Mono(_session.Track.Part);
+            // MUSICEDITOR_TAKES names a folder that every take is kept in as
+            // it was played, to be gone through again when one comes out wrong.
+            if (Environment.GetEnvironmentVariable("MUSICEDITOR_TAKES") is { Length: > 0 } folder)
+            {
+                try
+                {
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllText(Path.Combine(folder, $"take-{DateTime.Now:yyyyMMdd-HHmmss-fff}.json"),
+                        Recorder.Capture(held, score, _timeline.CurrentDuration, mono, _session.Scope is null ? 1 : SectionLoops));
+                }
+                catch (Exception)
+                {
+                    // Keeping it is a help and never the take's business: the take is written all the same.
+                }
+            }
+            var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration, mono);
             var outcome = Recorder.Write(score, _session.Track, written);
             _recorded = (_recorded.Notes + outcome.Notes, _recorded.Voices + outcome.Voices, _recorded.Dropped + outcome.Dropped);
             // The take goes into the score long after the step of undo it

@@ -12,9 +12,11 @@ public static class Recorder
     public readonly record struct Held(double On, double Off, int Key, float Velocity);
 
     /// <summary>A note ready to be written: where it starts in the
-    /// score, how long it is, and which key, how hard.</summary>
+    /// score, how long it is, and which key, how hard; and how much
+    /// later than that it is struck and for how long it then sounds, in
+    /// quarter notes, where it was played.</summary>
     public readonly record struct Written(Pos Start, Fraction Length, int Key, int Velocity, Pitch? Spelled = null,
-        Marks Marks = Marks.None, double Late = 0, double? Release = null);
+        Marks Marks = Marks.None, double Late = 0, double? Played = null);
 
     /// <summary>A note on its way to the grid: where it starts from the
     /// start of the piece and how long it is, in whole notes; its key
@@ -52,63 +54,130 @@ public static class Recorder
         return held;
     }
 
-    /// <summary>Brings a take to the grid. Starts are rounded within
-    /// their bar, so the grid lines up with every barline whatever the
-    /// time signatures; a start that rounds to the barline is the next
-    /// bar's first place. Lengths are rounded to grid units, one at
-    /// least. Beats past the end of the piece fall in bars that carry
-    /// on in the last time signature. Where the instrument plays one
-    /// note at a time (<paramref name="mono"/>), so does the take: a
-    /// note ends where the next begins, however long its key was down,
-    /// and is slurred into it where it was down as that was struck.</summary>
+    /// <summary>A take as it was played, kept as text so that it can be
+    /// gone through again: the keys held, the grid, whether one note at
+    /// a time, how many times round the score was played, and the score
+    /// it was played into, as MusicXML.</summary>
+    public static string Capture(IReadOnlyList<Held> take, Score score, Fraction grid, bool mono, int loops = 1) =>
+        System.Text.Json.JsonSerializer.Serialize(new Kept
+        {
+            Grid = new[] { grid.Num, grid.Den },
+            Mono = mono,
+            Loops = loops,
+            Keys = take.Select(h => new[] { h.On, h.Off, h.Key, h.Velocity }).ToList(),
+            Score = MusicXml.Write(score),
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+
+    /// <summary>A take read back from <see cref="Capture"/>, ready for
+    /// <see cref="Quantise"/>.</summary>
+    public static (List<Held> Take, Score Score, Performance Performance, Fraction Grid, bool Mono) Captured(string text)
+    {
+        var kept = System.Text.Json.JsonSerializer.Deserialize<Kept>(text) ?? throw new FormatException("Not a take");
+        var score = MusicXml.Read(kept.Score);
+        return (kept.Keys.Select(k => new Held(k[0], k[1], (int)k[2], (float)k[3])).ToList(), score,
+            Playback.Perform(score, Math.Max(1, kept.Loops)), new Fraction(kept.Grid[0], kept.Grid[1]), kept.Mono);
+    }
+
+    private sealed class Kept
+    {
+        public long[] Grid { get; set; } = { 1, 4 };
+        public bool Mono { get; set; }
+        public int Loops { get; set; } = 1;
+        public List<double[]> Keys { get; set; } = new();
+        public string Score { get; set; } = "";
+    }
+
+    /// <summary>How far into the next note a key can stay down and be
+    /// legato playing still, in seconds, where a grid unit is shorter
+    /// than this; held further, it is a part of its own.</summary>
+    public const double Legato = 0.15;
+
+    /// <summary>Brings a take to the grid. Where a key went down and
+    /// where it came up are each rounded within their bar, so the grid
+    /// lines up with every barline whatever the time signatures; a
+    /// place that rounds to the barline is the next bar's first. A note
+    /// is a grid unit long at least. Beats past the end of the piece
+    /// fall in bars that carry on in the last time signature.
+    /// A note is written up to the next one struck where it was played
+    /// up to it: where its key was still down as that was struck, and
+    /// came up within a grid unit of it (or <see cref="Legato"/>, where
+    /// that is longer) and before that note's did, which is legato
+    /// playing and is slurred; or where its key came up before it by no
+    /// more than a grid unit, nor a quarter of the way from the one
+    /// strike to the other. Each note sounds as it was played whatever
+    /// it is written as. Where the instrument plays one note at a time
+    /// (<paramref name="mono"/>), so does the take: a note ends where
+    /// the next begins, however long its key was down, and is slurred
+    /// into it where it was down as that was struck.</summary>
     public static List<Written> Quantise(IReadOnlyList<Held> take, Score score, Performance performance, Fraction grid,
         bool mono = false)
     {
         var notes = new List<Loose>();
         var keys = new List<Held>();
-        long Units(double wholes) => (long)Math.Round(wholes / grid.ToDouble());
-        foreach (var held in take)
+        var unit = grid.ToDouble() * 4;
+        long Units(double wholes) => (long)Math.Round(wholes / grid.ToDouble(), MidpointRounding.AwayFromZero);
+        // A beat on the grid: where from the start of the piece, in whole
+        // notes; how far after that the beat was; and its bar.
+        (Fraction At, double Late, int Bar) Place(double beat)
         {
             int bar;
             double into;
-            if (held.On < performance.Length || performance.Bars.Count == 0)
+            if (beat < performance.Length || performance.Bars.Count == 0)
             {
-                var played = performance.Bars.Count == 0 ? default : performance.Bars[performance.IndexAt(held.On)];
+                var played = performance.Bars.Count == 0 ? default : performance.Bars[performance.IndexAt(beat)];
                 bar = played.Bar;
-                into = Math.Max(0, held.On - played.Start) / 4;
+                into = Math.Max(0, beat - played.Start) / 4;
             }
             else
             {
                 // Past the end: bars of the last time signature.
                 var last = score.Bars.Count;
                 var length = score.BarLength(last).ToDouble();
-                var past = (held.On - performance.Length) / 4;
+                var past = (beat - performance.Length) / 4;
                 bar = last + (int)Math.Floor(past / length);
                 into = past - Math.Floor(past / length) * length;
             }
-            var length_ = score.BarLength(bar);
+            var whole = score.BarLength(bar);
             var offset = grid * Units(into);
-            var start = offset >= length_
+            var at = offset >= whole
                 ? score.Absolute(new Pos(bar + 1, Fraction.Zero))
                 : score.Absolute(new Pos(bar, offset));
-            var units = Math.Max(1, Units((held.Off - held.On) / 4));
-            // How far from the grid it was struck, to be played so: the
-            // place it is written at, less the place it was played at.
-            var late = (into - Fraction.Min(offset, length_).ToDouble()) * 4;
-            notes.Add(new Loose(start, grid * units, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127),
+            return (at, (into - Fraction.Min(offset, whole).ToDouble()) * 4, bar);
+        }
+        var bars = new List<int>();
+        foreach (var held in take)
+        {
+            // Struck so far from the grid, to be played so; and written
+            // from the one place on the grid to the other.
+            var (start, late, bar) = Place(held.On);
+            var end = Fraction.Max(Place(Math.Max(held.On, held.Off)).At, start + grid);
+            notes.Add(new Loose(start, end - start, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127),
                 Late: late, Played: Math.Max(0, held.Off - held.On)));
             keys.Add(held);
+            bars.Add(bar);
         }
-        // Legato playing is a slur: a key still down as the next note is
-        // struck, and let go within a grid unit of it. Held longer than
-        // that it is two parts sounding together, and no slur.
         for (var i = 0; i < notes.Count; i++)
         {
+            // The next note struck, as it is written.
             var next = Enumerable.Range(0, notes.Count).Where(j => notes[j].Start > notes[i].Start)
                 .OrderBy(j => notes[j].Start).ThenBy(j => keys[j].On).Select(j => (int?)j).FirstOrDefault();
-            if (next is { } after && keys[i].Off >= keys[after].On
-                && (mono || keys[i].Off - keys[after].On <= grid.ToDouble() * 4))
-                notes[i] = notes[i] with { Marks = notes[i].Marks | Marks.Slur };
+            if (next is not { } after)
+                continue;
+            var over = keys[i].Off - keys[after].On;
+            bool into;
+            if (over >= 0)
+            {
+                // Legato playing is a slur. Held longer than that it is
+                // two parts sounding together, and no slur.
+                var legato = Math.Max(unit, Legato * score.TempoAt(bars[i]) / 60);
+                into = mono || (over <= legato && keys[i].Off < keys[after].Off);
+                if (into)
+                    notes[i] = notes[i] with { Marks = notes[i].Marks | Marks.Slur };
+            }
+            else
+                into = -over <= Math.Min(unit, (keys[after].On - keys[i].On) / 4);
+            if (into)
+                notes[i] = notes[i] with { Length = notes[after].Start - notes[i].Start };
         }
         if (mono)
             Cut(notes);
@@ -179,19 +248,21 @@ public static class Recorder
                     notes[k] = notes[k] with { Length = shortest };
             i = j;
         }
-        // How long each was held, against how long it is now written.
         return notes.Select(n => new Written(score.Locate(n.Start), n.Length, n.Key, n.Velocity, n.Spelled, n.Marks, n.Late,
-            n.Played is { } played ? played - n.Length.ToDouble() * 4 : null)).ToList();
+            n.Played)).ToList();
     }
 
     /// <summary>Writes a take into a track, beside what is there. A note
     /// the track will not take, having notes of another length where it
     /// falls, goes to the next voice of the same staff that will, and
     /// to a new voice where none will, as many as it takes. One that even
-    /// a new voice will not take is dropped.</summary>
+    /// a new voice will not take is dropped. When they are all in, each
+    /// that was played is given when it is let go, against what it is
+    /// then written beside (<see cref="Note.Release"/>).</summary>
     public static Outcome Write(Score score, Track target, IReadOnlyList<Written> notes)
     {
         int placed = 0, voices = 0, dropped = 0;
+        var played = new List<(Track Track, int Bar, Element Element, Note Note, double Sounds)>();
         foreach (var note in notes)
         {
             var end = score.Locate(score.Absolute(note.Start) + note.Length);
@@ -231,8 +302,19 @@ public static class Recorder
             {
                 element.Marks |= note.Marks;
                 if (element.Notes.FirstOrDefault(n => n.Pitch == pitch) is { } written)
-                    (written.Velocity, written.Late, written.Release) = (note.Velocity, note.Late, note.Release);
+                {
+                    (written.Velocity, written.Late, written.Release) = (note.Velocity, note.Late, null);
+                    if (note.Played is { } sounds)
+                        played.Add((into, note.Start.Bar, element, written, sounds));
+                }
             }
+        }
+        // When each is let go is against the strike of the note after it,
+        // which is only now there.
+        foreach (var (track, bar, element, note, sounds) in played)
+        {
+            var (endBar, end, length) = score.Whole(track, bar, element, note);
+            note.Release = Playback.ReleaseOf(score, track, endBar, end, length.ToDouble() * 4, note.Late, sounds);
         }
         return new Outcome(placed, voices, dropped);
     }

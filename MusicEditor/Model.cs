@@ -34,14 +34,18 @@ public sealed class Note
     /// part of the notation: Humanize sets it and Quantize clears it.</summary>
     public double Late;
 
-    /// <summary>How much longer than written the note is held, in quarter
-    /// notes, shorter when it is less than nothing: where it was played
-    /// in from a keyboard, it sounds for as long as its key was down.
-    /// Null where nothing says, and the note is as long as its marks
-    /// make it. Like <see cref="Late"/> it is how the note is played and
-    /// not how it is written; Quantize clears it where it is asked to
-    /// bring lengths to the grid, and otherwise keeps how long the note
-    /// sounds.</summary>
+    /// <summary>Where the note is let go, in quarter notes after where
+    /// its end is, before it when it is less than nothing: where it was
+    /// played in from a keyboard, it sounds until its key came up. Its
+    /// end is where the note after it in its voice is struck, lateness
+    /// and all, where one starts as this ends; and otherwise as long as
+    /// it is written after its own strike. So a note played into the
+    /// next, or short of it, stays so wherever either is then struck,
+    /// and a note with nothing after it sounds for as long as it did
+    /// (<see cref="Playback.Sounding"/>). Null where nothing says, and
+    /// the note is as long as its marks make it. Like <see cref="Late"/>
+    /// it is how the note is played and not how it is written; Quantize
+    /// clears it where it is asked to bring lengths to the grid.</summary>
     public double? Release;
 
     public Note Clone() => new() { Pitch = Pitch, Tied = Tied, Velocity = Velocity, Late = Late, Release = Release };
@@ -439,6 +443,22 @@ public sealed partial class Score
             (b, e) = next;
         }
         return chain;
+    }
+
+    /// <summary>One note of an element with the pieces it is tied on
+    /// into: its last piece, and how long it is in all.</summary>
+    public (int Bar, Element Element, Fraction Length) Whole(Track track, int bar, Element element, Note note)
+    {
+        var length = element.Duration;
+        var (endBar, end, tied) = (bar, element, note.Tied);
+        while (tied && Following(track, endBar, end) is { } next
+            && next.Element.Notes.FirstOrDefault(n => n.Pitch == note.Pitch) is { } carried)
+        {
+            (endBar, end) = next;
+            tied = carried.Tied;
+            length += end.Duration;
+        }
+        return (endBar, end, length);
     }
 
     // -- Edits --

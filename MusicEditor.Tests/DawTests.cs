@@ -733,12 +733,134 @@ public sealed class DawTests : IDisposable
         ui.Wait(10);
         var played = _engine.NotesOf(strip);
         Assert.Equal(new[] { 0.0, 1.0, 2.0 }, played.Select(n => n.Start));
-        Assert.Equal(1.0 + Playback.Slurred, played[0].Length, 6);
-        Assert.Equal(0.67, played[1].Length, 6);
+        // The C is as far into the E as it was played, and the E as short of the G.
+        Assert.Equal(1.05, played[0].Length, 6);
+        Assert.Equal(0.69, played[1].Length, 6);
         Keys(ui, "ctrl+home");
         ui.Expect("C 4 quarter, slur");
         ui.Press("right");
         ui.Expect("E 4 quarter");
+    }
+
+    [Fact]
+    public void ANoteIsWrittenUpToTheNextWhereItWasPlayedUpToIt()
+    {
+        // Quarters on a sixteenth grid, each let go a little before the next,
+        // then one let go half way: they are quarters, and the short one an eighth.
+        var score = Score.New();
+        var held = new[]
+        {
+            new Recorder.Held(0.02, 0.82, 60, 0.7f),
+            new Recorder.Held(0.99, 1.80, 62, 0.7f),
+            new Recorder.Held(2.01, 2.50, 64, 0.7f),
+            new Recorder.Held(3.00, 3.90, 65, 0.7f),
+        };
+        var written = Recorder.Quantise(held, score, Playback.Perform(score), new Fraction(1, 16));
+        Assert.Equal(new Recorder.Outcome(4, 0, 0), Recorder.Write(score, score.Tracks[0], written));
+        Assert.Equal("C 4 quarter|D 4 quarter|E 4 eighth|F 4 quarter",
+            string.Join("|", score.Tracks[0].Measures[0].Select(e => Words.Element(e, Names.American))));
+        // Each sounds as it was played.
+        var notes = Playback.Perform(score).Notes;
+        Assert.Equal(held.Select(h => (Math.Round(h.On, 6), Math.Round(h.Off - h.On, 6))),
+            notes.Select(n => (Math.Round(n.Start, 6), Math.Round(n.Length, 6))));
+    }
+
+    [Fact]
+    public void LegatoPlayingIsLegatoStillWhereverTheNotesAreThenStruck()
+    {
+        // A slow note, a quick run and a slow note, every key still down as the
+        // next is struck, and none of them struck on the grid.
+        var score = Score.New();
+        var held = new[]
+        {
+            new Recorder.Held(0.03, 1.02, 60, 0.7f),
+            new Recorder.Held(0.98, 1.31, 62, 0.7f),
+            new Recorder.Held(1.27, 1.51, 64, 0.7f),
+            new Recorder.Held(1.47, 1.80, 65, 0.7f),
+            new Recorder.Held(1.76, 2.04, 67, 0.7f),
+            new Recorder.Held(1.99, 3.00, 69, 0.7f),
+        };
+        var written = Recorder.Quantise(held, score, Playback.Perform(score), new Fraction(1, 16));
+        Assert.Equal(new Recorder.Outcome(6, 0, 0), Recorder.Write(score, score.Tracks[0], written));
+        var track = score.Tracks[0];
+        Assert.Equal("C 4 quarter, slur|D 4 16th, slur|E 4 16th, slur|F 4 16th, slur|G 4 16th, slur|eigh 4 quarter",
+            string.Join("|", track.Measures[0].Select(e => Words.Element(e, Names.American))));
+        // How far each is into the next, as it was played.
+        double[] Over(Score heard)
+        {
+            var notes = Playback.Perform(heard).Notes;
+            return notes.Zip(notes.Skip(1), (a, b) => Math.Round(a.Start + a.Length - b.Start, 6)).ToArray();
+        }
+        var over = new[] { 0.04, 0.04, 0.04, 0.04, 0.05 };
+        Assert.Equal(over, Over(score));
+        // Struck on the grid, as Quantize has them, each is as far into the next as it was.
+        foreach (var note in track.Measures[0].SelectMany(e => e.Notes))
+            note.Late = 0;
+        Assert.Equal(new[] { 0.0, 1.0, 1.25, 1.5, 1.75, 2.0 }, Playback.Perform(score).Notes.Select(n => n.Start));
+        Assert.Equal(over, Over(score));
+        // And struck anywhere else, as Humanize has them.
+        var chance = new Random(1);
+        foreach (var note in track.Measures[0].SelectMany(e => e.Notes))
+            note.Late = chance.NextDouble() * 0.1 - 0.05;
+        Assert.Equal(over, Over(score));
+        // The file gives them back so.
+        Assert.Equal(over, Over(MusicXml.Read(MusicXml.Write(score))));
+    }
+
+    [Fact]
+    public void QuantizeKeepsAQuickRunLegatoAndOneLine()
+    {
+        _engine.Keyboard = true;
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("6");
+        ui.Press("f9");
+        ui.Wait(2100);
+        // A slow note, a quick run and a slow note, each key down as the next is struck.
+        var held = new[] { (0.03, 1.02, 60), (0.98, 1.31, 62), (1.27, 1.51, 64), (1.47, 1.80, 65), (1.76, 2.04, 67), (1.99, 3.00, 69) };
+        foreach (var (on, off, key) in held)
+        {
+            _engine.Keys.Add(new KeyEvent(on, key, 0.8f, true));
+            _engine.Keys.Add(new KeyEvent(off, key, 0, true));
+        }
+        ui.Wait(1900);
+        ui.Press("f9");
+        ui.Expect("Recorded 6 notes");
+        double[] Over()
+        {
+            var notes = _engine.NotesOf(strip).OrderBy(n => n.Start).ToList();
+            return notes.Zip(notes.Skip(1), (a, b) => Math.Round(a.Start + a.Length - b.Start, 6)).ToArray();
+        }
+        ui.Wait(10);
+        var over = new[] { 0.04, 0.04, 0.04, 0.04, 0.05 };
+        Assert.Equal(over, Over());
+        // Quantized, they are struck on the grid, each as far into the next as it was.
+        Keys(ui, "ctrl+a", "q");
+        ui.Expect("Quantize list Position");
+        ui.Press("enter");
+        ui.Wait(10);
+        Assert.Equal(new[] { 0.0, 1.0, 1.25, 1.5, 1.75, 2.0 }, _engine.NotesOf(strip).Select(n => n.Start).OrderBy(b => b));
+        Assert.Equal(over, Over());
+        Assert.Equal(6, _engine.NotesOf(strip).Count);
+        // A slur taken off is a note let go as its marks have it, short of the next.
+        Keys(ui, "ctrl+home");
+        ui.Press("t");
+        ui.Expect("slur off");
+        ui.Wait(10);
+        Assert.InRange(Over()[0], -0.1, -0.01);
+    }
+
+    [Fact]
+    public void ATakeIsKeptAsItWasPlayedAndGoesThroughAgain()
+    {
+        var score = Score.New();
+        score.Bars[0].Time = new TimeSig(3, 4);
+        var held = new[] { new Recorder.Held(0.02, 1.04, 60, 0.7f), new Recorder.Held(1.01, 1.9, 62, 0.5f) };
+        var kept = Recorder.Captured(Recorder.Capture(held, score, new Fraction(1, 8), mono: true));
+        Assert.Equal(held, kept.Take);
+        Assert.Equal((new Fraction(1, 8), true, new TimeSig(3, 4)), (kept.Grid, kept.Mono, kept.Score.Bars[0].Time));
+        Assert.Equal(Recorder.Quantise(held, score, Playback.Perform(score), new Fraction(1, 8), true),
+            Recorder.Quantise(kept.Take, kept.Score, kept.Performance, kept.Grid, kept.Mono));
     }
 
     [Fact]
@@ -830,8 +952,8 @@ public sealed class DawTests : IDisposable
             foreach (var key in held)
             {
                 var note = notes.Single(n => (int)n.Pitch == key.Key && Math.Abs(n.Start - key.On) < 0.001);
-                // The last C was still down as the D was struck: slurred, it is held into the D.
-                Assert.Equal(key.On == 8.00 ? 0.5 + Playback.Slurred : key.Off - key.On, note.Length, 3);
+                // The last C was still down as the D was struck: slurred, and as far into the D as it was played.
+                Assert.Equal(key.Off - key.On, note.Length, 3);
             }
         }
     }
@@ -1308,12 +1430,14 @@ public sealed class DawTests : IDisposable
         // Played where and for as long as the keys were.
         var played = _engine.NotesOf(strip);
         Assert.Equal(new[] { (0.0, 0.7), (1.1, 1.2) }, played.Select(n => (Math.Round(n.Start, 6), Math.Round(n.Length, 6))));
-        // Quantize brings where they are played to the grid, and leaves how long.
+        // Quantize brings where they are played to the grid. The C, written up to
+        // the E, is let go as long before the E is struck as it was; the E,
+        // with nothing after it, sounds for as long as it did.
         Keys(ui, "ctrl+a", "q");
         ui.Expect("Quantize list Position");
         ui.Press("enter");
         ui.Wait(10);
-        Assert.Equal(new[] { (0.0, 0.7), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
+        Assert.Equal(new[] { (0.0, 0.6), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
         // Legato throughout slurs each note into the next: held a little into it, so the two are down at once.
         Keys(ui, "ctrl+a", "q", "tab", "end", "enter");
         ui.Wait(10);
@@ -1321,7 +1445,7 @@ public sealed class DawTests : IDisposable
         // As it was played: the C was let go before the E, so it stops short of it again.
         Keys(ui, "ctrl+z", "ctrl+z", "ctrl+a", "q", "tab", "up", "enter");
         ui.Wait(10);
-        Assert.Equal(new[] { (0.0, 0.7), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
+        Assert.Equal(new[] { (0.0, 0.6), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
         // With the lengths too, each is played as it is written.
         Keys(ui, "ctrl+a", "q", "down", "tab", "home", "enter");
         ui.Wait(10);

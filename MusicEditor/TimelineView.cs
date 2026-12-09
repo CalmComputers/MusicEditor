@@ -1710,15 +1710,20 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     /// <summary>Brings notes to the grid: each one's start is rounded to
     /// it within its bar, and it is played exactly where it is written.
-    /// Its length is left alone, written and played, or is rounded to
-    /// grid units and played as written, as <paramref name="what"/>
-    /// says; then <paramref name="slurs"/> has its say on each note
-    /// with one after it. They are taken out and written again as a
-    /// take from the keyboard is, so a note that then overlaps another
-    /// of a different length goes to another voice.</summary>
+    /// A note written up to the one after it in its voice still is.
+    /// Otherwise its length is left alone, or is rounded to grid units,
+    /// as <paramref name="what"/> says. With the lengths left alone a
+    /// note that was played is let go as far from the strike of the
+    /// note after it as it was, or where none comes straight after
+    /// sounds for as long as it did; with the lengths on the grid it is
+    /// played as written. Then <paramref name="slurs"/> has its say on
+    /// each note with one after it. They are taken out and written
+    /// again as a take from the keyboard is, so a note that then
+    /// overlaps another of a different length goes to another voice.</summary>
     public void Quantize(QuantizeWhat what, QuantizeSlurs slurs)
     {
         var grid = CurrentDuration;
+        var lengths = what == QuantizeWhat.PositionAndLength;
         var notes = new List<Quantized>();
         var taken = new List<(int Bar, Element Element)>();
         var seen = new HashSet<Element>();
@@ -1735,20 +1740,26 @@ public sealed class TimelineView : Widget, ICommandOwner
             var length = Score.Length(chain);
             var was = Score.Absolute(new Pos(first, head.Offset));
             var (start, snapped) = Recorder.Snap(Score, new Pos(first, head.Offset), length, grid);
+            // The note that starts as this ends, and where it is struck.
+            var after = Score.Following(Track, chain[^1].Bar, chain[^1].Element) is { } next && !next.Element.IsRest
+                ? next : ((int Bar, Element Element)?)null;
+            var beats = length.ToDouble() * 4;
             for (var i = 0; i < head.Notes.Count; i++)
             {
                 var note = head.Notes[i];
-                double? sounded = note.Release is { } release ? Math.Max(0, length.ToDouble() * 4 + release) : null;
-                var struck = was.ToDouble() * 4 + note.Late;
+                var sounded = Playback.Sounding(Score, Track, chain[^1].Bar, chain[^1].Element, note, beats, note.Late);
                 notes.Add(new Quantized
                 {
                     Note = note, Marks = i == 0 ? head.Marks : Marks.None, WasSlurred = (head.Marks & Marks.Slur) != 0,
                     Slurred = (head.Marks & Marks.Slur) != 0,
                     Was = was, WasLength = length, WasSounded = sounded, Late = note.Late,
-                    Struck = struck, Ended = struck + (sounded ?? length.ToDouble() * 4),
+                    Next = after is { } follows ? Score.Absolute(new Pos(follows.Bar, follows.Element.Offset)) : null,
+                    // How far past the strike of the note after it this one sounded.
+                    Over = sounded is { } held && after is { } struck
+                        ? note.Late + held - beats - struck.Element.Notes.Min(n => n.Late) : null,
                     Start = start,
-                    Length = what == QuantizeWhat.PositionAndLength ? snapped : length,
-                    Sounds = what == QuantizeWhat.PositionAndLength ? null : sounded,
+                    Length = lengths ? snapped : length,
+                    Sounds = lengths ? null : sounded,
                 });
             }
         }
@@ -1757,44 +1768,36 @@ public sealed class TimelineView : Widget, ICommandOwner
             Say("Nothing to quantize");
             return;
         }
-        if (slurs != QuantizeSlurs.Keep)
+        // Within a fiftieth of a beat of the next is into it.
+        const double Touching = 0.02;
+        var moved = notes.GroupBy(n => n.Was).ToDictionary(g => g.Key, g => g.First().Start);
+        foreach (var note in notes)
         {
-            // Within a fiftieth of a beat of the next is into it.
-            const double Touching = 0.02;
-            foreach (var note in notes)
+            // Written up to the note after it, it still is, where that now
+            // falls, and is let go as far from its strike as it was.
+            if (note.Next is { } follows && moved.TryGetValue(follows, out var next) && next > note.Start)
             {
-                // The note after it: as written, for what was played; as
-                // it now falls, for a slur on every note.
-                var next = slurs == QuantizeSlurs.All
-                    ? notes.Where(n => n.Start > note.Start).OrderBy(n => n.Start).FirstOrDefault()
-                    : notes.Where(n => n.Was > note.Was).OrderBy(n => n.Was).FirstOrDefault();
-                if (next is null || next.Start <= note.Start)
-                    continue;
-                var reach = next.Start - note.Start;
+                var reach = next - note.Start;
                 var beats = reach.ToDouble() * 4;
-                var sounds = note.Sounds ?? note.Length.ToDouble() * 4;
-                // A note that was typed, and never played, overlaps nothing: it is as it is marked.
-                if (slurs == QuantizeSlurs.Overlapping && note.WasSounded is null)
-                    continue;
-                if (slurs == QuantizeSlurs.All || note.WasSlurred || note.Ended >= next.Struck - Touching)
+                note.Length = reach;
+                if (note.Over is { } over)
                 {
+                    if (!lengths)
+                        note.Sounds = beats + over > 0 ? beats + over : beats / 2;
                     // Into the next is a slur, which is how it is played
-                    // whatever is done to either note afterwards.
-                    note.Slurred = true;
-                    if (what == QuantizeWhat.PositionAndLength && note.Length < reach)
-                        note.Length = reach;
+                    // whatever is done to either note afterwards; short of
+                    // it is none. A note that was typed, and never played,
+                    // overlaps nothing: it is as it is marked.
+                    if (slurs == QuantizeSlurs.Overlapping)
+                        note.Slurred = note.WasSlurred || over >= -Touching;
                 }
-                else
-                {
-                    note.Slurred = false;
-                    if (sounds >= beats - 1e-9)
-                    {
-                        // Short of the next by what it was short by, and by half the way there at most.
-                        if (what == QuantizeWhat.PositionAndLength)
-                            note.Length = reach;
-                        note.Sounds = beats - Math.Min(next.Struck - note.Ended, beats / 2);
-                    }
-                }
+            }
+            if (slurs == QuantizeSlurs.All
+                && notes.Where(n => n.Start > note.Start).OrderBy(n => n.Start).FirstOrDefault() is { } later)
+            {
+                note.Slurred = true;
+                if (lengths && note.Length < later.Start - note.Start)
+                    note.Length = later.Start - note.Start;
             }
         }
         if (notes.All(n => n.Start == n.Was && n.Length == n.WasLength && n.Late == 0 && n.Slurred == n.WasSlurred
@@ -1838,9 +1841,10 @@ public sealed class TimelineView : Widget, ICommandOwner
         public required Note Note;
         public Marks Marks;
         public Fraction Was, WasLength, Start, Length;
-        public double? WasSounded, Sounds;
+        public Fraction? Next;
+        public double? WasSounded, Sounds, Over;
         public bool WasSlurred, Slurred;
-        public double Late, Struck, Ended;
+        public double Late;
     }
 
     /// <summary>Plays notes a little off where they are written and
@@ -1941,12 +1945,16 @@ public sealed class TimelineView : Widget, ICommandOwner
         var name = mark.ToString().ToLowerInvariant();
         var rests = mark == Marks.Fermata;
         List<Element> elements;
+        var bars = new Dictionary<Element, int>();
         if (_session.HasSelection)
         {
             // The start of each note: a tied piece carries no mark of its own.
-            elements = _session.Selected()
+            var heads = _session.Selected()
                 .Where(s => (rests || !s.Element.IsRest) && Score.Chain(Track, s.Bar, s.Element)[0].Element == s.Element)
-                .Select(s => s.Element).ToList();
+                .ToList();
+            elements = heads.Select(s => s.Element).ToList();
+            foreach (var (bar, element) in heads)
+                bars[element] = bar;
             if (elements.Count == 0)
             {
                 Say("No notes selected");
@@ -1960,12 +1968,25 @@ public sealed class TimelineView : Widget, ICommandOwner
                 Say("No note here");
                 return;
             }
-            elements = new List<Element> { Score.Chain(Track, target.Bar, target.Element)[0].Element };
+            var head = Score.Chain(Track, target.Bar, target.Element)[0];
+            elements = new List<Element> { head.Element };
+            bars[head.Element] = head.Bar;
         }
         var off = elements.All(e => (e.Marks & mark) != 0);
         _session.Remember(name);
         foreach (var element in elements)
+        {
             element.Marks = off ? element.Marks & ~mark : element.Marks | mark;
+            // A slur taken off a note that was played into the next: it
+            // is let go as its marks have it, and no longer as it was played.
+            if (off && mark == Marks.Slur)
+                foreach (var note in element.Notes)
+                {
+                    var (endBar, end, _) = Score.Whole(Track, bars[element], element, note);
+                    if (Score.Following(Track, endBar, end) is { } after && !after.Element.IsRest && note.Release >= 0)
+                        note.Release = null;
+                }
+        }
         Refresh();
         var said = off ? $"{name} off" : name;
         Say(elements.Count == 1 ? said : $"{said}, {Count(elements)}");

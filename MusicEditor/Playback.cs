@@ -134,6 +134,30 @@ public sealed class Playback
         return channel >= 9 ? channel + 1 : channel;
     }
 
+    /// <summary>How long a note that says when it is let go sounds from
+    /// its strike, in beats; null for one that does not say. Its end is
+    /// where the note after it in its voice is struck, where one starts
+    /// as this ends, and otherwise as long as it is written after its
+    /// own strike; it is let go <see cref="Note.Release"/> after that.</summary>
+    /// <param name="bar">The bar of its last tied piece.</param>
+    /// <param name="last">Its last tied piece.</param>
+    /// <param name="length">How long it is written, all its pieces, in beats.</param>
+    /// <param name="late">How much later than written it is struck.</param>
+    public static double? Sounding(Score score, Track track, int bar, Element last, Note note, double length, double late) =>
+        note.Release is { } release ? length + release + Into(score, track, bar, last, late) : null;
+
+    /// <summary><see cref="Note.Release"/> for a note that sounds for so
+    /// long from its strike: what <see cref="Sounding"/> gives that back from.</summary>
+    public static double ReleaseOf(Score score, Track track, int bar, Element last, double length, double late, double sounding) =>
+        sounding - length - Into(score, track, bar, last, late);
+
+    /// <summary>How much further a note's end is from its strike than it
+    /// is written: by how much later the note after it is struck than
+    /// it was itself, and nothing where no note starts as it ends.</summary>
+    private static double Into(Score score, Track track, int bar, Element last, double late) =>
+        score.Following(track, bar, last) is { } after && !after.Element.IsRest
+            ? after.Element.Notes.Min(n => n.Late) - late : 0;
+
     /// <summary>The score as it is played. Tied notes are one note.</summary>
     /// <param name="loops">How many times over the whole of it is played:
     /// a section heard on its own goes round.</param>
@@ -171,40 +195,36 @@ public sealed class Playback
                         if (previous is { } before && before.Element.Notes.Any(n => n.Tied && n.Pitch == note.Pitch))
                             continue;
                         // A tied note lasts as long as its pieces do.
-                        var length = element.Duration.ToDouble() * 4;
-                        var (endBar, end, tied) = (b, element, note.Tied);
-                        while (tied && score.Following(track, endBar, end) is { } next
-                            && next.Element.Notes.FirstOrDefault(n => n.Pitch == note.Pitch) is { } carried)
-                        {
-                            (endBar, end) = next;
-                            tied = carried.Tied;
-                            length += end.Duration.ToDouble() * 4;
-                        }
-                        // The marks: staccato is half the note, tenuto all of
-                        // it, and otherwise it stops a little short, by 20 ms
-                        // or a tenth of itself; the accents are louder.
+                        var (endBar, end, whole) = score.Whole(track, b, element, note);
+                        var length = whole.ToDouble() * 4;
                         var marks = element.Marks;
                         var millisecond = bpm / 60000;
-                        // A note played in sounds for as long as its key was down.
-                        var sounding = note.Release is { } release ? Math.Max(millisecond, length + release)
-                            : (marks & Marks.Staccato) != 0 ? length * 0.5
-                            : (marks & Marks.Tenuto) != 0 ? length - millisecond
-                            : length - Math.Min(20 * millisecond, length * 0.1);
-                        // A slur holds it until the note after is down, wherever
-                        // the two are struck: an instrument slurs or glides only
-                        // where both are held at once. The same pitch struck
-                        // again is let go first.
                         var written = start + element.Offset.ToDouble() * 4;
                         var struck = Math.Max(0, written + note.Late);
-                        if ((marks & Marks.Slur) != 0 && score.Following(track, endBar, end) is { } after
-                            && !after.Element.IsRest)
+                        var late = struck - written;
+                        // A note played in sounds until its key came up. Else
+                        // the marks: staccato is half the note, tenuto all of
+                        // it, and otherwise it stops a little short, by 20 ms
+                        // or a tenth of itself; the accents are louder.
+                        var sounding = Sounding(score, track, endBar, end, note, length, late)
+                            ?? ((marks & Marks.Staccato) != 0 ? length * 0.5
+                            : (marks & Marks.Tenuto) != 0 ? length - millisecond
+                            : length - Math.Min(20 * millisecond, length * 0.1));
+                        if (score.Following(track, endBar, end) is { } after && !after.Element.IsRest)
                         {
-                            var reach = (score.Absolute(new Pos(after.Bar, after.Element.Offset))
-                                - score.Absolute(new Pos(b, element.Offset))).ToDouble() * 4
-                                + after.Element.Notes.Min(n => n.Late) - (struck - written);
-                            sounding = Math.Max(millisecond,
-                                after.Element.Has(note.Pitch) ? reach - millisecond : reach + Slurred);
+                            // From its strike to where the note after is struck.
+                            var reach = length + after.Element.Notes.Min(n => n.Late) - late;
+                            // A slur holds it until that note is down, wherever
+                            // the two are struck: an instrument slurs or glides
+                            // only where both are held at once. Played further
+                            // into it than that, it is as it was played.
+                            if ((marks & Marks.Slur) != 0)
+                                sounding = note.Release is null ? reach + Slurred : Math.Max(sounding, reach + Slurred);
+                            // The same pitch struck again is let go first.
+                            if (after.Element.Has(note.Pitch))
+                                sounding = Math.Min(sounding, reach - millisecond);
                         }
+                        sounding = Math.Max(millisecond, sounding);
                         var velocity = note.Velocity > 0 ? note.Velocity / 127f
                             : (marks & Marks.Marcato) != 0 ? 118 / 127f
                             : (marks & Marks.Accent) != 0 ? 104 / 127f : Velocity;
