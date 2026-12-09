@@ -212,7 +212,9 @@ heard in place of the reading.
   the next is down and 0.03 of a beat more (`Playback.Slurred`),
   from where each of the two is really struck, lateness and all, so
   Humanize and Quantize cannot part them: an instrument slurs or
-  glides only where two notes are down at once. The same pitch struck
+  glides only where two notes are down at once. A note played further
+  into the next than that is as it was played, and a slur taken off
+  one lets it go as its marks have it. The same pitch struck
   again is let go first. In a file, notes slurred one into the next
   are one slur, from the first to the note after the last.
 - V and Shift+V strike a note a little harder and softer, its
@@ -228,16 +230,19 @@ heard in place of the reading.
   whole track. Quantize asks, with two lists kept for the next time,
   what goes to the grid and what becomes of notes that run into the
   next. "Position" rounds each note's start within its bar and plays
-  it there, and leaves its length alone, written and played: a note
-  played in still sounds for as long as its key was down. "Position
-  and length" rounds its length to grid units too and plays it as
-  written. The second list is Slurs. "Keep as they are" does no
-  more. "Where notes overlap", which it starts on, slurs a note that
-  ran into the next one, or was slurred already, and takes the slur
-  off one that did not, stopping it short of the next by what it was
-  short by. "Every note" slurs every note into the next. Legato is
-  the slur and never a length: how long a note
-  is played (`Note.Release`) is for live play and Humanize. The notes are
+  it there. A note written up to the one after it still is, and is
+  let go as far from that note's strike as it was; any other keeps
+  its length, written and played. "Position and length" rounds
+  lengths to grid units too and plays each note as written. The
+  second list is Slurs. "Keep as they are" does no more. "Where
+  notes overlap", which it starts on, slurs a note that was played
+  into the one after it, or was slurred already, and takes the slur
+  off one that was not. "Every note" slurs every note into the next.
+  When a played note is let go is `Note.Release`: after where the
+  note after it is struck, where one starts as it ends, and
+  otherwise after as long as it is written from its own strike
+  (`Playback.Sounding`). So legato, and a gap, are kept wherever
+  either note is then struck, by Quantize, Humanize, or a nudge. The notes are
   written again as a take from the keyboard is written
   (`Recorder.Tidy`, `Recorder.Write`), so what then overlaps goes to
   another voice; a note keeps its name, its marks, and how hard it is
@@ -535,19 +540,25 @@ Keyboard Mode (F8) turns between two uses of it:
   cursor after a bar counted in, and again, or Space, ends the take,
   which is written into the score as one change ("Recorded 12 notes,
   1 voice added"). A take is written on the grid and played as it
-  was played: `Recorder` makes it notation, each note's start rounded
-  to the grid within its bar and its length to grid units, so the
+  was played: `Recorder` makes it notation, where each key went down
+  and where it came up rounded to the grid within their bars, so the
   digit keys choose the resolution and a triplet grid gives triplets;
   and each note keeps how far from the grid it was struck
-  (`Note.Late`) and how much longer or shorter than written its key
-  was down (`Note.Release`), which are how it sounds. Quantize is
+  (`Note.Late`) and when its key came up (`Note.Release`, worked
+  out in `Recorder.Write` once every note is in), which are how it
+  sounds. Quantize is
   what brings the playing to the grid: where it starts always, and
   how long it lasts where that is asked for. In the
-  notation, a note that runs up to a grid unit into the next is cut
-  where the next begins, and a key still down as the next note is
-  struck and let go within a grid unit of it is slurred into that
-  note (`Marks.Slur`), so legato playing is written as it is played;
-  held longer, it is two parts sounding together and no slur; notes struck together and let go within a
+  notation, a note is written up to the next one struck where it
+  was played up to it: a key still down as the next note is struck,
+  and let go within a grid unit of it (or 150 ms, `Recorder.Legato`,
+  where that is longer) and before that note is, is slurred into
+  that note (`Marks.Slur`), so legato playing is written as it is
+  played; held longer, it is two parts sounding together and no
+  slur; and a key let go before the next note by no more than a
+  grid unit, nor a quarter of the way from the one strike to the
+  other, is written up to it too, so a quarter played a little
+  short is a quarter. Notes struck together and let go within a
   grid unit of each other are one chord; and whatever still overlaps
   goes to the next voice of the same staff that will take it, a new
   voice where none will, as many as it takes. Where the track's
@@ -725,6 +736,11 @@ a place are not moved when its section changes length.
 - `dotnet test` - the whole suite, headless, in a few seconds.
   `MUSICEDITOR_PDF=<path>` keeps the PDF the print test makes, and
   `MUSICEDITOR_MXL=<path>` a compressed file with a mix in it.
+- `MUSICEDITOR_TAKES=<folder>`, set for the shell, keeps every take
+  there as it was played, a JSON file each (`Recorder.Capture`):
+  the keys held, the grid, and the score it went into.
+  `Recorder.Captured` reads one back for a test, when a take comes
+  out wrong.
 - `dotnet publish MusicEditor` - packs a signed
   `artifacts\musiceditor-<version>.lsi` in the Lightspeed checkout.
 
