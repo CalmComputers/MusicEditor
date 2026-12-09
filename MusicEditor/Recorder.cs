@@ -198,15 +198,26 @@ public static class Recorder
     }
 
     /// <summary>A written note's start and length brought to the grid:
-    /// the start within its bar, the length to grid units, one at least.</summary>
-    public static (Fraction Start, Fraction Length) Snap(Score score, Pos pos, Fraction length, Fraction grid)
+    /// the start within its bar, the length to grid units, one at least.
+    /// The start is where the note is struck, which for one played in
+    /// is <paramref name="late"/> quarter notes after where it is
+    /// written: a take written on one grid and brought to a finer one
+    /// goes to where it was played, not to where the first grid put it.
+    /// A note struck before its bar is the bar before's.</summary>
+    public static (Fraction Start, Fraction Length) Snap(Score score, Pos pos, Fraction length, Fraction grid, double late = 0)
     {
-        long Units(Fraction f) => (long)Math.Round(f.ToDouble() / grid.ToDouble(), MidpointRounding.AwayFromZero);
-        var offset = grid * Units(pos.Offset);
-        var start = offset >= score.BarLength(pos.Bar)
-            ? score.Absolute(new Pos(pos.Bar + 1, Fraction.Zero))
-            : score.Absolute(new Pos(pos.Bar, offset));
-        return (start, grid * Math.Max(1, Units(length)));
+        long Units(double wholes) => (long)Math.Round(wholes / grid.ToDouble(), MidpointRounding.AwayFromZero);
+        var (bar, into) = (pos.Bar, pos.Offset.ToDouble() + late / 4);
+        while (into < 0 && bar > 0)
+        {
+            bar--;
+            into += score.BarLength(bar).ToDouble();
+        }
+        var offset = grid * Units(Math.Max(0, into));
+        var start = offset >= score.BarLength(bar)
+            ? score.Absolute(new Pos(bar + 1, Fraction.Zero))
+            : score.Absolute(new Pos(bar, offset));
+        return (start, grid * Math.Max(1, Units(length.ToDouble())));
     }
 
     /// <summary>Notes already on the grid, made fit to write: a note that

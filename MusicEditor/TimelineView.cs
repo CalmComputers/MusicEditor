@@ -1709,7 +1709,9 @@ public sealed class TimelineView : Widget, ICommandOwner
     public enum QuantizeSlurs { Keep, Overlapping, All }
 
     /// <summary>Brings notes to the grid: each one's start is rounded to
-    /// it within its bar, and it is played exactly where it is written.
+    /// it within its bar, from where it is struck (for a note played in,
+    /// <see cref="Note.Late"/> after where it is written), and it is
+    /// then played exactly where it is written.
     /// A note written up to the one after it in its voice still is.
     /// Otherwise its length is left alone, or is rounded to grid units,
     /// as <paramref name="what"/> says. With the lengths left alone a
@@ -1739,7 +1741,6 @@ public sealed class TimelineView : Widget, ICommandOwner
             var (first, head) = chain[0];
             var length = Score.Length(chain);
             var was = Score.Absolute(new Pos(first, head.Offset));
-            var (start, snapped) = Recorder.Snap(Score, new Pos(first, head.Offset), length, grid);
             // The note that starts as this ends, and where it is struck.
             var after = Score.Following(Track, chain[^1].Bar, chain[^1].Element) is { } next && !next.Element.IsRest
                 ? next : ((int Bar, Element Element)?)null;
@@ -1747,6 +1748,9 @@ public sealed class TimelineView : Widget, ICommandOwner
             for (var i = 0; i < head.Notes.Count; i++)
             {
                 var note = head.Notes[i];
+                // From where it was struck: the notes of a chord a coarser
+                // grid made of notes played one after another come apart.
+                var (start, snapped) = Recorder.Snap(Score, new Pos(first, head.Offset), length, grid, note.Late);
                 var sounded = Playback.Sounding(Score, Track, chain[^1].Bar, chain[^1].Element, note, beats, note.Late);
                 notes.Add(new Quantized
                 {
@@ -1770,7 +1774,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         }
         // Within a fiftieth of a beat of the next is into it.
         const double Touching = 0.02;
-        var moved = notes.GroupBy(n => n.Was).ToDictionary(g => g.Key, g => g.First().Start);
+        var moved = notes.GroupBy(n => n.Was).ToDictionary(g => g.Key, g => g.Min(n => n.Start));
         foreach (var note in notes)
         {
             // Written up to the note after it, it still is, where that now

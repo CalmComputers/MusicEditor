@@ -1114,6 +1114,37 @@ public sealed class DawTests : IDisposable
         ui.Expect("E 4 quarter");
     }
 
+    /// <summary>A take written on a coarse grid and quantized to a finer
+    /// one goes to where it was played, not to where the coarse grid put
+    /// it: a triplet played against a quarter grid, written as a chord
+    /// and a note, comes apart into the triplet (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void QuantizeGoesFromWhereNotesWerePlayed()
+    {
+        // C and D on the second beat, the D struck a third of a beat late; E on
+        // the third, struck a third of a beat early.
+        var score = Score.New();
+        var track = score.Tracks[0];
+        score.Place(track, new Pos(0, new Fraction(1, 4)), new Fraction(1, 4), new[] { new Pitch(0, 0, 4), new Pitch(1, 0, 4) });
+        score.Place(track, new Pos(0, new Fraction(1, 2)), new Fraction(1, 4), new[] { new Pitch(2, 0, 4) });
+        track.Measures[0].First(e => !e.IsRest && e.Notes.Count == 2).Notes.Single(n => n.Pitch.Step == 1).Late = 1.0 / 3 + 0.02;
+        track.Measures[0].First(e => !e.IsRest && e.Notes.Count == 1).Notes[0].Late = -1.0 / 3 + 0.01;
+        var path = Path.Combine(_folder, "played.musicxml");
+        File.WriteAllText(path, MusicXml.Write(score));
+        using var ui = Start(path);
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "8", "shift+=", "shift+=");
+        ui.Expect("eighth triplet");
+        Keys(ui, "ctrl+a", "q", "home", "enter");
+        ui.Wait(10);
+        var played = _engine.NotesOf(strip).OrderBy(n => n.Start).ToList();
+        Assert.Equal(new[] { 60f, 62f, 64f }, played.Select(n => n.Pitch));
+        Assert.Equal(new[] { 1.0, 4.0 / 3, 5.0 / 3 }, played.Select(n => n.Start), (a, b) => Math.Abs(a - b) < 1e-9);
+        // A note struck before its barline goes to the bar before.
+        var (start, _) = Recorder.Snap(score, new Pos(1, Fraction.Zero), new Fraction(1, 4), new Fraction(1, 12), late: -0.3);
+        Assert.Equal(new Fraction(11, 12), start);
+    }
+
     [Fact]
     public void QBringsNotesToTheGrid()
     {

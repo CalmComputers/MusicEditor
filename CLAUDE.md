@@ -559,7 +559,14 @@ Keyboard Mode (F8) turns between two uses of it:
   out in `Recorder.Write` once every note is in), which are how it
   sounds. Quantize is
   what brings the playing to the grid: where it starts always, and
-  how long it lasts where that is asked for. In the
+  how long it lasts where that is asked for. It goes from where each
+  note was struck, its `Late` after where it is written
+  (`Recorder.Snap`), so a take written on a coarse grid and quantized
+  to a finer one goes to where it was played, and a chord the coarse
+  grid made of notes played one after another comes apart (Rory, 10
+  December 2026; until then it went from where the note was written,
+  and a take quantized to a finer grid than it was recorded on stayed
+  where it was and lost how it was played). In the
   notation, a note is written up to the next one struck where it
   was played up to it: a key still down as the next note is struck,
   and let go within a grid unit of it (or 150 ms, `Recorder.Legato`,
