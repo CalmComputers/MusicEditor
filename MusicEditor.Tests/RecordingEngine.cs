@@ -191,6 +191,11 @@ public sealed class RecordingEngine : IEngine
         Playing = false;
     }
 
+    /// <summary>Where the song was last said to be, stopped.</summary>
+    public double Located { get; private set; } = double.NaN;
+
+    public void Locate(double beat) => Located = beat;
+
     public void NoteOn(int strip, uint id, float pitch, float velocity) => Sent.Add((strip, pitch));
     public void NoteOff(int strip, uint id, float pitch) { }
 

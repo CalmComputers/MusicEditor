@@ -684,6 +684,29 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void StoppedTheEngineIsToldWhereTheCursorIs()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "e");
+        ui.Wait(10);
+        // After three quarters, the cursor is on the fourth beat.
+        Assert.Equal(3.0, _engine.Located);
+        Keys(ui, "ctrl+home", "right");
+        // Landing on a note sounds it, and the engine is told the place first.
+        Assert.Equal(1.0, _engine.Located);
+        // Playing, the song is where it plays; stopped again, where the cursor is.
+        ui.Press("space");
+        ui.Wait(600);
+        ui.Press("space");
+        ui.Wait(10);
+        Assert.Equal(1.0, _engine.Located);
+        // Past the end, as far past as it is written.
+        Keys(ui, "ctrl+end", "pagedown");
+        ui.Wait(10);
+        Assert.Equal(4.0, _engine.Located);
+    }
+
+    [Fact]
     public void APointBelongsToItsBarAndIsPlayedEachTimeTheBarIs()
     {
         var score = Score.New();

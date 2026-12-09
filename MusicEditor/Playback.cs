@@ -330,6 +330,27 @@ public sealed class Playback
             _engine.SetBars(_sentBars = bars);
     }
 
+    private double _located = double.NaN;
+
+    /// <summary>Stopped, tells the engine where the cursor is, so that
+    /// the automation lanes hold their values there and a note sounded
+    /// by hand is heard as it will be at that place. A place past the
+    /// end is as far past it as it is written. Called as the cursor
+    /// moves; the engine is told only when the place has changed.</summary>
+    public void Follow(Score score, Pos pos)
+    {
+        if (Playing)
+        {
+            // Stopping leaves the song where it stopped: the cursor's place is told again.
+            _located = double.NaN;
+            return;
+        }
+        var beat = _performance.BeatOf(pos)
+            ?? _performance.Length + (score.Absolute(pos) - score.Absolute(new Pos(score.Bars.Count, Fraction.Zero))).ToDouble() * 4;
+        if (beat != _located)
+            _engine.Locate(_located = beat);
+    }
+
     /// <summary>Where the playhead is: the bar being played, the beat
     /// counted from 1, and how far through that beat as a percentage.
     /// Null when nothing is playing.</summary>

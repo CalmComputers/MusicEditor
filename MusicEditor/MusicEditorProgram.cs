@@ -490,6 +490,7 @@ public static class MusicEditorProgram
             if (_session.Version != _syncedVersion
                 || (_mixer.StripOfPart(_session.Track.Part) ?? -1) != _liveStrip)
                 Sync();
+            _playback.Follow(_session.Score, _session.Pos);
             PlaceTrees();
             _envelope?.Refresh();
             var wasPlaying = _playback.Playing;
@@ -601,6 +602,8 @@ public static class MusicEditorProgram
         {
             if (_session.Version != _syncedVersion)
                 Sync();
+            // The lanes are where the cursor is before the note sounds.
+            _playback.Follow(_session.Score, _session.Pos);
             if (_mixer.StripOfPart(_session.Track.Part) is { } strip)
                 _playback.Audition(pitches, strip);
         }

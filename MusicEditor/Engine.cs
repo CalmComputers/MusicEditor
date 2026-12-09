@@ -78,6 +78,10 @@ public interface IEngine : IDisposable
     void SetClickGain(float gain);
 
     void Play(double beat, double countIn);
+
+    /// <summary>Says where the song is while it is stopped: the lanes
+    /// hold their values there.</summary>
+    void Locate(double beat);
     void Stop();
     bool Playing { get; }
 
@@ -184,6 +188,7 @@ public sealed unsafe class CalmDawEngine : IEngine
     [DllImport(Lib)] private static extern void calmdaw_set_clicks(IntPtr daw, CClick* clicks, nuint count);
     [DllImport(Lib)] private static extern void calmdaw_click_gain(IntPtr daw, float gain);
     [DllImport(Lib)] private static extern void calmdaw_play(IntPtr daw, double beat, double countIn);
+    [DllImport(Lib)] private static extern void calmdaw_locate(IntPtr daw, double beat);
     [DllImport(Lib)] private static extern void calmdaw_stop(IntPtr daw);
     [DllImport(Lib)] private static extern int calmdaw_playing(IntPtr daw);
     [DllImport(Lib)] private static extern double calmdaw_beat(IntPtr daw);
@@ -373,6 +378,8 @@ public sealed unsafe class CalmDawEngine : IEngine
 
     public void Play(double beat, double countIn) => calmdaw_play(_daw, beat, countIn);
 
+    public void Locate(double beat) => calmdaw_locate(_daw, beat);
+
     public void Stop() => calmdaw_stop(_daw);
 
     public bool Playing => calmdaw_playing(_daw) != 0;
@@ -473,6 +480,7 @@ public sealed class SilentEngine : IEngine
     public void SetClicks(IReadOnlyList<(double Beat, int Kind)> clicks) { }
     public void SetClickGain(float gain) { }
     public void Play(double beat, double countIn) { }
+    public void Locate(double beat) { }
     public void Stop() { }
     public bool Playing => false;
     public double Beat => 0;

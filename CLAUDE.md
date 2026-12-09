@@ -535,7 +535,10 @@ slow start, slow end. So a bar played twice plays its points twice
 past the last bar, as one at the double barline for where a lane is
 to end up, is played once, as far after the end as it is written. The
 engine works a lane out once a block and lines it up with the notes
-(CalmDAW's guide). Lanes are part of the mix: saved with it, and a
+(CalmDAW's guide). Stopped, the engine is told where the cursor is as
+it moves (`Playback.Follow`), and the lanes hold their values there:
+a note typed or landed on at bar 9 is heard through the filter as it
+is at bar 9. Lanes are part of the mix: saved with it, and a
 step of undo like the rest.
 
 `EnvelopeView` is a lane as a widget, role "automation", named for
