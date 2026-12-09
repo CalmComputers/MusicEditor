@@ -1757,6 +1757,8 @@ public sealed class TimelineView : Widget, ICommandOwner
         {
             // Within a fiftieth of a beat of the next is into it.
             const double Touching = 0.02;
+            // How far into the next a note is held, in beats.
+            const double Overlap = 0.03;
             foreach (var note in notes)
             {
                 // The note after it: as written, for what was played; as
@@ -1769,19 +1771,24 @@ public sealed class TimelineView : Widget, ICommandOwner
                 var reach = next.Start - note.Start;
                 var beats = reach.ToDouble() * 4;
                 var sounds = note.Sounds ?? note.Length.ToDouble() * 4;
-                var joined = note.Ended >= next.Struck - Touching;
-                if (legato == QuantizeLegato.AsPlayed && joined == sounds >= beats - 1e-9)
-                    continue;
-                // Short of the next by what it was short by, and by half the way there at most.
-                var gap = legato == QuantizeLegato.Throughout || joined ? 0
-                    : Math.Min(next.Struck - note.Ended, beats / 2);
-                if (what == QuantizeWhat.PositionAndLength)
+                if (legato == QuantizeLegato.Throughout || note.Ended >= next.Struck - Touching)
                 {
-                    note.Length = reach;
-                    note.Sounds = gap > 0 ? beats - gap : null;
+                    // Into the next is still down as it is struck: an
+                    // instrument only slurs or glides where two notes are
+                    // held at once. The same pitch struck again is let go first.
+                    var held = beats + (notes.Any(n => n.Start == next.Start && n.Note.Pitch.Midi == note.Note.Pitch.Midi)
+                        ? 0 : Overlap);
+                    if (what == QuantizeWhat.PositionAndLength && note.Length < reach)
+                        note.Length = reach;
+                    note.Sounds = legato == QuantizeLegato.Throughout ? held : Math.Max(note.Sounds ?? 0, held);
                 }
-                else
-                    note.Sounds = beats - gap;
+                else if (sounds >= beats - 1e-9)
+                {
+                    // Short of the next by what it was short by, and by half the way there at most.
+                    if (what == QuantizeWhat.PositionAndLength)
+                        note.Length = reach;
+                    note.Sounds = beats - Math.Min(next.Struck - note.Ended, beats / 2);
+                }
             }
         }
         if (notes.All(n => n.Start == n.Was && n.Length == n.WasLength && n.Late == 0

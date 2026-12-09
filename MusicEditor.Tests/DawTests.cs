@@ -1188,10 +1188,10 @@ public sealed class DawTests : IDisposable
         ui.Press("enter");
         ui.Wait(10);
         Assert.Equal(new[] { (0.0, 0.7), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
-        // Legato throughout holds each note until the next begins.
+        // Legato throughout holds each note a little into the next, so the two are down at once.
         Keys(ui, "ctrl+a", "q", "tab", "end", "enter");
         ui.Wait(10);
-        Assert.Equal(new[] { (0.0, 1.0), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
+        Assert.Equal(new[] { (0.0, 1.03), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
         // As it was played: the C was let go before the E, so it stops short of it again.
         Keys(ui, "ctrl+z", "ctrl+z", "ctrl+a", "q", "tab", "up", "enter");
         ui.Wait(10);
@@ -1201,6 +1201,10 @@ public sealed class DawTests : IDisposable
         ui.Wait(10);
         Assert.Equal(new[] { 0.0, 1.0 }, _engine.NotesOf(strip).Select(n => n.Start));
         Assert.All(_engine.NotesOf(strip), n => Assert.InRange(n.Length, 0.9, 1.0));
+        // And legato throughout is still a note held into the next.
+        Keys(ui, "ctrl+a", "q", "tab", "end", "enter");
+        ui.Wait(10);
+        Assert.Equal(1.03, _engine.NotesOf(strip)[0].Length, 6);
         // Both go to the file and come back.
         var score = Score.New();
         score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 4), new[] { new Pitch(0, 0, 4) });

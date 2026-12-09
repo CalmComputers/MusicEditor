@@ -221,9 +221,12 @@ heard in place of the reading.
   played in still sounds for as long as its key was down. "Position
   and length" rounds its length to grid units too and plays it as
   written. Legato "As it falls" does no more; "As it was played"
-  holds a note that ran into the next one until that now begins, and
-  stops one that did not short of it by what it was short by;
-  "Throughout" holds every note until the next begins. The notes are
+  holds a note that ran into the next one into it again, and stops
+  one that did not short of it by what it was short by; "Throughout"
+  holds every note into the next. Into the next is 0.03 of a beat
+  past where it begins, in either mode, since an instrument slurs or
+  glides only where two notes are down at once; the same pitch struck
+  again is let go first. The notes are
   written again as a take from the keyboard is written
   (`Recorder.Tidy`, `Recorder.Write`), so what then overlaps goes to
   another voice; a note keeps its name, its marks, and how hard it is
