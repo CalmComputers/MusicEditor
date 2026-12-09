@@ -398,7 +398,7 @@ public sealed class DawTests : IDisposable
         // A new section is a timeline of its own, and the user is in it.
         // It is named as it is made.
         ui.Press("ctrl+shift+n");
-        ui.Expect("edit selected Section 1");
+        ui.Expect("Name edit selected Section 1");
         ui.Press("enter");
         ui.Expect("timeline bar 1, empty, 4 beats alt l");
         Keys(ui, "2", "g", "a");
@@ -1628,7 +1628,8 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+a");
         ui.Type("2");
         ui.Press("enter");
-        ui.Expect("timeline empty, 2 beats alt l");
+        // The bar after it is empty too, and is said with it, being passed over.
+        ui.Expect("timeline empty, 2 beats and 1 bar alt l");
         ui.Wait(10);
         Assert.Equal("0:60,1:62,10:64,11:65,12:67", Heard(_engine, strip));
         // At the start of a bar, the bars go in before it.
@@ -1688,6 +1689,85 @@ public sealed class DawTests : IDisposable
         ui.Expect("quarter rest");
         ui.Press("right");
         ui.Expect("empty, 2 beats");
+    }
+
+    /// <summary>A section's length is its own: set in its properties with
+    /// its name and whether it loops, said at its double barline, and
+    /// not made longer by a note played just before it comes round
+    /// (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void ASectionHasALengthOfItsOwn()
+    {
+        using var ui = Start();
+        ui.Press("ctrl+shift+n");
+        ui.Expect("Name edit selected Section 1");
+        ui.Press("tab");
+        ui.Expect("Length in bars edit selected 1");
+        ui.Type("2");
+        ui.Press("tab");
+        ui.Expect("Loops when played on its own check box checked");
+        ui.Press("enter");
+        ui.Expect("timeline bar 1, empty, 4 beats and 1 bar alt l");
+        // Its end says how long it is, whatever is in this track.
+        ui.Press("ctrl+end");
+        ui.Press("right");
+        ui.Expect("double barline, 2 bars");
+        Keys(ui, "ctrl+home", "c");
+        // F2 in the sections list is its properties: longer, and with its last bar cut short.
+        Keys(ui, "alt+s", "down");
+        ui.Press("f2");
+        ui.Expect("Name edit selected Section 1");
+        ui.Type("Riff");
+        ui.Press("tab");
+        ui.Expect("Length in bars edit selected 2");
+        ui.Type("3.2");
+        ui.Press("enter");
+        Keys(ui, "alt+l", "ctrl+end", "right");
+        ui.Expect("double barline, 3 bars and 2 beats");
+        // Shorter than what is in it is refused, and the dialog stays.
+        Keys(ui, "ctrl+home", "pagedown", "pagedown", "d");
+        Command(ui, "Section Properties");
+        ui.Expect("Name edit selected Riff");
+        ui.Press("tab");
+        ui.Expect("Length in bars edit selected 3.2");
+        ui.Type("1");
+        ui.Press("enter");
+        ui.Expect("Can't shorten it: notes would be cut off. Delete what is past its end first.");
+        ui.Type("x");
+        ui.Press("enter");
+        ui.Expect("Type a length in bars, or bars and beats, like 4 or 3.2");
+        ui.Press("ctrl+a");
+        ui.Type("3");
+        ui.Press("enter");
+        Keys(ui, "ctrl+end", "right");
+        ui.Expect("double barline, 3 bars");
+        // One step of undo.
+        ui.Press("ctrl+z");
+        Keys(ui, "ctrl+end", "right");
+        ui.Expect("double barline, 3 bars and 2 beats");
+
+        // A key struck just before a section comes round is its first note, and no new bar.
+        var piece = Score.New();
+        var section = piece.AddSection("Loop", new TimeSig(4, 4), new KeySig(0, false));
+        var body = section.Body;
+        var written = Recorder.Quantise(new List<Recorder.Held> { new(1, 1.9, 60, 0.8f), new(3.9, 4.4, 64, 0.8f) },
+            body, Playback.Perform(body, 4), new Fraction(1, 4));
+        Recorder.Write(body, body.Tracks[0], written);
+        Assert.Single(body.Bars);
+        var first = body.Tracks[0].Measures[0].First(e => !e.IsRest);
+        Assert.Equal((Fraction.Zero, 64, -0.1), (first.Offset, first.Notes[0].Pitch.Midi, Math.Round(first.Notes[0].Late, 6)));
+        // In a piece, which does not come round, it is the next bar's.
+        var plain = Score.New();
+        Recorder.Write(plain, plain.Tracks[0], Recorder.Quantise(new List<Recorder.Held> { new(3.9, 4.4, 64, 0.8f) },
+            plain, Playback.Perform(plain), new Fraction(1, 4)));
+        Assert.Equal(2, plain.Bars.Count);
+        // The length and the loop go to the file and come back.
+        body.SetLength(3, new Fraction(1, 2));
+        section.Loops = false;
+        var files = SectionFiles.Save(piece);
+        var read = Score.New();
+        SectionFiles.Load(read, files);
+        Assert.Equal(("2.2", false), (read.Sections[0].Body.LengthText(), read.Sections[0].Loops));
     }
 
     /// <summary>Control+I is the same dialog for the track that is

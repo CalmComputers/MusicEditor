@@ -24,16 +24,19 @@ public sealed class Performance
     /// <summary>The bars of a score one after another, each once, with
     /// no repeat taken: beats as the score counts them from its start,
     /// for bringing notes that are in it to a grid.</summary>
-    public static Performance Straight(Score score)
+    /// <param name="again">The bars come round a second time, so that
+    /// what follows the last is the first: a section's.</param>
+    public static Performance Straight(Score score, bool again = false)
     {
         var straight = new Performance();
         var clock = 0.0;
-        for (var bar = 0; bar < score.Bars.Count; bar++)
-        {
-            var length = score.BarLength(bar).ToDouble() * 4;
-            straight.Bars.Add(new Played(bar, clock, length));
-            clock += length;
-        }
+        for (var pass = 0; pass < (again ? 2 : 1); pass++)
+            for (var bar = 0; bar < score.Bars.Count; bar++)
+            {
+                var length = score.BarLength(bar).ToDouble() * 4;
+                straight.Bars.Add(new Played(bar, clock, length));
+                clock += length;
+            }
         return straight;
     }
 

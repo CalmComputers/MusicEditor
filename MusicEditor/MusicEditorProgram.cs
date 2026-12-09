@@ -575,7 +575,7 @@ public static class MusicEditorProgram
             var heard = _session.Score.Flatten();
             _mixer.Reconcile(_session.Root);
             // A section on its own goes round and round.
-            _playback.Sync(heard, _mixer.StripOfPart, _session.Scope is null ? 1 : SectionLoops);
+            _playback.Sync(heard, _mixer.StripOfPart, Loops);
             _mixer.SyncLanes(_playback.Performance, heard, _session.Score);
             var live = _mixer.StripOfPart(_session.Track.Part) ?? -1;
             if (live != _liveStrip)
@@ -720,29 +720,9 @@ public static class MusicEditorProgram
             _syncingTracks = was;
         }
 
-        private void NewSection()
-        {
-            var score = _session.Score;
-            var bar = Math.Min(_session.Pos.Bar, score.Bars.Count - 1);
-            var taken = _session.Root.Sections.Select(s => s.Name).ToHashSet();
-            var number = 1;
-            while (taken.Contains($"Section {number}"))
-                number++;
-            // Named as it is made; Escape makes no section.
-            Ask($"Section {number}", name =>
-            {
-                if (name.Length == 0)
-                    return "Type a name";
-                _session.Remember("new section");
-                var section = _session.Root.AddSection(name, score.TimeAt(bar), score.KeyAt(bar));
-                _session.EnterSection(section.Id, from: null);
-                SyncTracks();
-                _timeline.Reset();
-                UpdateTaskName();
-                return null;
-            });
-        }
+        private void NewSection() => AskSection(null);
 
+        /// <summary>F2 in the sections list: the section's properties.</summary>
         private void RenameSection()
         {
             if (_sections.SelectedIndex < 1 || _sections.SelectedIndex > _session.Root.Sections.Count)
@@ -750,18 +730,96 @@ public static class MusicEditorProgram
                 _app.Announce("Can't rename the song");
                 return;
             }
-            var id = _session.Root.Sections[_sections.SelectedIndex - 1].Id;
-            Ask(_session.Root.Find(id)!.Name, text =>
+            AskSection(_session.Root.Sections[_sections.SelectedIndex - 1].Id);
+        }
+
+        /// <summary>The section the user is in, its properties.</summary>
+        private void SectionProperties()
+        {
+            if (_session.Scope is { } id)
+                AskSection(id);
+            else
+                _app.Announce("Not in a section");
+        }
+
+        /// <summary>A section's properties (Rory, 10 December 2026): its
+        /// name, how long it is, and whether it goes round when it is
+        /// heard on its own. With no section, a new one is made of them
+        /// and gone into; Escape makes none. The length is in bars, "4",
+        /// or bars and the beats of a last bar cut short, "3.2": a
+        /// section's length is its own to say, and is not what happens
+        /// to be in it.</summary>
+        private void AskSection(int? id)
+        {
+            var score = _session.Score;
+            var bar = Math.Min(_session.Pos.Bar, score.Bars.Count - 1);
+            var existing = id is { } known ? _session.Root.Find(known) : null;
+            if (id is not null && existing is null)
+                return;
+            var taken = _session.Root.Sections.Select(s => s.Name).ToHashSet();
+            var number = 1;
+            while (taken.Contains($"Section {number}"))
+                number++;
+            var dialog = _app.OpenDialog();
+            var name = new EditBox(dialog, "Name") { Text = existing?.Name ?? $"Section {number}" };
+            var length = new EditBox(dialog, "Length in bars") { Text = existing?.Body.LengthText() ?? "1" };
+            var loops = new CheckBox(dialog, "Loops when played on its own", existing?.Loops ?? true);
+            var ok = new Button(dialog, "OK");
+            var cancel = new Button(dialog, "Cancel");
+            ok.Activated += () =>
             {
-                if (text.Length == 0)
-                    return "Type a name";
-                _session.Remember("rename section");
-                if (_session.Root.Find(id) is { } section)
-                    section.Name = text;
+                var named = name.Text.Trim();
+                if (named.Length == 0)
+                {
+                    _app.Announce("Type a name");
+                    return;
+                }
+                // Whole bars, then after a point the beats of a last bar cut short.
+                var typed = length.Text.Trim().Split('.', 2);
+                var beats = typed.Length == 2 ? ParseDecimal(typed[1]) : Fraction.Zero;
+                if (!int.TryParse(typed[0], out var whole) || whole < 0 || whole > 9999 || beats is not { } extra
+                    || (whole == 0 && extra.IsZero))
+                {
+                    _app.Announce("Type a length in bars, or bars and beats, like 4 or 3.2");
+                    return;
+                }
+                var time = existing is null ? score.TimeAt(bar)
+                    : existing.Body.TimeAt(Math.Min(whole, existing.Body.Bars.Count - 1));
+                var cut = extra.IsZero ? (Fraction?)null : extra * time.Beat;
+                if (cut >= time.Length)
+                {
+                    _app.Announce("Type fewer beats than a bar has");
+                    return;
+                }
+                _session.Remember(existing is null ? "new section" : "section properties");
+                var section = existing is null
+                    ? _session.Root.AddSection(named, score.TimeAt(bar), score.KeyAt(bar))
+                    : _session.Root.Find(existing.Id)!;
+                var body = section.Body;
+                if (body.SetLength(whole + (cut is null ? 0 : 1), cut) is { } refusal)
+                {
+                    _session.Forget();
+                    _app.Announce(refusal);
+                    return;
+                }
+                (section.Name, section.Loops) = (named, loops.Checked);
+                dialog.Close();
+                if (existing is null)
+                    _session.EnterSection(section.Id, from: null);
+                else
+                    _session.Settle();
                 SyncTracks();
+                if (existing is null)
+                    _timeline.Reset();
+                else
+                    _timeline.Landing();
                 UpdateTaskName();
-                return null;
-            });
+            };
+            cancel.Activated += dialog.Close;
+            _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
+            name.Focus();
+            dialog.AnnounceOpened();
         }
 
         private void DeleteSection()
@@ -954,6 +1012,11 @@ public static class MusicEditorProgram
         /// before it stops.</summary>
         private const int SectionLoops = 64;
 
+        /// <summary>How many times over what is heard goes: a section
+        /// that loops, heard on its own, many; the piece, and a section
+        /// that does not, once.</summary>
+        private int Loops => _session.Section is { Loops: true } ? SectionLoops : 1;
+
         // What a take has written so far, where it goes round a section
         // and is written a pass at a time, and which pass it is in.
         private (int Notes, int Voices, int Dropped) _recorded;
@@ -996,7 +1059,7 @@ public static class MusicEditorProgram
                 {
                     Directory.CreateDirectory(folder);
                     File.WriteAllText(Path.Combine(folder, $"take-{DateTime.Now:yyyyMMdd-HHmmss-fff}.json"),
-                        Recorder.Capture(held, score, _timeline.CurrentDuration, mono, _session.Scope is null ? 1 : SectionLoops));
+                        Recorder.Capture(held, score, _timeline.CurrentDuration, mono, Loops));
                 }
                 catch (Exception)
                 {
@@ -1016,9 +1079,9 @@ public static class MusicEditorProgram
         /// written as it ends, so it is heard on the next.</summary>
         private void WritePasses()
         {
-            if (!_recording || _session.Scope is null || !_playback.Playing)
+            if (!_recording || Loops == 1 || !_playback.Playing)
                 return;
-            var length = _playback.Performance.Length / SectionLoops;
+            var length = _playback.Performance.Length / Loops;
             if (length <= 0)
                 return;
             var pass = (int)Math.Floor(_engine.Beat / length);
@@ -1050,6 +1113,10 @@ public static class MusicEditorProgram
             // The take is one change, begun here: recording at the double
             // barline makes its bar.
             _session.Remember("record");
+            // A section that goes round has no bar after its last to record into: from
+            // its double barline the take starts where the section does.
+            if (Loops > 1 && _session.Pos.Bar >= _session.Score.Bars.Count)
+                _session.Pos = new Pos(0, Fraction.Zero);
             _session.Score.EnsureBars(_session.Pos.Bar + 1);
             Sync();
             _engine.TakeKeys();
@@ -1058,8 +1125,8 @@ public static class MusicEditorProgram
             _recordFrom = _session.Pos;
             _recordFromBeat = _playback.Performance.BeatOf(_recordFrom) ?? 0;
             _recorded = default;
-            _recordPass = _session.Scope is null ? 0
-                : (int)Math.Floor(_recordFromBeat / Math.Max(1e-9, _playback.Performance.Length / SectionLoops));
+            _recordPass = Loops == 1 ? 0
+                : (int)Math.Floor(_recordFromBeat / Math.Max(1e-9, _playback.Performance.Length / Loops));
             _recording = _playback.Play(_session.Score, _recordFrom, recording: true);
             if (!_recording)
                 _session.Revert();
@@ -2712,6 +2779,8 @@ public static class MusicEditorProgram
             Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,
                 "What the piece starts with: its tempo, time signature and key");
 
+            Add("Section Properties", "Sections", null, SectionProperties,
+                "The name and length of the section you are in, and whether it loops when played on its own");
             Add("New Section", "Sections", KeyCombo.CtrlShift(Key.Char('n')), NewSection,
                 "A stretch of music with a timeline of its own, to put in the piece wherever it is wanted");
             Add("New Track", "Tracks", KeyCombo.WithCtrl(Key.Char('t')), NewTrack, "Another instrument");

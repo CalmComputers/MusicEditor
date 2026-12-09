@@ -182,7 +182,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             return;
         _regridded = grid;
         var score = Score;
-        var straight = Performance.Straight(score);
+        // A section goes round: a note that falls on its end is its first, as it is for a take.
+        var straight = Performance.Straight(score, again: score.Own is not null);
         var remembered = false;
         foreach (var lanes in score.Tracks.GroupBy(t => (t.Part, t.Staff)).Select(g => g.OrderBy(t => t.Voice).ToList()).ToList())
         {
@@ -336,7 +337,9 @@ public sealed class TimelineView : Widget, ICommandOwner
         switch (_session.Here)
         {
             case At.PastEnd:
-                parts.Add("double barline");
+                // A section's end says how long the section is: its length is its
+                // own, and is there whether or not this track has anything in it.
+                parts.Add(Score.Own is null ? "double barline" : $"double barline, {SaidLength()}");
                 break;
             case At.On { Element: var element }:
                 if (_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count)
@@ -351,8 +354,18 @@ public sealed class TimelineView : Widget, ICommandOwner
                 parts.Add($"inside {Named(element, pos.Bar)}, {Words.Beats(pos.Offset - element.Offset, time)} in");
                 break;
             case At.Gap gap:
-                parts.Add($"empty, {Words.Beats(gap.End - pos.Offset, time)}");
-                break;
+                {
+                    // The empty bars after it are part of it: with nothing in them in this
+                    // track they are passed over, and so would go unheard of.
+                    var empty = 0;
+                    if (gap.End >= Score.BarLength(pos.Bar))
+                        for (var bar = pos.Bar + 1; bar < Score.Bars.Count && Track.Measures[bar].Count == 0
+                             && Score.InstanceAt(Track, bar) is null; bar++)
+                            empty++;
+                    parts.Add($"empty, {Words.Beats(gap.End - pos.Offset, time)}"
+                        + (empty == 0 ? "" : empty == 1 ? " and 1 bar" : $" and {empty} bars"));
+                    break;
+                }
             case At.InSection { Instance: var instance }:
                 {
                     var name = Score.Find(instance.Section)?.Name ?? "";
@@ -369,6 +382,17 @@ public sealed class TimelineView : Widget, ICommandOwner
                 }
         }
         return string.Join(", ", parts);
+    }
+
+    /// <summary>How long the timeline is, said: "4 bars", "3 bars and 2 beats".</summary>
+    private string SaidLength()
+    {
+        var bars = Score.Bars.Count;
+        var time = Score.TimeAt(bars - 1);
+        if (Score.Bars[^1].Length is not { } last || last >= time.Length)
+            return bars == 1 ? "1 bar" : $"{bars} bars";
+        var whole = bars - 1;
+        return whole == 0 ? Words.Beats(last, time) : $"{(whole == 1 ? "1 bar" : $"{whole} bars")} and {Words.Beats(last, time)}";
     }
 
     /// <summary>Says an outcome in place of the reading: the key's own

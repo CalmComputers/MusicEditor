@@ -130,11 +130,17 @@ public static class Recorder
         {
             int bar;
             double into;
+            int? after = null;
             if (beat < performance.Length || performance.Bars.Count == 0)
             {
-                var played = performance.Bars.Count == 0 ? default : performance.Bars[performance.IndexAt(beat)];
+                var index = performance.Bars.Count == 0 ? 0 : performance.IndexAt(beat);
+                var played = performance.Bars.Count == 0 ? default : performance.Bars[index];
                 bar = played.Bar;
                 into = Math.Max(0, beat - played.Start) / 4;
+                // The bar played next, which is not always the next bar: a section
+                // going round is at its first bar again, and a repeat at its start.
+                if (index + 1 < performance.Bars.Count)
+                    after = performance.Bars[index + 1].Bar;
             }
             else
             {
@@ -147,8 +153,12 @@ public static class Recorder
             }
             var whole = score.BarLength(bar);
             var offset = grid * Units(into);
+            // A key struck just before a barline is the next bar's first note; before
+            // the end of a section that is going round, the section's first, and no
+            // new bar on the end of it (Rory, 10 December 2026: "something I'm doing
+            // ... is making the section longer").
             var at = offset >= whole
-                ? score.Absolute(new Pos(bar + 1, Fraction.Zero))
+                ? score.Absolute(new Pos(after ?? bar + 1, Fraction.Zero))
                 : score.Absolute(new Pos(bar, offset));
             return (at, (into - Fraction.Min(offset, whole).ToDouble()) * 4, bar);
         }

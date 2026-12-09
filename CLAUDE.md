@@ -566,6 +566,26 @@ sections, on the place after the last thing in the track, which is
 where the piece is carried on, and on the double barline; with
 nothing but silence left that way, on the start of the piece.
 
+A section's length is its own to say, and not what happens to be in
+it (Rory, 10 December 2026). Its properties, the dialog New Section
+makes one in, F2 in the sections list opens, and Section Properties
+opens for the one the user is in, are its name, its length, and
+whether it loops when played on its own (`Section.Loops`; not, it is
+heard once, and a take in it is one pass). The length is typed in
+bars, "4", or bars and the beats of a last bar cut short, "3.2"
+(`Score.SetLength`, `Score.LengthText`: the last bar's own `Length`,
+so no time signature is needed for it, which the sections' list in
+the file keeps as `last`). Shorter than the notes in it is refused;
+empty bars and rests past the new end go. A section's double barline
+says its length, "double barline, 3 bars and 2 beats", whichever
+track the user is on; and anywhere, empty space that runs to the end
+of its bar says the empty bars after it too, "empty, 2 beats and 3
+bars", since those are passed over. A section that goes round does
+not grow by being played into: a key struck just before a barline is
+written on the bar played next (`Recorder.Quantise`), which at a
+section's end is its first bar, and a take begun at its double
+barline starts at its first bar; `TimelineView.Regrid` does the same.
+
 Moved by the grid (Alt with Left and Right) onto silence, a rest or
 empty space, the cursor says where it is, "bar 1 beat 3 50%", and
 not how much silence there is: the grid goes to places, and that one

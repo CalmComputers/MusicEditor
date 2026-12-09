@@ -12,6 +12,11 @@ public sealed class Section
     public int Id;
     public string Name = "";
     public Score Body = new();
+
+    /// <summary>Whether it goes round when it is heard on its own, in its
+    /// own timeline: over and over, to be played along with and
+    /// recorded into. Not, it is played once and stops.</summary>
+    public bool Loops = true;
 }
 
 /// <summary>One use of a section in a timeline, the piece's or another
@@ -75,7 +80,7 @@ public sealed partial class Score
         {
             var body = section.Body.Clone();
             body.Root = copy;
-            copy.Sections.Add(new Section { Id = section.Id, Name = section.Name, Body = body });
+            copy.Sections.Add(new Section { Id = section.Id, Name = section.Name, Body = body, Loops = section.Loops });
         }
     }
 
@@ -191,6 +196,54 @@ public sealed partial class Score
         var instance = new Instance { Section = section, Bar = bar, Bars = 0, Track = track?.Id ?? 0, Automation = automation };
         // Before the others that start here, which it moves later.
         Instances.Insert(0, instance);
+        Piece.Reflow();
+        return null;
+    }
+
+    /// <summary>How long this timeline is, as it is typed and said: its
+    /// bars, and where its last is cut short, the whole bars, a point,
+    /// and the beats of the last: "4", "3.2".</summary>
+    public string LengthText()
+    {
+        if (Bars.Count == 0 || Bars[^1].Length is not { } last || last >= TimeAt(Bars.Count - 1).Length)
+            return Bars.Count.ToString();
+        var beats = last / TimeAt(Bars.Count - 1).Beat;
+        return $"{Bars.Count - 1}.{beats.ToDouble().ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}";
+    }
+
+    /// <summary>Makes this timeline so many bars long, the last of them
+    /// cut short where <paramref name="last"/> says how long it is: a
+    /// section's length is its own to say (Rory, 10 December 2026), and
+    /// a bar cut short at its end needs no time signature of its own.
+    /// Empty bars and rests past the new end go; notes and sections
+    /// there are not cut off. Returns why not, or null.</summary>
+    public string? SetLength(int bars, Fraction? last)
+    {
+        if (bars < 1)
+            return "Type a length of a bar or more";
+        bool Past(Track track) =>
+            track.Measures.Skip(bars).Any(m => m.Any(e => !e.IsRest))
+            || (last is { } cut && bars - 1 < track.Measures.Count && track.Measures[bars - 1].Any(e => !e.IsRest && e.End > cut));
+        if (Tracks.Any(Past) || Instances.Any(i => i.Bar + i.Bars > bars))
+            return "Can't shorten it: notes would be cut off. Delete what is past its end first.";
+        // The bar that was last and cut short is whole again, unless it still is.
+        if (Bars.Count > 0)
+            Bars[^1].Length = null;
+        if (bars < Bars.Count)
+        {
+            Bars.RemoveRange(bars, Bars.Count - bars);
+            foreach (var track in Tracks)
+                if (track.Measures.Count > bars)
+                    track.Measures.RemoveRange(bars, track.Measures.Count - bars);
+            Passengers = Passengers.Where(p => p.Key.Bar < bars).ToDictionary(p => p.Key, p => p.Value);
+        }
+        EnsureBars(bars);
+        if (last is { } length && length < TimeAt(bars - 1).Length)
+        {
+            Bars[bars - 1].Length = length;
+            foreach (var track in Tracks)
+                track.Measures[bars - 1].RemoveAll(e => e.End > length);
+        }
         Piece.Reflow();
         return null;
     }
@@ -465,6 +518,10 @@ public static class SectionFiles
                 ["id"] = section.Id,
                 ["name"] = section.Name,
                 ["bars"] = body.Bars.Count,
+                ["loops"] = section.Loops,
+                // A last bar cut short, as a fraction of a whole note.
+                ["last"] = body.Bars[^1].Length is { } last && body.Bars.Count > 1
+                    ? new JsonArray(last.Num, last.Den) : null,
                 ["tempos"] = new JsonArray(Enumerable.Range(0, body.Bars.Count).Where(b => body.Bars[b].Tempo is not null)
                     .Select(b => (JsonNode)JsonValue.Create(b)).ToArray()),
                 ["instances"] = Instances(body),
@@ -543,6 +600,8 @@ public static class SectionFiles
             // As many bars as it had, and a tempo only where one was put.
             var bars = Math.Max(1, (int?)entry["bars"] ?? body.Bars.Count);
             body.EnsureBars(bars);
+            if (entry["last"] is JsonArray { Count: 2 } cut && (long?)cut[0] is { } num && (long?)cut[1] is { } den && den > 0)
+                body.Bars[^1].Length = new Fraction(num, den);
             var tempos = (entry["tempos"] as JsonArray)?.Select(t => (int?)t ?? -1).ToHashSet() ?? new HashSet<int>();
             for (var bar = 0; bar < body.Bars.Count; bar++)
                 if (!tempos.Contains(bar))
@@ -565,7 +624,10 @@ public static class SectionFiles
                 }
                 track.Id = same.Id;
             }
-            var section = new Section { Id = id, Name = (string?)entry["name"] ?? $"Section {id}", Body = body };
+            var section = new Section
+            {
+                Id = id, Name = (string?)entry["name"] ?? $"Section {id}", Body = body, Loops = (bool?)entry["loops"] ?? true,
+            };
             piece.Sections.Add(section);
             read.Add((section, entry));
         }
