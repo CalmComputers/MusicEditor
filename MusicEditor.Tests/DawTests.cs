@@ -1798,17 +1798,17 @@ public sealed class DawTests : IDisposable
         Recorder.Write(third, third.Tracks[0], Recorder.Quantise(triplets, third, Playback.Perform(third), new Fraction(1, 6)));
         Assert.Equal(new[] { Fraction.Zero, new Fraction(1, 12) }, third.Tracks[0].Measures[0].Where(e => !e.IsRest).Select(e => e.Offset));
 
-        // Quantize: two Cs an eighth apart, brought to a quarter grid, are still two.
+        // Quantize: two Cs a sixteenth apart, brought to a quarter grid, are still two, an eighth apart.
         var path = Path.Combine(_folder, "again.musicxml");
         var typed = Score.New();
-        typed.Place(typed.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 8), new[] { new Pitch(0, 0, 4) });
-        typed.Place(typed.Tracks[0], new Pos(0, new Fraction(1, 8)), new Fraction(1, 8), new[] { new Pitch(0, 0, 4) });
+        typed.Place(typed.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 16), new[] { new Pitch(0, 0, 4) });
+        typed.Place(typed.Tracks[0], new Pos(0, new Fraction(1, 16)), new Fraction(1, 16), new[] { new Pitch(0, 0, 4) });
         File.WriteAllText(path, MusicXml.Write(typed));
         using var ui = Start(path);
         Keys(ui, "4", "ctrl+a", "q", "home");
         ui.Press("enter");
         ui.Press("ctrl+s");
-        Assert.Equal(new[] { "v1 bar 1 0 1/8 60", "v1 bar 1 1/8 1/8 60" }, Written(MusicXml.Read(File.ReadAllText(path))));
+        Assert.Equal(new[] { "v1 bar 1 0 1/8 60", "v1 bar 1 1/8 1/16 60" }, Written(MusicXml.Read(File.ReadAllText(path))));
     }
 
     /// <summary>Control+I is the same dialog for the track that is
