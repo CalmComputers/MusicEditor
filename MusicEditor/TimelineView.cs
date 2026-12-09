@@ -413,6 +413,16 @@ public sealed class TimelineView : Widget, ICommandOwner
                 : Chords.Name(element.Notes.Select(n => n.Pitch).ToList(), _session.Chords, Score.KeyFor(Track, bar),
                     _session.Root.ChordNames));
 
+    /// <summary>What is said of notes that have just been changed, moved
+    /// up or down or given other names: as the setting has notes said
+    /// (Rory, 10 December 2026), the chord they now make where chords
+    /// are named and they make one, their names otherwise, and nothing
+    /// where only lengths are said, the notes being heard.</summary>
+    private string? Saying(IReadOnlyList<Pitch> pitches, int bar) =>
+        Nameless ? null
+        : Chords.Name(pitches, _session.Chords, Score.KeyFor(Track, bar), _session.Root.ChordNames)
+            ?? string.Join(", ", pitches.OrderBy(p => p.Midi).Select(p => Words.PitchName(p)));
+
     /// <summary>Sounds an element as it is played: a chord together, a
     /// slide from its first note to its last.</summary>
     private void Hear(Element element)
@@ -1611,8 +1621,10 @@ public sealed class TimelineView : Widget, ICommandOwner
         // A tie to a note outside the selection has nothing to hold now.
         Score.FixTies(Track);
         Refresh();
-        var first = string.Join(", ", chords[0].Element.Notes.Select(n => Words.PitchName(n.Pitch)));
-        Say(chords.Count == 1 ? first : $"{first}, and {chords.Count - 1} more");
+        if (Saying(chords[0].Element.Notes.Select(n => n.Pitch).ToList(), chords[0].Bar) is { } first)
+            Say(chords.Count == 1 ? first : $"{first}, and {chords.Count - 1} more");
+        else
+            App.Quiet();
         Sound?.Invoke(chords[0].Element.Notes.Select(n => n.Pitch).ToList());
         Edited();
     }
@@ -1664,7 +1676,10 @@ public sealed class TimelineView : Widget, ICommandOwner
         }
         _reference = to[^1];
         Refresh();
-        Say(string.Join(", ", to.OrderBy(p => p.Midi).Select(p => Words.PitchName(p))));
+        if (Saying(to, bar) is { } said)
+            Say(said);
+        else
+            App.Quiet();
         Sound?.Invoke(to);
         Edited();
     }

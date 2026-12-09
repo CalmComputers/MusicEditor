@@ -553,6 +553,10 @@ octave with the bass first (`Chords.Signature`), kept in the file as
 the identification's `miscellaneous-field` named chord-names. It is
 one step of undo.
 
+Notes moved up or down, or respelled, are said the same way
+(`TimelineView.Saying`): the chord they now make, their names, or
+nothing.
+
 Whatever is said of a note or chord is heard too, where notes are
 played as the cursor moves: landed on, and, while selecting, the one
 element a move took in; a stretch of several is counted and not

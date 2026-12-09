@@ -1466,6 +1466,12 @@ public sealed class DawTests : IDisposable
         ui.Expect("C major quarter");
         ui.Press("right");
         ui.Expect("F 4 quarter");
+        // Moved up a semitone, it is said as the setting says notes: the chord it is now.
+        ui.Press("ctrl+home");
+        ui.Press("n");
+        ui.Expect("C sharp major");
+        ui.Press("shift+n");
+        ui.Expect("C major");
         settings.ChordNames = (int)ChordNaming.Classical;
         Keys(ui, "ctrl+home", "delete", "shift+e", "shift+g", "shift+c", "ctrl+home");
         ui.Wait(10);
@@ -1476,6 +1482,9 @@ public sealed class DawTests : IDisposable
         ui.Wait(10);
         Keys(ui, "ctrl+end", "ctrl+home");
         ui.Expect("3 notes, quarter");
+        // Moved, it is heard and nothing is said.
+        ui.Press("n");
+        ui.ExpectNoSpeech();
         ui.Press("ctrl+end");
         ui.Press("d");
         ui.ExpectNoSpeech();
