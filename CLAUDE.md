@@ -550,7 +550,15 @@ Keyboard Mode (F8) turns between two uses of it:
   held longer, it is two parts sounding together and no slur; notes struck together and let go within a
   grid unit of each other are one chord; and whatever still overlaps
   goes to the next voice of the same staff that will take it, a new
-  voice where none will, up to four. A take goes in beside what is
+  voice where none will, as many as it takes. Where the track's
+  instrument plays one note at a time there is one line instead: a
+  note ends where the next begins, however long its key was down,
+  and is slurred into it where it was down as that was struck, so
+  nothing goes to another voice (`Recorder.Cut`). Which it is, is
+  the patch's to say: the polyphony of its CalmSynth's note, "mono
+  with glide" or "mono retriggering", read from the instrument's
+  saved state as the take is written (`Mixer.Mono`). Quantize cuts a
+  mono track's notes the same way. A take goes in beside what is
   there, by the score's rules, on the cursor's staff. Each note keeps
   how hard it was struck (`Note.Velocity`). The file keeps the three
   as a note's `attack`, `release` and `dynamics`.

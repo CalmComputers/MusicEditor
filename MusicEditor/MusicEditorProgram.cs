@@ -218,6 +218,7 @@ public static class MusicEditorProgram
                 AskGrid = AskGrid,
                 AskHumanize = AskHumanize,
                 AskQuantize = AskQuantize,
+                Mono = () => _mixer.Mono(_session.Track.Part),
                 ScoreChanged = OnScoreChanged,
                 AskSection = AskSection,
                 AskTimes = AskTimes,
@@ -926,7 +927,8 @@ public static class MusicEditorProgram
             if (held.Count == 0)
                 return;
             var score = _session.Score;
-            var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration);
+            var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration,
+                _mixer.Mono(_session.Track.Part));
             var outcome = Recorder.Write(score, _session.Track, written);
             _recorded = (_recorded.Notes + outcome.Notes, _recorded.Voices + outcome.Voices, _recorded.Dropped + outcome.Dropped);
             // The take goes into the score long after the step of undo it

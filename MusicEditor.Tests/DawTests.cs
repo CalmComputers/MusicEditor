@@ -742,6 +742,48 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void AMonoInstrumentsTakeIsOneLine()
+    {
+        // A C held on under a D, and an E after the D was let go.
+        var held = new[]
+        {
+            new Recorder.Held(0.0, 3.4, 60, 0.7f),
+            new Recorder.Held(1.0, 1.9, 62, 0.7f),
+            new Recorder.Held(2.0, 3.0, 64, 0.7f),
+        };
+        string Lane(Track t) => string.Join(" ", t.Measures[0].Select(e => $"{e.Offset}:{Words.Element(e, Names.American)}"));
+        // Many notes at a time, the C is a part of its own.
+        var poly = Score.New();
+        var written = Recorder.Quantise(held, poly, Playback.Perform(poly), new Fraction(1, 4));
+        Assert.Equal(new Recorder.Outcome(3, 1, 0), Recorder.Write(poly, poly.Tracks[0], written));
+        // One at a time, the C ends where the D begins and is slurred into it; nothing goes to another voice.
+        var mono = Score.New();
+        written = Recorder.Quantise(held, mono, Playback.Perform(mono), new Fraction(1, 4), mono: true);
+        Assert.Equal(new Recorder.Outcome(3, 0, 0), Recorder.Write(mono, mono.Tracks[0], written));
+        Assert.Equal("0:C 4 quarter, slur 1/4:D 4 quarter 1/2:E 4 quarter", Lane(mono.Tracks[0]));
+        // Which it is, is the patch's to say.
+        Assert.False(Mixer.MonoState(Mixer.DefaultState));
+        var text = System.Text.Encoding.UTF8.GetString(Mixer.DefaultState, 8, Mixer.DefaultState.Length - 8)
+            .Replace("16 voices", "mono with glide");
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        Assert.True(Mixer.MonoState(BitConverter.GetBytes((ulong)bytes.Length).Concat(bytes).ToArray()));
+        Assert.False(Mixer.MonoState(null));
+    }
+
+    [Fact]
+    public void ATakeMakesAsManyVoicesAsItNeeds()
+    {
+        // Six notes struck together, each a beat longer than the last: the two
+        // shortest are a chord, and the other four a voice each, five voices in all.
+        var score = Score.New();
+        score.EnsureBars(2);
+        var held = Enumerable.Range(0, 6).Select(i => new Recorder.Held(0.0, 1.0 + i, 60 + i, 0.7f)).ToList();
+        var written = Recorder.Quantise(held, score, Playback.Perform(score), new Fraction(1, 4));
+        Assert.Equal(new Recorder.Outcome(6, 4, 0), Recorder.Write(score, score.Tracks[0], written));
+        Assert.Equal(5, score.Tracks.Count);
+    }
+
+    [Fact]
     public void ASlurGoesToTheFileAsOneSlurAndComesBack()
     {
         var score = Score.New();

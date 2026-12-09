@@ -225,6 +225,40 @@ public sealed class Mixer
         }
     }
 
+    /// <summary>Whether a part's instrument plays one note at a time: its
+    /// CalmSynth's patch says so, in its note's polyphony.</summary>
+    public bool Mono(int part) =>
+        StripOfPart(part) is { } strip && MonoState(_engine.PluginState(strip, effect: false));
+
+    /// <summary>Whether the patch in a CalmSynth's saved state is mono:
+    /// its polyphony is "mono with glide" or "mono retriggering", and
+    /// otherwise a number of voices.</summary>
+    public static bool MonoState(byte[]? state)
+    {
+        if (state is null || state.Length < 8)
+            return false;
+        try
+        {
+            var root = System.Text.Json.Nodes.JsonNode.Parse(state.AsSpan(8));
+            var patch = System.Text.Json.Nodes.JsonNode.Parse(root!["fields"]!["patch"]!.GetValue<string>());
+            string? Polyphony(System.Text.Json.Nodes.JsonNode? node) => node switch
+            {
+                System.Text.Json.Nodes.JsonObject o => o.TryGetPropertyValue("polyphony", out var said)
+                    && said is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var text)
+                        ? text
+                        : o.Select(p => Polyphony(p.Value)).FirstOrDefault(t => t is not null),
+                System.Text.Json.Nodes.JsonArray a => a.Select(Polyphony).FirstOrDefault(t => t is not null),
+                _ => null,
+            };
+            return Polyphony(patch)?.StartsWith("mono", StringComparison.OrdinalIgnoreCase) == true;
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException
+                                      or NullReferenceException or FormatException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>A saved state's patch with its name taken out, which the
     /// track gives it: two states with the same patch come out the same.
     /// A state that cannot be read so comes out as itself.</summary>

@@ -28,9 +28,6 @@ public static class Recorder
     /// <summary>What a take came to.</summary>
     public readonly record struct Outcome(int Notes, int Voices, int Dropped);
 
-    /// <summary>The most voices a take will spread over on one staff.</summary>
-    public const int MostVoices = 4;
-
     /// <summary>Pairs each key going down with its coming up. A key
     /// still down at the end is let go there.</summary>
     public static List<Held> Pair(IEnumerable<KeyEvent> keys, double end)
@@ -60,8 +57,12 @@ public static class Recorder
     /// time signatures; a start that rounds to the barline is the next
     /// bar's first place. Lengths are rounded to grid units, one at
     /// least. Beats past the end of the piece fall in bars that carry
-    /// on in the last time signature.</summary>
-    public static List<Written> Quantise(IReadOnlyList<Held> take, Score score, Performance performance, Fraction grid)
+    /// on in the last time signature. Where the instrument plays one
+    /// note at a time (<paramref name="mono"/>), so does the take: a
+    /// note ends where the next begins, however long its key was down,
+    /// and is slurred into it where it was down as that was struck.</summary>
+    public static List<Written> Quantise(IReadOnlyList<Held> take, Score score, Performance performance, Fraction grid,
+        bool mono = false)
     {
         var notes = new List<Loose>();
         var keys = new List<Held>();
@@ -105,10 +106,26 @@ public static class Recorder
         {
             var next = Enumerable.Range(0, notes.Count).Where(j => notes[j].Start > notes[i].Start)
                 .OrderBy(j => notes[j].Start).ThenBy(j => keys[j].On).Select(j => (int?)j).FirstOrDefault();
-            if (next is { } after && keys[i].Off >= keys[after].On && keys[i].Off - keys[after].On <= grid.ToDouble() * 4)
+            if (next is { } after && keys[i].Off >= keys[after].On
+                && (mono || keys[i].Off - keys[after].On <= grid.ToDouble() * 4))
                 notes[i] = notes[i] with { Marks = notes[i].Marks | Marks.Slur };
         }
+        if (mono)
+            Cut(notes);
         return Tidy(notes, score, grid);
+    }
+
+    /// <summary>One note at a time: each note that runs into a later one
+    /// ends where that begins.</summary>
+    public static void Cut(List<Loose> notes)
+    {
+        for (var i = 0; i < notes.Count; i++)
+        {
+            var (start, end) = (notes[i].Start, notes[i].Start + notes[i].Length);
+            var later = notes.Where(n => n.Start > start && n.Start < end).Select(n => (Fraction?)n.Start).Min();
+            if (later is { } next)
+                notes[i] = notes[i] with { Length = next - start };
+        }
     }
 
     /// <summary>A written note's start and length brought to the grid:
@@ -170,8 +187,8 @@ public static class Recorder
     /// <summary>Writes a take into a track, beside what is there. A note
     /// the track will not take, having notes of another length where it
     /// falls, goes to the next voice of the same staff that will, and
-    /// to a new voice where none will, up to <see cref="MostVoices"/>;
-    /// past that it is dropped.</summary>
+    /// to a new voice where none will, as many as it takes. One that even
+    /// a new voice will not take is dropped.</summary>
     public static Outcome Write(Score score, Track target, IReadOnlyList<Written> notes)
     {
         int placed = 0, voices = 0, dropped = 0;
@@ -183,7 +200,7 @@ public static class Recorder
             var lanes = score.Tracks.Where(t => t.Part == target.Part && t.Staff == target.Staff)
                 .OrderBy(t => t == target ? 0 : 1).ThenBy(t => t.Voice).ToList();
             var into = lanes.FirstOrDefault(t => score.PlaceOrJoin(t, note.Start, note.Length, new[] { pitch }) is null);
-            if (into is null && lanes.Count < MostVoices)
+            if (into is null)
             {
                 var siblings = score.Tracks.Where(t => t.Part == target.Part).ToList();
                 var partName = target.PartName.Length > 0 ? target.PartName : target.Name;

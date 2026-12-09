@@ -105,6 +105,9 @@ public sealed class TimelineView : Widget, ICommandOwner
     public Action? AskHumanize { get; init; }
     public Action? AskQuantize { get; init; }
 
+    /// <summary>Whether the track's instrument plays one note at a time.</summary>
+    public Func<bool>? Mono { get; init; }
+
     /// <summary>What Humanize draws from; a test gives it a seed.</summary>
     internal Random Chance { get; set; } = new();
 
@@ -1807,6 +1810,9 @@ public sealed class TimelineView : Widget, ICommandOwner
         var slurred = notes.Where(n => n.Slurred).Select(n => n.Was).ToHashSet();
         var loose = notes.Select(n => new Recorder.Loose(n.Start, n.Length, n.Note.Pitch.Midi, n.Note.Velocity,
             n.Note.Pitch, slurred.Contains(n.Was) ? n.Marks | Marks.Slur : n.Marks & ~Marks.Slur, Played: n.Sounds)).ToList();
+        // An instrument of one note at a time has one line: nothing runs past the next.
+        if (Mono?.Invoke() == true)
+            Recorder.Cut(loose);
         var outcome = Recorder.Write(Score, Track, Recorder.Tidy(loose, Score, grid));
         _session.Anchor = null;
         Settle();
