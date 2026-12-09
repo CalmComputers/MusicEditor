@@ -243,6 +243,16 @@ public static class MusicEditorProgram
             {
                 Sound = pitches => Audition(pitches),
                 SoundSlide = pitches => Audition(pitches, slide: true),
+                SoundElement = (bar, element, only) =>
+                {
+                    if (_session.Version + _session.View != _syncedVersion)
+                        Sync();
+                    _playback.Follow(_session.Score, _session.Pos);
+                    if (_mixer.StripOfPart(_session.Track.Part) is { } strip)
+                        _playback.Audition(Playback.Hearing(_session.Score, _session.Track, bar, element, only), strip);
+                },
+                SkipsSilence = _settings.SkipSilence,
+                SilenceTurned = skips => _settings.SkipSilence = skips,
                 SoundsMoves = () => _settings.SoundMoves,
                 TogglePlay = () => TogglePlay(fromStart: false),
                 Playhead = () => _playback.Playhead(_session.Score),
@@ -2796,6 +2806,9 @@ public sealed class MusicEditorSettings
     /// <summary>What is said of the notes at a place, a <see cref="ChordNaming"/>.</summary>
     public int ChordNames { get; set; }
     public bool SoundMoves { get; set; } = true;
+
+    /// <summary>Whether the timeline's cursor passes over rests and empty space.</summary>
+    public bool SkipSilence { get; set; }
     public string MuseScorePath { get; set; } = "";
     public string LastFolder { get; set; } = "";
 

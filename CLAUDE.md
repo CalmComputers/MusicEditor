@@ -557,6 +557,23 @@ Notes moved up or down, or respelled, are said the same way
 (`TimelineView.Saying`): the chord they now make, their names, or
 nothing.
 
+Control+K turns the cursor between showing silence and skipping it
+(Rory, 10 December 2026; `TimelineView.SkipsSilence`, kept in the
+settings), saying "Skip silence" or "Show silence". Skipping, Left
+and Right, and Shift with them, pass over rests and the empty space
+between and around notes (`CursorStop`), and stop on notes, on
+sections, on the place after the last thing in the track, which is
+where the piece is carried on, and on the double barline; with
+nothing but silence left that way, on the start of the piece.
+
+A note heard as it is landed on, selected, or typed is heard as it
+is played (`Playback.Hearing`, from `Playback.Played`, which is also
+what plays the piece): as hard as it is struck or its accent makes
+it, staccato or tenuto or slurred, and for as long as it lasts where
+that is less than `Playback.Preview`, 350 milliseconds, which is as
+long as any is heard. When each note was struck apart from where it
+is written is not part of it.
+
 Whatever is said of a note or chord is heard too, where notes are
 played as the cursor moves: landed on, and, while selecting, the one
 element a move took in; a stretch of several is counted and not

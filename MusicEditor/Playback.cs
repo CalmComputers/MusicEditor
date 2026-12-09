@@ -216,62 +216,130 @@ public sealed class Playback
                 {
                     if (element.IsRest)
                         continue;
-                    var previous = score.Preceding(track, b, element);
-                    // A slide's notes are struck one after another, SlideGap apart, each let
-                    // go just after the next is down. One played in, its notes struck when
-                    // they were, is as it was played.
-                    var slid = element.Slid is { } order && order.All(n => Math.Abs(n.Late - order[0].Late) < 1e-9) ? order : null;
-                    foreach (var note in element.Notes)
-                    {
-                        // The second piece of a tie is already sounding.
-                        if (previous is { } before && before.Element.Notes.Any(n => n.Tied && n.Pitch == note.Pitch))
-                            continue;
-                        var place = slid?.IndexOf(note) ?? 0;
-                        // A tied note lasts as long as its pieces do.
-                        var (endBar, end, whole) = score.Whole(track, b, element, note);
-                        var length = whole.ToDouble() * 4;
-                        var marks = element.Marks;
-                        var millisecond = bpm / 60000;
-                        var written = start + element.Offset.ToDouble() * 4;
-                        var struck = Math.Max(0, written + note.Late) + place * SlideGap * millisecond;
-                        var late = struck - written;
-                        // A note played in sounds until its key came up. Else
-                        // the marks: staccato is half the note, tenuto all of
-                        // it, and otherwise it stops a little short, by 20 ms
-                        // or a tenth of itself; the accents are louder.
-                        var sounding = Sounding(score, track, endBar, end, note, length, late)
-                            ?? ((marks & Marks.Staccato) != 0 ? length * 0.5
-                            : (marks & Marks.Tenuto) != 0 ? length - millisecond
-                            : length - Math.Min(20 * millisecond, length * 0.1));
-                        if (score.Following(track, endBar, end) is { } after && !after.Element.IsRest)
-                        {
-                            // From its strike to where the note after is struck.
-                            var reach = length + after.Element.Notes.Min(n => n.Late) - late;
-                            // A slur holds it until that note is down, wherever
-                            // the two are struck: an instrument slurs or glides
-                            // only where both are held at once. Played further
-                            // into it than that, it is as it was played.
-                            if ((marks & Marks.Slur) != 0)
-                                sounding = note.Release is null ? reach + Slurred : Math.Max(sounding, reach + Slurred);
-                            // The same pitch struck again is let go first.
-                            if (after.Element.Has(note.Pitch))
-                                sounding = Math.Min(sounding, reach - millisecond);
-                        }
-                        if (slid is not null)
-                            sounding = place < slid.Count - 1 ? (SlideGap + SlideHeld) * millisecond : sounding - place * SlideGap * millisecond;
-                        sounding = Math.Max(millisecond, sounding);
-                        var velocity = note.Velocity > 0 ? note.Velocity / 127f
-                            : (marks & Marks.Marcato) != 0 ? 118 / 127f
-                            : (marks & Marks.Accent) != 0 ? 104 / 127f : Velocity;
-                        performance.Notes.Add(new PlayedNote(track.Part,
-                            struck, sounding,
-                            Math.Clamp(note.Pitch.Midi + track.Chromatic, 0, 127), velocity));
-                    }
+                    performance.Notes.AddRange(Played(score, track, b, element, start, bpm, tiedToo: false));
                 }
             }
         }
         performance.Notes.Sort((a, b) => a.Start.CompareTo(b.Start));
         return performance;
+    }
+
+    /// <summary>The notes of one element as they are played: when each
+    /// is struck, for how long it sounds, and how hard, by its length,
+    /// its marks, how it was played in, and what follows it. What plays
+    /// the piece and what sounds a note as it is landed on both ask
+    /// here, so that the one is heard as the other plays it.</summary>
+    /// <param name="start">The beat its bar starts on.</param>
+    /// <param name="tiedToo">A piece tied into from before is given too,
+    /// which playing the piece leaves to the note it is tied from.</param>
+    public static List<PlayedNote> Played(Score score, Track track, int b, Element element, double start, double bpm,
+        bool tiedToo)
+    {
+        var played = new List<PlayedNote>();
+        var previous = score.Preceding(track, b, element);
+        // A slide's notes are struck one after another, SlideGap apart, each let
+        // go just after the next is down. One played in, its notes struck when
+        // they were, is as it was played.
+        var slid = element.Slid is { } order && order.All(n => Math.Abs(n.Late - order[0].Late) < 1e-9) ? order : null;
+        foreach (var note in element.Slid ?? element.Notes)
+        {
+            // The second piece of a tie is already sounding.
+            if (!tiedToo && previous is { } before && before.Element.Notes.Any(n => n.Tied && n.Pitch == note.Pitch))
+                continue;
+            var place = slid?.IndexOf(note) ?? 0;
+            // A tied note lasts as long as its pieces do.
+            var (endBar, end, whole) = score.Whole(track, b, element, note);
+            var length = whole.ToDouble() * 4;
+            var marks = element.Marks;
+            var millisecond = bpm / 60000;
+            var written = start + element.Offset.ToDouble() * 4;
+            var struck = Math.Max(0, written + note.Late) + place * SlideGap * millisecond;
+            var late = struck - written;
+            // A note played in sounds until its key came up. Else
+            // the marks: staccato is half the note, tenuto all of
+            // it, and otherwise it stops a little short, by 20 ms
+            // or a tenth of itself; the accents are louder.
+            var sounding = Sounding(score, track, endBar, end, note, length, late)
+                ?? ((marks & Marks.Staccato) != 0 ? length * 0.5
+                : (marks & Marks.Tenuto) != 0 ? length - millisecond
+                : length - Math.Min(20 * millisecond, length * 0.1));
+            if (score.Following(track, endBar, end) is { } after && !after.Element.IsRest)
+            {
+                // From its strike to where the note after is struck.
+                var reach = length + after.Element.Notes.Min(n => n.Late) - late;
+                // A slur holds it until that note is down, wherever
+                // the two are struck: an instrument slurs or glides
+                // only where both are held at once. Played further
+                // into it than that, it is as it was played.
+                if ((marks & Marks.Slur) != 0)
+                    sounding = note.Release is null ? reach + Slurred : Math.Max(sounding, reach + Slurred);
+                // The same pitch struck again is let go first.
+                if (after.Element.Has(note.Pitch))
+                    sounding = Math.Min(sounding, reach - millisecond);
+            }
+            if (slid is not null)
+                sounding = place < slid.Count - 1 ? (SlideGap + SlideHeld) * millisecond : sounding - place * SlideGap * millisecond;
+            sounding = Math.Max(millisecond, sounding);
+            var velocity = note.Velocity > 0 ? note.Velocity / 127f
+                : (marks & Marks.Marcato) != 0 ? 118 / 127f
+                : (marks & Marks.Accent) != 0 ? 104 / 127f : Velocity;
+            played.Add(new PlayedNote(track.Part,
+                struck, sounding,
+                Math.Clamp(note.Pitch.Midi + track.Chromatic, 0, 127), velocity));
+        }
+        return played;
+    }
+
+    /// <summary>How long a note sounds at most when it is heard as it is
+    /// landed on or typed, in milliseconds: a note shorter than this is
+    /// heard for as long as it lasts.</summary>
+    public const double Preview = 350;
+
+    /// <summary>One note to be heard now: its key, how long from now it
+    /// is struck, for how long it sounds, in milliseconds, and how hard.</summary>
+    public readonly record struct Heard(int Midi, double After, double Milliseconds, float Velocity);
+
+    /// <summary>An element as it is heard when it is landed on (Rory, 10
+    /// December 2026): as it is played, its velocity, its accents and
+    /// staccato and the rest, and for as long as it lasts where that is
+    /// shorter than <see cref="Preview"/>. A slide is its notes one
+    /// after another.</summary>
+    /// <param name="only">The notes of it to hear; all of them with none.</param>
+    public static List<Heard> Hearing(Score score, Track track, int bar, Element element, IReadOnlyCollection<Note>? only = null)
+    {
+        var bpm = score.TempoAt(bar);
+        var notes = element.Slid ?? element.Notes;
+        var played = Played(score, track, bar, element, 0, bpm, tiedToo: true);
+        var heard = new List<Heard>();
+        for (var i = 0; i < played.Count && i < notes.Count; i++)
+        {
+            if (only is not null && !only.Contains(notes[i]))
+                continue;
+            var slides = element.Slid is not null && only is null;
+            heard.Add(new Heard((int)played[i].Pitch, slides ? i * AuditionGap : 0,
+                slides && i < notes.Count - 1 ? AuditionGap + SlideHeld : Math.Min(Preview, played[i].Length * 60000 / bpm),
+                played[i].Velocity));
+        }
+        return heard;
+    }
+
+    /// <summary>Sounds notes now, on a strip, each as it says.</summary>
+    public void Audition(IReadOnlyList<Heard> notes, int strip)
+    {
+        if (Playing)
+            return;
+        ReleaseAuditions();
+        var now = _now();
+        foreach (var note in notes)
+        {
+            var midi = Math.Clamp(note.Midi, 0, 127);
+            var id = 0x1000_0000 | (_auditioned++ & 0xFFFF);
+            if (note.After <= 0)
+                _engine.NoteOn(strip, id, midi, note.Velocity);
+            else
+                _auditionOns.Add((now + note.After, strip, id, midi, note.Velocity));
+            _auditionOffs.Add((now + note.After + note.Milliseconds, strip, id, midi));
+        }
     }
 
     /// <summary>The measures in the order they are played: repeat signs
@@ -511,23 +579,9 @@ public sealed class Playback
     public void Audition(IEnumerable<Pitch> pitches, int strip, double milliseconds = 350, int chromatic = 0,
         bool slide = false)
     {
-        if (Playing)
-            return;
-        ReleaseAuditions();
-        var place = 0;
         var all = pitches.ToList();
-        foreach (var pitch in all)
-        {
-            var midi = Math.Clamp(pitch.Midi + chromatic, 0, 127);
-            var id = 0x1000_0000 | (_auditioned++ & 0xFFFF);
-            var at = _now() + (slide ? place * AuditionGap : 0);
-            if (place == 0 || !slide)
-                _engine.NoteOn(strip, id, midi, Velocity);
-            else
-                _auditionOns.Add((at, strip, id, midi));
-            _auditionOffs.Add((slide && place < all.Count - 1 ? at + AuditionGap + SlideHeld : at + milliseconds, strip, id, midi));
-            place++;
-        }
+        Audition(all.Select((pitch, place) => new Heard(pitch.Midi + chromatic, slide ? place * AuditionGap : 0,
+            slide && place < all.Count - 1 ? AuditionGap + SlideHeld : milliseconds, Velocity)).ToList(), strip);
     }
 
     /// <summary>How long after one note of a slide heard as it is landed
@@ -536,7 +590,7 @@ public sealed class Playback
     /// engine's own playing.</summary>
     private const double AuditionGap = 12;
 
-    private readonly List<(double At, int Strip, uint Id, float Pitch)> _auditionOns = new();
+    private readonly List<(double At, int Strip, uint Id, float Pitch, float Velocity)> _auditionOns = new();
 
     /// <summary>Lets go what was auditioned once its time is up, and
     /// stops at the end of the piece. Called from the program's ticker.</summary>
@@ -545,13 +599,13 @@ public sealed class Playback
         var now = _now();
         for (var i = 0; i < _auditionOns.Count;)
         {
-            var (at, strip, id, pitch) = _auditionOns[i];
+            var (at, strip, id, pitch, velocity) = _auditionOns[i];
             if (at > now)
             {
                 i++;
                 continue;
             }
-            _engine.NoteOn(strip, id, pitch, Velocity);
+            _engine.NoteOn(strip, id, pitch, velocity);
             _auditionOns.RemoveAt(i);
         }
         for (var i = _auditionOffs.Count - 1; i >= 0; i--)

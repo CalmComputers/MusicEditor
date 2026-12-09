@@ -1528,6 +1528,85 @@ public sealed class DawTests : IDisposable
             ChordNaming.Jazz, read.KeyAt(0), read.ChordNames));
     }
 
+    /// <summary>Control+K turns the cursor between showing silence and
+    /// skipping it: rests and empty space are passed over, but for the
+    /// place after the last thing, where the piece carries on (Rory, 10
+    /// December 2026).</summary>
+    [Fact]
+    public void ControlKSkipsSilenceOrShowsIt()
+    {
+        using var ui = Start();
+        // C, a rest, D, and a beat of empty space before E.
+        Keys(ui, "c", "0", "d", "alt+right", "e", "ctrl+home");
+        ui.Press("right");
+        ui.Expect("quarter rest");
+        ui.Press("ctrl+k");
+        ui.Expect("Skip silence");
+        ui.Press("ctrl+home");
+        ui.Press("right");
+        ui.Expect("D 4 quarter");
+        ui.Press("right");
+        ui.Expect("bar 2, E 4 quarter");
+        // After the last note is where more is written: a stop still, and then the end.
+        ui.Press("right");
+        ui.Expect("empty, 3 beats");
+        ui.Press("right");
+        ui.Expect("double barline");
+        Keys(ui, "left", "left");
+        ui.Press("left");
+        ui.Expect("bar 1, D 4 quarter");
+        ui.Press("left");
+        ui.Expect("C 4 quarter");
+        // Selecting skips it too.
+        ui.Press("shift+right");
+        ui.Expect("1 note, 1 rest selected");
+        Assert.True(ui.Shell.Settings.Get("musiceditor", MusicEditorJsonContext.Default.MusicEditorSettings).SkipSilence);
+        ui.Press("ctrl+k");
+        ui.Expect("Show silence");
+        Keys(ui, "ctrl+home");
+        ui.Press("right");
+        ui.Expect("quarter rest");
+    }
+
+    /// <summary>A note is heard as it is played when it is landed on or
+    /// typed: for its own length where that is short, as hard as it is
+    /// struck, and with its marks (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void ANoteIsHeardAsItIsPlayed()
+    {
+        using var ui = Start();
+        // A sixteenth at 120 is 125 milliseconds, less the tenth it stops short by.
+        ui.Press("6");
+        _engine.Hand.Clear();
+        ui.Press("c");
+        Assert.Equal(new[] { "on 60 0.63" }, _engine.Hand);
+        ui.Wait(100);
+        Assert.Single(_engine.Hand);
+        ui.Wait(20);
+        Assert.Equal(new[] { "on 60 0.63", "off 60" }, _engine.Hand);
+        // Accented it is louder, and staccato half as long.
+        Keys(ui, "left", "x", "s");
+        ui.Wait(400);
+        _engine.Hand.Clear();
+        Keys(ui, "right", "left");
+        Assert.Equal(new[] { "on 60 0.82" }, _engine.Hand);
+        ui.Wait(70);
+        Assert.Equal(new[] { "on 60 0.82", "off 60" }, _engine.Hand);
+
+        // A long note is cut at the length of a preview, and one played in is as hard as it was struck.
+        var score = Score.New();
+        var track = score.Tracks[0];
+        score.Place(track, new Pos(0, Fraction.Zero), new Fraction(1, 2), new[] { new Pitch(0, 0, 4) });
+        track.Measures[0][0].Notes[0].Velocity = 50;
+        var heard = Playback.Hearing(score, track, 0, track.Measures[0][0]);
+        Assert.Equal((60, 0.0, Playback.Preview, 50 / 127f), (heard[0].Midi, heard[0].After, heard[0].Milliseconds, heard[0].Velocity));
+        // A slide is one note after the other, the first let go once the next is down.
+        score.Place(track, new Pos(0, new Fraction(1, 2)), new Fraction(1, 4), new[] { new Pitch(0, 0, 3), new Pitch(4, 0, 3) });
+        var slide = track.Measures[0].Last(e => !e.IsRest);
+        slide.Marks |= Marks.SlideDown;
+        Assert.Equal(new[] { (55, 0.0), (48, 12.0) }, Playback.Hearing(score, track, 0, slide).Select(h => (h.Midi, h.After)));
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

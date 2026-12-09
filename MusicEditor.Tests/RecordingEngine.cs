@@ -196,8 +196,16 @@ public sealed class RecordingEngine : IEngine
 
     public void Locate(double beat) => Located = beat;
 
-    public void NoteOn(int strip, uint id, float pitch, float velocity) => Sent.Add((strip, pitch));
-    public void NoteOff(int strip, uint id, float pitch) { }
+    /// <summary>Each key played by hand, with how hard, and each let go, in order.</summary>
+    public List<string> Hand { get; } = new();
+
+    public void NoteOn(int strip, uint id, float pitch, float velocity)
+    {
+        Sent.Add((strip, pitch));
+        Hand.Add($"on {pitch} {velocity:0.00}");
+    }
+
+    public void NoteOff(int strip, uint id, float pitch) => Hand.Add($"off {pitch}");
 
     public bool Tick()
     {

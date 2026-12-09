@@ -109,6 +109,11 @@ public sealed class TimelineView : Widget, ICommandOwner
     public Action? AskHumanize { get; init; }
     public Action? AskQuantize { get; init; }
 
+    /// <summary>Sounds an element of the current track as it is played,
+    /// or only some of its notes: the bar it is in, the element, and
+    /// the notes, all of them with none.</summary>
+    public Action<int, Element, IReadOnlyList<Note>?>? SoundElement { get; init; }
+
     /// <summary>Sounds a slide: its pitches in the order they are struck.</summary>
     public Action<IReadOnlyList<Pitch>>? SoundSlide { get; init; }
 
@@ -395,9 +400,9 @@ public sealed class TimelineView : Widget, ICommandOwner
         if (SoundsMoves?.Invoke() != true || _session.Here is not At.On { Element: { IsRest: false } element })
             return;
         if (_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count)
-            Sound?.Invoke(new[] { element.Notes[_session.ChordNote].Pitch });
+            Hear(_session.Pos.Bar, element, new[] { element.Notes[_session.ChordNote] });
         else
-            Hear(element);
+            Hear(_session.Pos.Bar, element);
     }
 
     /// <summary>Whether notes go unnamed here: a drum's, or with the
@@ -425,9 +430,16 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     /// <summary>Sounds an element as it is played: a chord together, a
     /// slide from its first note to its last.</summary>
-    private void Hear(Element element)
+    /// <param name="only">The notes of it to sound; all of them with none.</param>
+    private void Hear(int bar, Element element, IReadOnlyList<Note>? only = null)
     {
-        if (element.Slid is { } slid && SoundSlide is not null)
+        // As it is played: for as long as it lasts where that is short, as
+        // hard as it is struck, with its marks (Rory, 10 December 2026).
+        if (SoundElement is not null)
+            SoundElement(bar, element, only);
+        else if (only is not null)
+            Sound?.Invoke(only.Select(n => n.Pitch).ToList());
+        else if (element.Slid is { } slid && SoundSlide is not null)
             SoundSlide(slid.Select(n => n.Pitch).ToList());
         else
             Sound?.Invoke(element.Notes.Select(n => n.Pitch).ToList());
@@ -459,7 +471,7 @@ public sealed class TimelineView : Widget, ICommandOwner
             note.Late = late;
         Refresh();
         Say(head.Slid is { } slid ? string.Join(" slides to ", slid.Select(n => Words.PitchName(n.Pitch))) : "chord");
-        Hear(head);
+        Hear(target.Bar, head);
         Edited();
     }
 
@@ -628,6 +640,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             "Ties the note to the same note straight after it, or unties it; where another note comes after, or with a selection, slurs it into the next, or takes the slur off");
         Add("Slide", "Marks", KeyCombo.Plain(Key.Char('i')), ToggleSlide,
             "Turns a chord into a slide up from its lowest note, then a slide down from its highest, then a chord again");
+        Add("Skip Silence", "Move", KeyCombo.WithCtrl(Key.Char('k')), TurnSilence,
+            "Whether Left and Right pass over rests and empty space, or stop on them");
         Add("Staccato", "Marks", KeyCombo.Plain(Key.Char('s')), () => ToggleMark(Marks.Staccato),
             "Short and detached: played for half its length");
         Add("Tenuto", "Marks", KeyCombo.Plain(Key.Char('u')), () => ToggleMark(Marks.Tenuto),
@@ -711,10 +725,10 @@ public sealed class TimelineView : Widget, ICommandOwner
         switch (input.Kind)
         {
             case InputKind.SelectRight:
-                Extend(StopAway(1));
+                Extend(CursorStop(1));
                 return true;
             case InputKind.SelectLeft:
-                Extend(StopAway(-1));
+                Extend(CursorStop(-1));
                 return true;
             case InputKind.SelectToLineStart:
                 Extend(new Pos(_session.Pos.Bar, Fraction.Zero));
@@ -817,7 +831,42 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     /// <summary>The next or previous place something starts; null at
     /// either end of the piece.</summary>
-    private Pos? StopAway(int direction)
+    private Pos? StopAway(int direction) => StopAway(direction, _session.Pos);
+
+    /// <summary>Whether the cursor passes over silence: rests, and the
+    /// empty space between and around notes. Control+K turns it (Rory,
+    /// 10 December 2026).</summary>
+    public bool SkipsSilence { get; set; }
+
+    /// <summary>Told when <see cref="SkipsSilence"/> is turned, for the
+    /// program to keep.</summary>
+    public Action<bool>? SilenceTurned { get; init; }
+
+    private void TurnSilence()
+    {
+        SkipsSilence = !SkipsSilence;
+        SilenceTurned?.Invoke(SkipsSilence);
+        Say(SkipsSilence ? "Skip silence" : "Show silence");
+    }
+
+    /// <summary>The next or previous place the cursor stops: every stop,
+    /// or where it skips silence only a note, a section, the place after
+    /// the last thing, which is where the piece is carried on, and the
+    /// double barline. With nothing more that way but silence, it is
+    /// the last of the silence: the start of the piece.</summary>
+    private Pos? CursorStop(int direction)
+    {
+        var stop = StopAway(direction);
+        if (!SkipsSilence)
+            return stop;
+        var end = EndOfTrack();
+        while (stop is { } at && at != end && Score.Lookup(Track, at) is At.Gap or At.On { Element.IsRest: true }
+               && StopAway(direction, at) is { } further)
+            stop = further;
+        return stop;
+    }
+
+    private Pos? StopAway(int direction, Pos pos)
     {
         // Notes and rests are stops, and so is each stretch of empty space
         // in a bar that has something in it: a gap between two notes, or
@@ -827,7 +876,6 @@ public sealed class TimelineView : Widget, ICommandOwner
         // page keys, and Jump are the ways into one. The space after the
         // last thing in the track is a stop even at the start of an empty
         // bar: that is where the piece carries on.
-        var pos = _session.Pos;
         List<Fraction> StopsIn(int bar) =>
             Track.Measures[bar].Count == 0 && Score.InstanceAt(Track, bar) is null
                 ? new List<Fraction>() : Score.Stops(Track, bar);
@@ -873,7 +921,7 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     private void MoveStop(int direction)
     {
-        if (StopAway(direction) is { } pos)
+        if (CursorStop(direction) is { } pos)
             GoTo(pos);
         else
         {
@@ -1093,7 +1141,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         // What is said of is heard, as it is when it is landed on: the one note
         // or chord at a place, and not a stretch of them, each of which is short.
         if (crossed.Count == 1 && !crossed[0].Element.IsRest && SoundsMoves?.Invoke() == true)
-            Hear(crossed[0].Element);
+            Hear(crossed[0].Bar, crossed[0].Element);
     }
 
     private static Fraction Distance(Fraction a, Fraction b) => a >= b ? a - b : b - a;
@@ -1407,7 +1455,13 @@ public sealed class TimelineView : Widget, ICommandOwner
         else
             Say(Words.PitchName(pitch));
         if (midi is null)
-            Sound?.Invoke(new[] { pitch });
+        {
+            // The note as it will be played: for its own length where that is short.
+            if (Score.Lookup(Track, pos) is At.On { Element: var typed } && typed.Notes.FirstOrDefault(n => n.Pitch == pitch) is { } made)
+                Hear(pos.Bar, typed, new[] { made });
+            else
+                Sound?.Invoke(new[] { pitch });
+        }
         Edited();
     }
 
