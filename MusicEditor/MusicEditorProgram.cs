@@ -1524,17 +1524,23 @@ public static class MusicEditorProgram
             var siblings = score.Tracks.Where(t => t.Part == current.Part).ToList();
             var voice = siblings.Max(t => t.Voice) + 1;
             var partName = current.PartName.Length > 0 ? current.PartName : current.Name;
-            var name = $"{partName}, voice {siblings.Count(t => t.Staff == current.Staff) + 1}";
-            Change("new voice", name, () => AddTrack(new Track
+            // Named as it is made, as a track is; Escape makes none.
+            Ask($"{partName}, voice {siblings.Count(t => t.Staff == current.Staff) + 1}", name =>
             {
-                Name = name,
-                PartName = partName,
-                Part = current.Part,
-                Staff = current.Staff,
-                Voice = voice,
-                Clef = current.Clef,
-                Program = current.Program,
-            }, score.Tracks.IndexOf(siblings[^1]) + 1));
+                if (name.Length == 0)
+                    return "Type a name";
+                Change("new voice", name, () => AddTrack(new Track
+                {
+                    Name = name,
+                    PartName = partName,
+                    Part = current.Part,
+                    Staff = current.Staff,
+                    Voice = voice,
+                    Clef = current.Clef,
+                    Program = current.Program,
+                }, _session.Score.Tracks.FindLastIndex(t => t.Part == current.Part) + 1));
+                return null;
+            });
         }
 
         private void RenameTrack()
@@ -2101,10 +2107,15 @@ public static class MusicEditorProgram
 
         private void NewBus()
         {
-            _session.Remember("new bus", aside: true);
-            var bus = _mixer.AddBus($"Bus {_mixer.Mix.Buses.Count + 1}");
-            _app.Announce(bus.Name);
-            AfterMix();
+            Ask($"Bus {_mixer.Mix.Buses.Count + 1}", name =>
+            {
+                if (name.Length == 0)
+                    return "Type a name";
+                _session.Remember("new bus", aside: true);
+                _mixer.AddBus(name);
+                AfterMix();
+                return null;
+            });
         }
 
         private void AskOutput()

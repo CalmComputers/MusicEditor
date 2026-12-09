@@ -56,7 +56,7 @@ public sealed class DawTests : IDisposable
         Assert.Equal(2, _engine.Strips.Count);
         Assert.NotEqual(strip, _engine.Live);
         // A voice is the same instrument: no strip of its own.
-        ui.Press("ctrl+shift+t");
+        Keys(ui, "ctrl+shift+t", "enter");
         ui.Wait(10);
         Assert.Equal(2, _engine.Strips.Count);
         // Undo takes the part away, and its strip with it.
@@ -161,8 +161,11 @@ public sealed class DawTests : IDisposable
     {
         using var ui = Start();
         var track = _engine.Strips.Keys.Single();
+        // A bus is named as it is made.
         ui.Press("ctrl+b");
-        ui.Expect("Bus 1");
+        ui.Expect("edit selected Bus 1");
+        ui.Press("enter");
+        ui.Expect("timeline bar 1, empty, 4 beats");
         var bus = _engine.Strips.Single(s => s.Value).Key;
         Command(ui, "Send");
         ui.Expect("Send to list Bus 1");
@@ -296,7 +299,7 @@ public sealed class DawTests : IDisposable
     public void ADialogLeftWithItsWorkDoneSaysOnlyWhereItGoesBackTo()
     {
         using var ui = Start();
-        Keys(ui, "c", "d", "ctrl+b", "left");
+        Keys(ui, "c", "d", "ctrl+b", "enter", "left");
         // Project settings with nothing changed says nothing of them.
         ui.Press("alt+enter");
         ui.Spoken();
@@ -711,7 +714,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("checked");
         Assert.Contains($"mute {strip} True", _engine.Asked);
         // Where the strip goes is chosen here too, past Solo.
-        Keys(ui, "escape", "ctrl+b", "alt+p", "tab", "tab", "tab", "tab", "tab", "tab");
+        Keys(ui, "escape", "ctrl+b", "enter", "alt+p", "tab", "tab", "tab", "tab", "tab", "tab");
         ui.Expect("Output list Master");
         _engine.Asked.Clear();
         ui.Press("down");
@@ -875,8 +878,11 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+shift+e");
         // The patch as it is when the effect is taken off.
         _engine.Plugins[(strip, true)] = (Mixer.EffectId, new byte[] { 4, 5, 6 });
+        // A bus is named as it is made.
         ui.Press("ctrl+b");
-        ui.Expect("Bus 1");
+        ui.Expect("edit selected Bus 1");
+        ui.Press("enter");
+        ui.Expect("timeline bar 1, empty, 4 beats");
         Assert.Equal(2, _engine.Strips.Count);
         ui.Press("ctrl+z");
         ui.Expect("Undid new bus");
@@ -1054,7 +1060,7 @@ public sealed class DawTests : IDisposable
     {
         using var ui = Start();
         var track = _engine.Strips.Keys.Single();
-        Keys(ui, "c", "ctrl+b", "ctrl+b");
+        Keys(ui, "c", "ctrl+b", "enter", "ctrl+b", "enter");
         var buses = _engine.Strips.Where(s => s.Value).Select(s => s.Key).OrderBy(k => k).ToList();
         Keys(ui, "tab", "down");
         ui.Expect("Bus 1, bus");
@@ -1204,7 +1210,7 @@ public sealed class DawTests : IDisposable
     public void OnABusThereIsNoTimeline()
     {
         using var ui = Start();
-        Keys(ui, "c", "ctrl+b", "tab", "down");
+        Keys(ui, "c", "ctrl+b", "enter", "tab", "down");
         ui.Expect("Bus 1, bus");
         // Tab has nowhere else to go: the timeline is a track's.
         ui.Press("tab");

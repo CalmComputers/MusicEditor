@@ -586,7 +586,9 @@ public sealed class MusicEditorTests
         ui.Expect("timeline bar 1, empty, 1 beat");
         // A voice is another lane of the same instrument.
         ui.Press("ctrl+shift+t");
-        ui.Expect("Track 1, voice 2");
+        ui.Expect("edit selected Track 1, voice 2");
+        ui.Press("enter");
+        ui.Expect("timeline empty, 1 beat");
     }
 
     [Fact]
