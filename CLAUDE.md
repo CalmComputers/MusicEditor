@@ -437,7 +437,9 @@ track's:
   buses or the master. Bypass Effect (F7).
 - Mixer Status (Alt+I) says everything the strip is set to.
 - Mixer (Alt+P, as OSARA has a track's parameters) is the strip as a
-  dialog of sliders: level, pan, mute, solo, and each send's level.
+  dialog of sliders: level, pan, mute, solo, bypass, where its output
+  goes, and each send's level. It has no heading: the strip is the
+  one it was opened on.
   Space plays from a slider, as from the timeline; on a check box it
   is the box's own.
   A level at the bottom of its slider, minus 60, is off.

@@ -420,7 +420,7 @@ public sealed class DawTests : IDisposable
         using var ui = Start();
         var strip = _engine.Strips.Keys.Single();
         ui.Press("alt+p");
-        ui.Expect("Track 1 Volume slider 0 dB");
+        ui.Expect("Volume slider 0 dB");
         // Space plays from a slider, as from the timeline.
         Keys(ui, "escape", "c", "ctrl+home", "alt+p");
         _engine.Asked.Clear();
@@ -437,6 +437,13 @@ public sealed class DawTests : IDisposable
         Keys(ui, "tab", "tab", "space");
         ui.Expect("checked");
         Assert.Contains($"mute {strip} True", _engine.Asked);
+        // Where the strip goes is chosen here too, past Solo.
+        Keys(ui, "ctrl+b", "alt+p", "tab", "tab", "tab", "tab", "tab", "tab");
+        ui.Expect("Output list Master");
+        _engine.Asked.Clear();
+        ui.Press("down");
+        ui.Expect("Bus 1");
+        Assert.Contains(_engine.Asked, a => a.StartsWith($"output {strip} "));
         ui.Press("escape");
         ui.Expect("timeline C 4 quarter");
         ui.Press("alt+i");
@@ -866,8 +873,8 @@ public sealed class DawTests : IDisposable
         ui.Expect("timeline bar 1, empty, 4 beats");
         // The mixer has the tree too, after its controls, on the line it was left on.
         ui.Press("alt+p");
-        ui.Expect("Track 1 Volume slider 0 dB");
-        Keys(ui, "tab", "tab", "tab", "tab", "tab", "tab");
+        ui.Expect("Volume slider 0 dB");
+        Keys(ui, "tab", "tab", "tab", "tab", "tab", "tab", "tab");
         ui.Expect($"Instrument tree view {line}");
         ui.Press("tab");
         ui.Expect("Close button");

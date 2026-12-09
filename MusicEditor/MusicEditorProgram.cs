@@ -1261,7 +1261,6 @@ public static class MusicEditorProgram
             var setting = _mixer.Setting(strip);
             const double Bottom = -60;
             var dialog = _app.OpenDialog();
-            _ = new Label(dialog, StripName(strip));
             var volume = new Slider(dialog, "Volume", Math.Max(setting.Db, Bottom), Bottom, 12, 1, 6, " dB");
             volume.Changed += () =>
             {
@@ -1315,6 +1314,33 @@ public static class MusicEditorProgram
                     setting.Bypass = bypass.Checked;
                     _mixer.Changed(strip);
                     UpdateTaskName();
+                };
+            }
+            // Where the strip goes: the master, a bus, or nowhere but its sends.
+            if (!strip.IsMaster)
+            {
+                var buses = _mixer.Mix.Buses.Where(b => !(strip.IsBus && b.Id == strip.Id)).ToList();
+                var options = new[] { "Master" }.Concat(buses.Select(b => b.Name)).Append("Nothing").ToList();
+                int Chosen() => setting.Output == -1 ? 0 : setting.Output == -2 ? options.Count - 1
+                    : buses.FindIndex(b => b.Id == setting.Output) + 1;
+                var output = new ListBox(dialog, "Output", options);
+                output.SelectedIndex = Chosen();
+                output.Changed += () =>
+                {
+                    var chosen = output.SelectedIndex;
+                    if (chosen < 0 || chosen == Chosen())
+                        return;
+                    var wanted = chosen == 0 ? -1 : chosen == options.Count - 1 ? -2 : buses[chosen - 1].Id;
+                    _session.Remember("output", aside: true);
+                    setting.Output = wanted;
+                    _mixer.Changed(strip, routing: true);
+                    UpdateTaskName();
+                    // The engine refuses what would have a strip hear itself.
+                    if (setting.Output != wanted)
+                    {
+                        _app.Announce("A strip cannot hear itself");
+                        output.SelectedIndex = Chosen();
+                    }
                 };
             }
             foreach (var send in setting.Sends.ToList())
