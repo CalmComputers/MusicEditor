@@ -2410,6 +2410,25 @@ public static class MusicEditorProgram
                 if (_pianoKeys is null || _app.FocusedWidget != _pianoKeys)
                     _timeline.ToStart();
             });
+            // The three places of the window, from anywhere in it but a
+            // dialog (Rory, 10 December 2026).
+            Add("Go To Track List", "Move", KeyCombo.WithAlt(Key.Char('t')), () => _tracks.Focus(),
+                enabled: () => !_app.HasOpenDialog);
+            Add("Go To Section List", "Move", KeyCombo.WithAlt(Key.Char('s')), () =>
+            {
+                if (_sections.Hidden)
+                    _app.Announce("No sections");
+                else
+                    _sections.Focus();
+            }, enabled: () => !_app.HasOpenDialog);
+            Add("Go To Timeline", "Move", KeyCombo.WithAlt(Key.Char('l')), () =>
+            {
+                // A bus and the master have none.
+                if (_timeline.Hidden)
+                    _app.Announce("No timeline here");
+                else
+                    _timeline.Focus();
+            }, enabled: () => !_app.HasOpenDialog);
             Add("Play From Start", "Play", KeyCombo.WithCtrl(Key.Space), () => TogglePlay(fromStart: true));
             Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,
                 "What the piece starts with: its tempo, time signature and key");

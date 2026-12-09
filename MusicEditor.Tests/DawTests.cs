@@ -156,6 +156,33 @@ public sealed class DawTests : IDisposable
         Assert.Equal(changed, _engine.Plugins[(strip, false)].State);
     }
 
+    /// <summary>Alt+T, Alt+S and Alt+L go to the track list, the section
+    /// list and the timeline (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void AltLettersGoToTheListsAndTheTimeline()
+    {
+        using var ui = Start();
+        ui.Press("alt+t");
+        ui.Expect("Tracks list Track 1");
+        // The section list is there once there is a section.
+        ui.Press("alt+s");
+        ui.Expect("No sections");
+        ui.Press("alt+l");
+        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Press("ctrl+shift+n");
+        ui.Press("enter");
+        ui.Press("alt+s");
+        ui.Expect("Sections list Section 1");
+        ui.Press("alt+t");
+        ui.Expect("Tracks list Track 1");
+        // On a bus, where there is no timeline.
+        ui.Press("ctrl+b");
+        ui.Press("enter");
+        Keys(ui, "alt+t", "down");
+        ui.Press("alt+l");
+        ui.Expect("No timeline here");
+    }
+
     [Fact]
     public void ABusIsInTheTrackListAndTakesSends()
     {
