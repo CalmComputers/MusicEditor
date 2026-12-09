@@ -1607,6 +1607,75 @@ public sealed class DawTests : IDisposable
         Assert.Equal(new[] { (55, 0.0), (48, 12.0) }, Playback.Hearing(score, track, 0, slide).Select(h => (h.Midi, h.After)));
     }
 
+    /// <summary>Insert Emptiness puts bars of empty space in at the cursor,
+    /// in every track, and what is there goes later: whole bars at the
+    /// start of a bar, and from part way through one, the rest of it
+    /// (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void InsertEmptinessMovesWhatIsThereLater()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "c", "d", "e", "f", "g");
+        // From the third beat of the first bar: E and F go two bars on, to the same beats, and the G after them.
+        Keys(ui, "ctrl+home", "right", "right");
+        ui.Expect("E 4 quarter");
+        Command(ui, "Insert Emptiness");
+        ui.Expect("Bars of emptiness edit selected 1");
+        ui.Type("x");
+        ui.Press("enter");
+        ui.Expect("Type how many bars, from 1 to 999");
+        ui.Press("ctrl+a");
+        ui.Type("2");
+        ui.Press("enter");
+        ui.Expect("timeline empty, 2 beats alt l");
+        ui.Wait(10);
+        Assert.Equal("0:60,1:62,10:64,11:65,12:67", Heard(_engine, strip));
+        // At the start of a bar, the bars go in before it.
+        ui.Press("ctrl+home");
+        Command(ui, "Insert Emptiness");
+        ui.Press("enter");
+        ui.Wait(10);
+        Assert.Equal("4:60,5:62,14:64,15:65,16:67", Heard(_engine, strip));
+        // One step of undo each.
+        ui.Press("ctrl+z");
+        ui.Wait(10);
+        Assert.Equal("0:60,1:62,10:64,11:65,12:67", Heard(_engine, strip));
+        // The model: time, key and tempo stay the piece's own at its start, and a later change goes with its bar.
+        var score = Score.New();
+        score.EnsureBars(2);
+        score.Bars[1].Tempo = 90;
+        Assert.Null(score.InsertEmpty(new Pos(0, Fraction.Zero), 3));
+        Assert.Equal((5, new TimeSig(4, 4), 120.0, 120.0, 90.0), (score.Bars.Count, score.TimeAt(0), score.TempoAt(0), score.TempoAt(3), score.TempoAt(4)));
+        Assert.All(score.Tracks, t => Assert.Equal(score.Bars.Count, t.Measures.Count));
+    }
+
+    /// <summary>Moved by the grid onto silence, the cursor says where it
+    /// is; moved there by the arrows it says how much silence there is,
+    /// as it did (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void AGridMoveOntoSilenceSaysWhereItIs()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "0", "ctrl+home");
+        ui.Press("alt+right");
+        ui.Expect("bar 1, beat 2");
+        ui.Press("alt+right");
+        ui.Expect("bar 1, beat 3");
+        Keys(ui, "8");
+        ui.Press("alt+right");
+        ui.Expect("bar 1, beat 3 50%");
+        // Onto a note it is the note.
+        Keys(ui, "4", "ctrl+home", "alt+right");
+        ui.Press("alt+left");
+        ui.Expect("C 4 quarter");
+        // By the arrows, silence is what it always was.
+        ui.Press("right");
+        ui.Expect("quarter rest");
+        ui.Press("right");
+        ui.Expect("empty, 2 beats");
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

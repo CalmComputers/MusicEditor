@@ -846,6 +846,25 @@ public static class MusicEditorProgram
             dialog.AnnounceOpened();
         }
 
+        /// <summary>Insert Emptiness: how many bars of it, put in at the
+        /// cursor in every track, what is there moving later.</summary>
+        private void AskEmptiness() => AskFor("Bars of emptiness", "1", text =>
+        {
+            if (!int.TryParse(text, out var bars) || bars < 1 || bars > 999)
+                return "Type how many bars, from 1 to 999";
+            _session.Remember("insert emptiness");
+            if (_session.Score.InsertEmpty(_session.Pos, bars) is { } refusal)
+            {
+                _session.Forget();
+                return refusal;
+            }
+            _session.Settle();
+            SyncTracks();
+            _timeline.Landing();
+            UpdateTaskName();
+            return null;
+        });
+
         private void AskTimes()
         {
             if (_timeline.SectionHere is not { } instance)
@@ -1298,10 +1317,13 @@ public static class MusicEditorProgram
         /// <summary>A box with what is there now in it, and OK: the box is
         /// the whole prompt. <paramref name="take"/> returns null, or what
         /// is wrong, which is said and leaves the dialog open.</summary>
-        private void Ask(string current, Func<string, string?> take)
+        private void Ask(string current, Func<string, string?> take) => AskFor("", current, take);
+
+        /// <summary>As <see cref="Ask"/>, the box named for what is asked.</summary>
+        private void AskFor(string label, string current, Func<string, string?> take)
         {
             var dialog = _app.OpenDialog();
-            var box = new EditBox(dialog, "") { Text = current };
+            var box = new EditBox(dialog, label) { Text = current };
             var ok = new Button(dialog, "OK");
             ok.Activated += () =>
             {
@@ -2684,6 +2706,8 @@ public static class MusicEditorProgram
                 if (_pianoKeys is null || _app.FocusedWidget != _pianoKeys)
                     _timeline.ToStart();
             });
+            Add("Insert Emptiness", "Edit", null, AskEmptiness,
+                "Puts bars of empty space in at the cursor, in every track, and moves what is there later");
             Add("Play From Start", "Play", KeyCombo.WithCtrl(Key.Space), () => TogglePlay(fromStart: true));
             Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,
                 "What the piece starts with: its tempo, time signature and key");

@@ -323,6 +323,16 @@ public sealed class TimelineView : Widget, ICommandOwner
                 parts.Add(events);
         }
         var time = Score.TimeAt(pos.Bar);
+        // Come to by the grid, silence is said as where it is and not as how much of it
+        // there is: the grid goes to places, and this one has nothing at it (Rory, 10
+        // December 2026).
+        if (_byGrid && _session.Here is At.Gap or At.On { Element.IsRest: true } or At.Inside { Element.IsRest: true })
+        {
+            if (!withMeasure)
+                parts.Add($"bar {pos.Bar + 1}");
+            parts.Add(Words.Beat(pos.Offset, time));
+            return string.Join(", ", parts);
+        }
         switch (_session.Here)
         {
             case At.PastEnd:
@@ -942,8 +952,13 @@ public sealed class TimelineView : Widget, ICommandOwner
             AnnounceBoundary(direction > 0 ? Boundary.Right : Boundary.Left);
             return;
         }
+        _byGrid = true;
         GoTo(Score.Locate(to));
+        _byGrid = false;
     }
+
+    /// <summary>The cursor is being moved by the grid, which is read differently.</summary>
+    private bool _byGrid;
 
     private void MoveMeasure(int direction)
     {

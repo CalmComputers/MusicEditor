@@ -195,6 +195,78 @@ public sealed partial class Score
         return null;
     }
 
+    /// <summary>Puts so many bars of emptiness in at a place, in every
+    /// track, and moves what is there later (Rory, 10 December 2026):
+    /// empty space, with no rests in it. At the start of a bar the bars
+    /// go in before it; part way through one, what starts at the place
+    /// or after it goes that many bars on, to the same beat, and a note
+    /// already sounding there stays. The bars that move keep their
+    /// time, key, tempo and repeat signs; the new ones have those of
+    /// the bar before them. Returns why not, or null.</summary>
+    public string? InsertEmpty(Pos at, int bars)
+    {
+        if (bars <= 0)
+            return null;
+        if (at.Bar >= Bars.Count)
+        {
+            EnsureBars(at.Bar + bars);
+            return null;
+        }
+        // A section is one thing: emptiness goes before it or after it.
+        if (Instances.Any(i => i.Holds(at.Bar) && (at.Bar > i.Bar || !at.Offset.IsZero)))
+            return "Can't insert emptiness inside a section";
+        var whole = at.Offset.IsZero;
+        var first = whole ? at.Bar : at.Bar + 1;
+        if (first < Bars.Count)
+        {
+            // What moves later says for itself what it had from before.
+            Bars[first].Time ??= TimeAt(first);
+            Bars[first].Key ??= KeyAt(first);
+            Bars[first].Tempo ??= TempoAt(first);
+        }
+        var made = Enumerable.Range(0, bars).Select(_ => new Bar()).ToList();
+        if (first == 0)
+        {
+            // The piece still starts with its time, key and tempo, said once.
+            (made[0].Time, made[0].Key, made[0].Tempo) = (Bars[0].Time, Bars[0].Key, Bars[0].Tempo);
+            (Bars[0].Time, Bars[0].Key, Bars[0].Tempo) = (null, null, null);
+        }
+        Bars.InsertRange(first, made);
+        foreach (var track in Tracks)
+        {
+            while (track.Measures.Count < first)
+                track.Measures.Add(new List<Element>());
+            track.Measures.InsertRange(first, Enumerable.Range(0, bars).Select(_ => new List<Element>()));
+        }
+        Passengers = Passengers.ToDictionary(p => (p.Key.Part, p.Key.Bar >= first ? p.Key.Bar + bars : p.Key.Bar), p => p.Value);
+        foreach (var instance in Instances.Where(i => i.Bar >= first))
+            instance.Bar += bars;
+        if (!whole)
+        {
+            // The rest of the bar the place is in goes to the last of the new ones.
+            var to = at.Bar + bars;
+            foreach (var track in Tracks)
+            {
+                var moving = track.Measures[at.Bar].Where(e => e.Offset >= at.Offset).ToList();
+                track.Measures[at.Bar].RemoveAll(moving.Contains);
+                track.Measures[to].AddRange(moving);
+            }
+            foreach (var part in Passengers.Keys.Where(k => k.Bar == at.Bar).Select(k => k.Part).ToList())
+            {
+                var moving = Passengers[(part, at.Bar)].Where(p => p.Offset >= at.Offset).ToList();
+                if (moving.Count == 0)
+                    continue;
+                Passengers[(part, at.Bar)].RemoveAll(moving.Contains);
+                Passengers[(part, to)] = moving;
+            }
+        }
+        // A tie to a note that has gone on ahead holds nothing now.
+        foreach (var track in Tracks)
+            FixTies(track);
+        Piece.Reflow();
+        return null;
+    }
+
     /// <summary>Takes a section out of the timeline, with its bars:
     /// what follows moves earlier.</summary>
     public void RemoveInstance(Instance instance)
