@@ -680,6 +680,55 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void TSlursANoteIntoAnotherNoteAndItIsHeldIntoItHoweverTheyAreStruck()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "c", "d", "e", "ctrl+home");
+        ui.Expect("C 4 quarter");
+        // The same note does not come after, so T is a slur and not a tie.
+        ui.Press("t");
+        ui.Expect("slur");
+        ui.Wait(10);
+        // Held a little into the D, so the two are down at once; the D is as it was.
+        var played = _engine.NotesOf(strip);
+        Assert.Equal(1.0 + Playback.Slurred, played[0].Length, 6);
+        Assert.InRange(played[1].Length, 0.9, 1.0);
+        // Humanized, each is struck somewhere else, and the C still reaches into the D.
+        Keys(ui, "h", "enter");
+        ui.Wait(10);
+        played = _engine.NotesOf(strip).OrderBy(n => n.Pitch).ToList();
+        Assert.Equal(played[1].Start + Playback.Slurred, played[0].Start + played[0].Length, 6);
+        // The last note has nothing to be slurred into.
+        Keys(ui, "ctrl+home", "t");
+        ui.Expect("slur off");
+        Keys(ui, "right", "right");
+        ui.Press("t");
+        ui.Expect("Nothing to tie or slur to: a note has to come after");
+    }
+
+    [Fact]
+    public void ASlurGoesToTheFileAsOneSlurAndComesBack()
+    {
+        var score = Score.New();
+        var track = score.Tracks[0];
+        for (var i = 0; i < 4; i++)
+            score.Place(track, new Pos(0, new Fraction(i, 4)), new Fraction(1, 4), new[] { new Pitch(i, 0, 4) });
+        // C into D into E: one slur over the three, and the F apart.
+        track.Measures[0][0].Marks |= Marks.Slur;
+        track.Measures[0][1].Marks |= Marks.Slur;
+        var file = MusicXml.Write(score);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(file, "<slur type=\"start\""));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(file, "<slur type=\"stop\""));
+        var read = MusicXml.Read(file);
+        Assert.Equal(new[] { Marks.Slur, Marks.Slur, Marks.None, Marks.None }, read.Tracks[0].Measures[0].Select(e => e.Marks));
+        var played = Playback.Perform(read).Notes;
+        Assert.Equal(1.0 + Playback.Slurred, played[0].Length, 6);
+        Assert.Equal(1.0 + Playback.Slurred, played[1].Length, 6);
+        Assert.InRange(played[2].Length, 0.9, 1.0);
+    }
+
+    [Fact]
     public void ATakeSoundsForAsLongAsEachKeyWasHeld()
     {
         // Short, long enough to be tied over the barline, a chord let go
@@ -1188,7 +1237,7 @@ public sealed class DawTests : IDisposable
         ui.Press("enter");
         ui.Wait(10);
         Assert.Equal(new[] { (0.0, 0.7), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
-        // Legato throughout holds each note a little into the next, so the two are down at once.
+        // Legato throughout slurs each note into the next: held a little into it, so the two are down at once.
         Keys(ui, "ctrl+a", "q", "tab", "end", "enter");
         ui.Wait(10);
         Assert.Equal(new[] { (0.0, 1.03), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));

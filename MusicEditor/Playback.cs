@@ -122,6 +122,9 @@ public sealed class Playback
     /// <summary>How hard a note is struck when nothing says: mezzo forte.</summary>
     public const float Velocity = 80 / 127f;
 
+    /// <summary>How far into the note after it a slurred note is held, in beats.</summary>
+    public const double Slurred = 0.03;
+
     /// <summary>The MIDI channel a part has in a file, for another
     /// program that plays it by MIDI: its place in the score, stepping
     /// over channel 10, which is drums.</summary>
@@ -187,6 +190,19 @@ public sealed class Playback
                             : (marks & Marks.Staccato) != 0 ? length * 0.5
                             : (marks & Marks.Tenuto) != 0 ? length - millisecond
                             : length - Math.Min(20 * millisecond, length * 0.1);
+                        // A slur holds it until the note after is down, wherever
+                        // the two are struck: an instrument slurs or glides only
+                        // where both are held at once. The same pitch struck
+                        // again is let go first.
+                        if ((marks & Marks.Slur) != 0 && score.Following(track, endBar, end) is { } after
+                            && !after.Element.IsRest)
+                        {
+                            var reach = (score.Absolute(new Pos(after.Bar, after.Element.Offset))
+                                - score.Absolute(new Pos(b, element.Offset))).ToDouble() * 4
+                                + after.Element.Notes.Min(n => n.Late) - note.Late;
+                            sounding = Math.Max(millisecond,
+                                after.Element.Has(note.Pitch) ? reach - millisecond : reach + Slurred);
+                        }
                         var velocity = note.Velocity > 0 ? note.Velocity / 127f
                             : (marks & Marks.Marcato) != 0 ? 118 / 127f
                             : (marks & Marks.Accent) != 0 ? 104 / 127f : Velocity;

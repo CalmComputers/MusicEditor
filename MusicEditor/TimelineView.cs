@@ -456,7 +456,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         Add("Nudge Earlier", "Change", KeyCombo.WithShift(Key.Char('p')), () => NudgeTime(-1),
             "Earlier by the current duration; nothing else moves");
         Add("Tie", "Change", KeyCombo.Plain(Key.Char('t')), Tie,
-            "Ties the note to the same note straight after it, or unties it");
+            "Ties the note to the same note straight after it, or unties it; where another note comes after, or with a selection, slurs it into the next, or takes the slur off");
         Add("Staccato", "Marks", KeyCombo.Plain(Key.Char('s')), () => ToggleMark(Marks.Staccato),
             "Short and detached: played for half its length");
         Add("Tenuto", "Marks", KeyCombo.Plain(Key.Char('u')), () => ToggleMark(Marks.Tenuto),
@@ -1739,7 +1739,8 @@ public sealed class TimelineView : Widget, ICommandOwner
                 var struck = was.ToDouble() * 4 + note.Late;
                 notes.Add(new Quantized
                 {
-                    Note = note, Marks = i == 0 ? head.Marks : Marks.None,
+                    Note = note, Marks = i == 0 ? head.Marks : Marks.None, WasSlurred = (head.Marks & Marks.Slur) != 0,
+                    Slurred = (head.Marks & Marks.Slur) != 0,
                     Was = was, WasLength = length, WasSounded = sounded, Late = note.Late,
                     Struck = struck, Ended = struck + (sounded ?? length.ToDouble() * 4),
                     Start = start,
@@ -1757,8 +1758,6 @@ public sealed class TimelineView : Widget, ICommandOwner
         {
             // Within a fiftieth of a beat of the next is into it.
             const double Touching = 0.02;
-            // How far into the next a note is held, in beats.
-            const double Overlap = 0.03;
             foreach (var note in notes)
             {
                 // The note after it: as written, for what was played; as
@@ -1771,27 +1770,28 @@ public sealed class TimelineView : Widget, ICommandOwner
                 var reach = next.Start - note.Start;
                 var beats = reach.ToDouble() * 4;
                 var sounds = note.Sounds ?? note.Length.ToDouble() * 4;
-                if (legato == QuantizeLegato.Throughout || note.Ended >= next.Struck - Touching)
+                if (legato == QuantizeLegato.Throughout || note.WasSlurred || note.Ended >= next.Struck - Touching)
                 {
-                    // Into the next is still down as it is struck: an
-                    // instrument only slurs or glides where two notes are
-                    // held at once. The same pitch struck again is let go first.
-                    var held = beats + (notes.Any(n => n.Start == next.Start && n.Note.Pitch.Midi == note.Note.Pitch.Midi)
-                        ? 0 : Overlap);
+                    // Into the next is a slur, which is how it is played
+                    // whatever is done to either note afterwards.
+                    note.Slurred = true;
                     if (what == QuantizeWhat.PositionAndLength && note.Length < reach)
                         note.Length = reach;
-                    note.Sounds = legato == QuantizeLegato.Throughout ? held : Math.Max(note.Sounds ?? 0, held);
                 }
-                else if (sounds >= beats - 1e-9)
+                else
                 {
-                    // Short of the next by what it was short by, and by half the way there at most.
-                    if (what == QuantizeWhat.PositionAndLength)
-                        note.Length = reach;
-                    note.Sounds = beats - Math.Min(next.Struck - note.Ended, beats / 2);
+                    note.Slurred = false;
+                    if (sounds >= beats - 1e-9)
+                    {
+                        // Short of the next by what it was short by, and by half the way there at most.
+                        if (what == QuantizeWhat.PositionAndLength)
+                            note.Length = reach;
+                        note.Sounds = beats - Math.Min(next.Struck - note.Ended, beats / 2);
+                    }
                 }
             }
         }
-        if (notes.All(n => n.Start == n.Was && n.Length == n.WasLength && n.Late == 0
+        if (notes.All(n => n.Start == n.Was && n.Length == n.WasLength && n.Late == 0 && n.Slurred == n.WasSlurred
             && (n.Sounds is { } now ? n.WasSounded is { } before && Math.Abs(now - before) < 1e-9 : n.WasSounded is null)))
         {
             Say("Already on the grid");
@@ -1800,8 +1800,10 @@ public sealed class TimelineView : Widget, ICommandOwner
         _session.Remember("quantize");
         foreach (var (bar, element) in taken)
             _session.RemoveElement(bar, element);
+        // The slur is the chord's: on if any note of it is slurred.
+        var slurred = notes.Where(n => n.Slurred).Select(n => n.Was).ToHashSet();
         var loose = notes.Select(n => new Recorder.Loose(n.Start, n.Length, n.Note.Pitch.Midi, n.Note.Velocity,
-            n.Note.Pitch, n.Marks, Played: n.Sounds)).ToList();
+            n.Note.Pitch, slurred.Contains(n.Was) ? n.Marks | Marks.Slur : n.Marks & ~Marks.Slur, Played: n.Sounds)).ToList();
         var outcome = Recorder.Write(Score, Track, Recorder.Tidy(loose, Score, grid));
         _session.Anchor = null;
         Settle();
@@ -1828,6 +1830,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         public Marks Marks;
         public Fraction Was, WasLength, Start, Length;
         public double? WasSounded, Sounds;
+        public bool WasSlurred, Slurred;
         public double Late, Struck, Ended;
     }
 
@@ -1960,8 +1963,16 @@ public sealed class TimelineView : Widget, ICommandOwner
         Edited();
     }
 
+    /// <summary>Ties a note to the same note straight after it, or
+    /// unties it. Where what comes after is another note, and with a
+    /// selection, it is a slur: the note is held into the next.</summary>
     private void Tie()
     {
+        if (_session.HasSelection)
+        {
+            ToggleMark(Marks.Slur);
+            return;
+        }
         if (Target() is not { } target)
         {
             Say("No note here");
@@ -1974,7 +1985,11 @@ public sealed class TimelineView : Widget, ICommandOwner
             : element.Notes.Where(n => next.Value.Element.Has(n.Pitch) && (only is null || n.Pitch == only)).ToList();
         if (shared.Count == 0)
         {
-            Say("Nothing to tie to: the same note has to come straight after");
+            var end = Score.Chain(Track, bar, element)[^1];
+            if (Score.Following(Track, end.Bar, end.Element) is { } after && !after.Element.IsRest)
+                ToggleMark(Marks.Slur);
+            else
+                Say("Nothing to tie or slur to: a note has to come after");
             return;
         }
         _session.Remember("tie");

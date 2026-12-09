@@ -224,13 +224,18 @@ public static class MusicXml
                                     xml.Add(new XElement("staff", track.Staff));
                                 var bracketed = n == 0 && (bracket.Start || bracket.Stop);
                                 var marked = n == 0 && element.Marks != Marks.None;
-                                if (stops || note.Tied || bracketed || marked)
+                                var slur = n == 0 ? SlurAt(score, track, b, element) : default;
+                                if (stops || note.Tied || bracketed || marked || slur.Start || slur.Stop)
                                 {
                                     var notations = new XElement("notations");
                                     if (stops)
                                         notations.Add(new XElement("tied", new XAttribute("type", "stop")));
                                     if (note.Tied)
                                         notations.Add(new XElement("tied", new XAttribute("type", "start")));
+                                    if (slur.Stop)
+                                        notations.Add(new XElement("slur", new XAttribute("type", "stop"), new XAttribute("number", 1)));
+                                    if (slur.Start)
+                                        notations.Add(new XElement("slur", new XAttribute("type", "start"), new XAttribute("number", 1)));
                                     if (bracketed)
                                         AddBrackets(notations, bracket);
                                     if (marked)
@@ -405,6 +410,23 @@ public static class MusicXml
             notations.Add(new XElement("tuplet", new XAttribute("type", "stop")));
     }
 
+    /// <summary>Whether a slur begins or ends on a note. Notes slurred
+    /// one into the next are one slur, from the first of them to the
+    /// note after the last; it is on the first piece of a tied note.</summary>
+    private static (bool Start, bool Stop) SlurAt(Score score, Track track, int bar, Element element)
+    {
+        if (element.IsRest || !track.Measures[bar].Contains(element))
+            return default;
+        var chain = score.Chain(track, bar, element);
+        if (chain[0].Element != element)
+            return default;
+        var into = score.Preceding(track, bar, element) is { } before && !before.Element.IsRest
+            && (score.Chain(track, before.Bar, before.Element)[0].Element.Marks & Marks.Slur) != 0;
+        var on = (element.Marks & Marks.Slur) != 0
+            && score.Following(track, chain[^1].Bar, chain[^1].Element) is { } after && !after.Element.IsRest;
+        return (on && !into, into && !on);
+    }
+
     private static readonly (Marks Mark, string Name)[] Articulations =
     {
         (Marks.Accent, "accent"), (Marks.Marcato, "strong-accent"),
@@ -564,6 +586,7 @@ public static class MusicXml
 
     public static Score Read(string text)
     {
+        var (slurStarts, slurStops) = (new List<Element>(), new List<Element>());
         var root = Load(text).Root;
         if (root is null || root.Name.LocalName != "score-partwise")
             throw new Unreadable(root?.Name.LocalName == "score-timewise"
@@ -739,6 +762,11 @@ public static class MusicXml
                                     measureElements.Add(element);
                                 }
                                 element.Marks |= ReadMarks(child);
+                                foreach (var slur in child.Elements("notations").Elements("slur"))
+                                    (slur.Attribute("type")?.Value switch
+                                    {
+                                        "start" => slurStarts, "stop" => slurStops, _ => null,
+                                    })?.Add(element);
                                 if (!isRest && child.Element("pitch") is { } pitch)
                                 {
                                     var step = Array.IndexOf(StepNames, pitch.Element("step")?.Value ?? "C");
@@ -833,6 +861,18 @@ public static class MusicXml
             var nominal = score.TimeAt(b).Length;
             if (extent > nominal || (implicitBars.Contains(b) && extent > Fraction.Zero && extent < nominal))
                 score.Bars[b].Length = extent;
+        }
+        // A slur is a mark on each note under it but the last: slurred into the next.
+        foreach (var track in score.Tracks)
+        {
+            var open = 0;
+            for (var b = 0; b < track.Measures.Count; b++)
+                foreach (var element in track.Measures[b].OrderBy(e => e.Offset).ToList())
+                {
+                    open = Math.Max(0, open - slurStops.Count(e => e == element)) + slurStarts.Count(e => e == element);
+                    if (open > 0 && !element.IsRest && score.Chain(track, b, element)[0].Element == element)
+                        element.Marks |= Marks.Slur;
+                }
         }
         return score;
     }

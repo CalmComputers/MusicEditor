@@ -172,7 +172,7 @@ public static class Words
     public static string MarkNames(Marks marks)
     {
         var text = "";
-        foreach (var mark in new[] { Marks.Staccato, Marks.Tenuto, Marks.Accent, Marks.Marcato, Marks.Fermata })
+        foreach (var mark in new[] { Marks.Staccato, Marks.Tenuto, Marks.Accent, Marks.Marcato, Marks.Fermata, Marks.Slur })
             if ((marks & mark) != 0)
                 text += ", " + mark.ToString().ToLowerInvariant();
         return text;

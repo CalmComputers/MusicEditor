@@ -193,7 +193,7 @@ heard in place of the reading.
   too, and Shift+Apostrophe and Shift+Semicolon an octave, for the
   right hand while the left builds a chord with Shift held; L and Shift+L lengthen and shorten by the
   grid unit; P and Shift+P nudge later and earlier by it, moving
-  nothing else; T ties; R respells. A semitone is named as the key
+  nothing else; T ties, or slurs; R respells. A semitone is named as the key
   names it, else a natural, else a sharp going up and a flat going
   down (`Spelling`).
 - Marks (`Marks`, flags on an element): S staccato, U tenuto, X
@@ -204,6 +204,17 @@ heard in place of the reading.
   resized, or copied. On a tied note they are on its first piece.
   Playback halves a staccato, holds a tenuto, and plays the accents
   louder; a fermata is not played yet.
+- A slur (`Marks.Slur`) is a mark too, on the note that is slurred
+  into the one after it in its voice, read "C 4 quarter, slur". T
+  makes it: where the same note comes straight after, T ties, as it
+  did; where another note comes after, and with a selection, it
+  slurs, or takes the slur off. Playback holds a slurred note until
+  the next is down and 0.03 of a beat more (`Playback.Slurred`),
+  from where each of the two is really struck, lateness and all, so
+  Humanize and Quantize cannot part them: an instrument slurs or
+  glides only where two notes are down at once. The same pitch struck
+  again is let go first. In a file, notes slurred one into the next
+  are one slur, from the first to the note after the last.
 - V and Shift+V strike a note a little harder and softer, its
   velocity up and down by 1, and with Alt by 10; where a note had no
   velocity of its own it starts from what its marks give it. They act
@@ -221,12 +232,11 @@ heard in place of the reading.
   played in still sounds for as long as its key was down. "Position
   and length" rounds its length to grid units too and plays it as
   written. Legato "As it falls" does no more; "As it was played"
-  holds a note that ran into the next one into it again, and stops
-  one that did not short of it by what it was short by; "Throughout"
-  holds every note into the next. Into the next is 0.03 of a beat
-  past where it begins, in either mode, since an instrument slurs or
-  glides only where two notes are down at once; the same pitch struck
-  again is let go first. The notes are
+  slurs a note that ran into the next one, or was slurred already,
+  and takes the slur off one that did not, stopping it short of the
+  next by what it was short by; "Throughout" slurs every note into
+  the next. Legato is the slur and never a length: how long a note
+  is played (`Note.Release`) is for live play and Humanize. The notes are
   written again as a take from the keyboard is written
   (`Recorder.Tidy`, `Recorder.Write`), so what then overlaps goes to
   another voice; a note keeps its name, its marks, and how hard it is

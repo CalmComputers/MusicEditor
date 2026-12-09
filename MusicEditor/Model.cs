@@ -58,6 +58,9 @@ public enum Marks
     Accent = 4,
     Marcato = 8,
     Fermata = 16,
+    /// <summary>Slurred into the note after it in its voice: held until
+    /// that one is down, wherever each of the two is struck.</summary>
+    Slur = 32,
 }
 
 /// <summary>A chord or a rest: where it starts in its measure and how long
