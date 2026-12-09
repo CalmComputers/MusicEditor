@@ -10,6 +10,12 @@ public enum ChordNaming
     Jazz,
     Classical,
     Off,
+
+    /// <summary>As <see cref="Jazz"/> in fewer syllables: "C maj 7 inv 2".</summary>
+    JazzShort,
+
+    /// <summary>As <see cref="Classical"/> in fewer: "G dom 7th inv 3".</summary>
+    ClassicalShort,
 }
 
 /// <summary>Names the chord a set of notes makes, from the notes
@@ -88,8 +94,41 @@ public static class Chords
     /// <param name="fifths">The key they are written in.</param>
     public static string? Name(IReadOnlyList<Pitch> notes, ChordNaming style, int fifths)
     {
+        var brief = style is ChordNaming.JazzShort or ChordNaming.ClassicalShort;
+        style = style switch
+        {
+            ChordNaming.JazzShort => ChordNaming.Jazz,
+            ChordNaming.ClassicalShort => ChordNaming.Classical,
+            _ => style,
+        };
         if (style is not (ChordNaming.Jazz or ChordNaming.Classical) || notes.Count < 3)
             return null;
+        return Full(notes, style, fifths) is { } full ? brief ? Brief(full) : full : null;
+    }
+
+    /// <summary>A chord's name in fewer syllables, as it is written more
+    /// than as it is said (Rory, 10 December 2026: "c maj 7 inv2"): maj,
+    /// min, dim, aug, dom, sus, add, a number for a seventh or a ninth,
+    /// and "inv 2" for an inversion either way. A note's own name is as
+    /// it was.</summary>
+    private static string Brief(string name)
+    {
+        for (var i = 1; i < Ordinals.Length; i++)
+            name = name.Replace($", {Ordinals[i]} inversion", $" inv {i}");
+        name = name.Replace(", inversion ", " inv ");
+        foreach (var (word, brief) in new[]
+                 {
+                     ("major", "maj"), ("minor", "min"), ("half diminished", "half dim"), ("diminished", "dim"),
+                     ("augmented", "aug"), ("dominant", "dom"), ("suspended", "sus"), ("added", "add"),
+                     ("thirteenth", "13th"), ("eleventh", "11th"), ("ninth", "9th"), ("seventh", "7th"),
+                     ("fifth", "5th"), ("fourth", "4th"), ("second", "2nd"),
+                 })
+            name = name.Replace(word, brief);
+        return name.Replace(",", "");
+    }
+
+    private static string? Full(IReadOnlyList<Pitch> notes, ChordNaming style, int fifths)
+    {
         var low = notes.OrderBy(n => n.Midi).ToList();
         var whole = Whole(low, style, fifths);
         // A slash chord: the chord above a bass that is no note of it. It is
@@ -98,7 +137,7 @@ public static class Chords
         // over A is G major over A before it is an A 9 sus 4 with no E.
         var bass = low[0];
         var above = low.Skip(1).Where(n => Class(n) != Class(bass)).ToList();
-        var upper = above.Count == low.Count - 1 ? Whole(above, style, fifths) : null;
+        var upper = Whole(above, style, fifths);
         if (upper is var (name, score) && (whole is null || score + 3 < whole.Value.Score))
             return $"{name} over {Words.PitchName(bass, octave: false)}";
         return whole?.Name;

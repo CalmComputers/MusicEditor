@@ -429,6 +429,9 @@ public sealed class ModelTests
         // A slash chord: the bass is no note of the chord above it.
         Assert.Equal("C major over D", Jazz("D2 C4 E4 G4"));
         Assert.Equal("G major over eigh", Jazz("A2 G3 B3 D4"));
+        // The bass doubled higher up is still the bass.
+        Assert.Equal("C major over D", Jazz("D2 C4 D4 E4 G4"));
+        Assert.Equal("F major 7 over G", Jazz("G2 F3 A3 C4 E4"));
         // No chord that is known, and two notes are no chord.
         Assert.Null(Jazz("C4 C#4 D4"));
         Assert.Null(Jazz("C4 G4"));
@@ -440,6 +443,17 @@ public sealed class ModelTests
         Assert.Equal("B half diminished seventh", Classical("B3 D4 F4 A4"));
         // A classical player has no sixth chord: it is a seventh in inversion.
         Assert.Equal("eigh minor seventh, first inversion", Classical("C3 E3 G3 A3"));
+        // Short: fewer syllables, the same chords.
+        static string? Short(string notes, ChordNaming style) =>
+            Chords.Name(notes.Split(' ').Select(P).ToList(), style, 0);
+        Assert.Equal("C maj 7 inv 2", Short("G3 B3 C4 E4", ChordNaming.JazzShort));
+        Assert.Equal("B min 7 flat 5", Short("B3 D4 F4 A4", ChordNaming.JazzShort));
+        Assert.Equal("F sharp dim 7", Short("F#3 A3 C4 Eb4", ChordNaming.JazzShort));
+        Assert.Equal("C maj over D", Short("D2 C4 E4 G4", ChordNaming.JazzShort));
+        Assert.Equal("G dom 7th inv 3", Short("F3 G3 B3 D4", ChordNaming.ClassicalShort));
+        Assert.Equal("B half dim 7th", Short("B3 D4 F4 A4", ChordNaming.ClassicalShort));
+        Assert.Equal("C maj inv 1", Short("E3 G3 C4", ChordNaming.ClassicalShort));
+        Assert.Equal("C sus 4th", Short("C3 F3 G3", ChordNaming.ClassicalShort));
         // The key breaks a tie between roots: an augmented triad over neither's bass.
         Assert.Equal("C augmented", Jazz("C4 E4 G#4"));
     }

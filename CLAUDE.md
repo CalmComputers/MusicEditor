@@ -527,7 +527,10 @@ chosen over a whole-chord name that leaves its fifth out. A
 classical player has no sixth chords, so C E G A is A minor seventh
 in first inversion. Notes that make no known chord, two notes, one
 note, and a slide are said as notes. The length follows as it always
-has: "C major quarter". Roman numerals are not said.
+has: "C major quarter". Roman numerals are not said. Each of the two
+has a short form (`ChordNaming.JazzShort`, `ClassicalShort`;
+`Chords.Brief`), the same name in fewer syllables: "C maj 7 inv 2",
+"G dom 7th inv 3".
 
 Whatever is said of a note or chord is heard too, where notes are
 played as the cursor moves: landed on, and, while selecting, the one

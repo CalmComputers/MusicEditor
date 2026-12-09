@@ -63,6 +63,14 @@ public static class MusicEditorProgram
         }
     }
 
+    /// <summary>The setting's choices in the order they are listed, which
+    /// is not the order they were added in.</summary>
+    private static readonly ChordNaming[] ChordChoices =
+    {
+        ChordNaming.Notes, ChordNaming.Jazz, ChordNaming.JazzShort, ChordNaming.Classical, ChordNaming.ClassicalShort,
+        ChordNaming.Off,
+    };
+
     private static IReadOnlyList<SettingDescriptor> DeclareSettings(Shell shell)
     {
         var s = shell.Settings.Get("musiceditor", MusicEditorJsonContext.Default.MusicEditorSettings);
@@ -83,12 +91,16 @@ public static class MusicEditorProgram
             },
             new SettingDescriptor.Choice(
                 "What is said of notes",
-                "Whether notes are named one by one, a chord by its name as jazz or classical players say it, or only lengths are said and the notes are heard.",
-                Options: () => new[] { "Note names", "Chord names, jazz", "Chord names, classical", "Lengths only" },
-                Get: () => Math.Clamp(s.ChordNames, 0, 3),
+                "Whether notes are named one by one, a chord by its name as jazz or classical players say it, in full or shortened, or only lengths are said and the notes are heard.",
+                Options: () => new[]
+                {
+                    "Note names", "Chord names, jazz", "Chord names, jazz, short", "Chord names, classical",
+                    "Chord names, classical, short", "Lengths only",
+                },
+                Get: () => Math.Max(0, Array.IndexOf(ChordChoices, (ChordNaming)s.ChordNames)),
                 Set: i =>
                 {
-                    s.ChordNames = i;
+                    s.ChordNames = (int)ChordChoices[Math.Clamp(i, 0, ChordChoices.Length - 1)];
                     return null;
                 })
             {
@@ -224,7 +236,7 @@ public static class MusicEditorProgram
             };
             _engine.SetClickGain(Mixer.Gain(_settings.MetronomeDb));
             _session.Names = _settings.BritishNames ? Names.British : Names.American;
-            _session.Chords = (ChordNaming)Math.Clamp(_settings.ChordNames, 0, 3);
+            _session.Chords = (ChordNaming)Math.Clamp(_settings.ChordNames, 0, 5);
             _savedVersion = _session.Version;
 
             _timeline = new TimelineView(_app, _session, context.Shell.Bindings)
@@ -600,7 +612,7 @@ public static class MusicEditorProgram
             // The names follow the setting, which the Settings screen can
             // change while this is open.
             _session.Names = _settings.BritishNames ? Names.British : Names.American;
-            _session.Chords = (ChordNaming)Math.Clamp(_settings.ChordNames, 0, 3);
+            _session.Chords = (ChordNaming)Math.Clamp(_settings.ChordNames, 0, 5);
             if (_rendering is { IsCompleted: true } done)
             {
                 _rendering = null;
