@@ -153,6 +153,7 @@ public static class MusicEditorProgram
         private readonly Playback _playback;
         private readonly TimelineView _timeline;
         private readonly ListBox _tracks;
+        private readonly ListBox _sections;
         private string? _path;
         private long _savedVersion;
         private long _savedMix;
@@ -217,6 +218,8 @@ public static class MusicEditorProgram
                 AskGrid = AskGrid,
                 AskHumanize = AskHumanize,
                 ScoreChanged = OnScoreChanged,
+                AskSection = AskSection,
+                AskTimes = AskTimes,
             };
             _tracks = new ListBox(_app, "Tracks", TrackNames());
             _tracks.Changed += () =>
@@ -238,6 +241,23 @@ public static class MusicEditorProgram
             _tracks.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteTrack);
             // W in the list too, ahead of the list's finding a row by its letter.
             _tracks.BindKey(KeyCombo.Plain(Key.Char('w')), KeyPhase.Press, () => _timeline.ToStart());
+            // The timelines: the piece's own, then each section's. It is
+            // there once there is a section.
+            _sections = new ListBox(_app, "Sections", SectionNames()) { Hidden = true };
+            _sections.Changed += () =>
+            {
+                if (_syncingTracks || _sections.SelectedIndex < 0)
+                    return;
+                var chosen = _sections.SelectedIndex == 0 ? (int?)null : _session.Root.Sections[_sections.SelectedIndex - 1].Id;
+                if (chosen == _session.Scope)
+                    return;
+                if (chosen is { } id)
+                    _session.EnterSection(id, from: null);
+                else
+                    _session.EnterPiece();
+                _timeline.Reset();
+            };
+            _sections.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteSection);
             _timeline.Focus();
 
             _app.StartTicker(5).Tick += Pulse;
@@ -362,17 +382,19 @@ public static class MusicEditorProgram
 
         private void LaneChanged()
         {
-            _mixer.SyncLanes(_playback.Performance, _session.Score);
+            _mixer.SyncLanes(_playback.Performance, _session.Score.Flatten(), _session.Score);
             _mixer.Touch();
             UpdateTaskName();
         }
 
         private LaneSetting? LaneOf(StripRef strip, int target, string name, bool make)
         {
+            // The lane of the timeline the user is in: the piece's, or a section's own.
+            var section = _session.Scope ?? 0;
             var lanes = _mixer.Setting(strip).Lanes;
-            var lane = lanes.FirstOrDefault(l => l.Target == target && l.Name == name);
+            var lane = lanes.FirstOrDefault(l => l.Target == target && l.Name == name && l.Section == section);
             if (lane is null && make)
-                lanes.Add(lane = new LaneSetting { Target = target, Name = name });
+                lanes.Add(lane = new LaneSetting { Target = target, Name = name, Section = section });
             return lane;
         }
 
@@ -485,10 +507,15 @@ public static class MusicEditorProgram
         /// score, and the strip played by hand the current track's.</summary>
         private void Sync()
         {
-            _syncedVersion = _session.Version;
-            _mixer.Reconcile(_session.Score);
-            _playback.Sync(_session.Score, _mixer.StripOfPart);
-            _mixer.SyncLanes(_playback.Performance, _session.Score);
+            _session.Settle();
+            _syncedVersion = _session.Version + _session.View;
+            // What is heard is the timeline the user is in, with the
+            // sections in it written out as their notes.
+            var heard = _session.Score.Flatten();
+            _mixer.Reconcile(_session.Root);
+            // A section on its own goes round and round.
+            _playback.Sync(heard, _mixer.StripOfPart, _session.Scope is null ? 1 : SectionLoops);
+            _mixer.SyncLanes(_playback.Performance, heard, _session.Score);
             var live = _mixer.StripOfPart(_session.Track.Part) ?? -1;
             if (live != _liveStrip)
                 _engine.SetLive(_liveStrip = live);
@@ -508,7 +535,7 @@ public static class MusicEditorProgram
                 _mixer.Touch();
                 UpdateTaskName();
             }
-            if (_session.Version != _syncedVersion
+            if (_session.Version + _session.View != _syncedVersion
                 || (_mixer.StripOfPart(_session.Track.Part) ?? -1) != _liveStrip)
                 Sync();
             _playback.Follow(_session.Score, _session.Pos);
@@ -517,6 +544,7 @@ public static class MusicEditorProgram
             var wasPlaying = _playback.Playing;
             _playback.Tick();
             HearKeys();
+            WritePasses();
             if (wasPlaying && !_playback.Playing && _recording)
                 EndTake();
             if (_engine is SilentEngine { Why: { } why } silent)
@@ -584,6 +612,7 @@ public static class MusicEditorProgram
         /// go, or are renamed, and after an undo.</summary>
         private void SyncTracks()
         {
+            SyncSections();
             var names = TrackNames();
             var tracks = _session.Score.Tracks.Count;
             _session.TrackIndex = Math.Clamp(_session.TrackIndex, 0, tracks - 1);
@@ -609,8 +638,171 @@ public static class MusicEditorProgram
 
         private bool _syncingTracks;
 
+        private List<string> SectionNames() =>
+            new[] { "Song" }.Concat(_session.Root.Sections.Select(s => s.Name)).ToList();
+
+        /// <summary>The sections list as the piece has them, on the
+        /// timeline the user is in.</summary>
+        private void SyncSections()
+        {
+            var names = SectionNames();
+            var row = _session.Scope is { } id ? _session.Root.Sections.FindIndex(s => s.Id == id) + 1 : 0;
+            var was = _syncingTracks;
+            _syncingTracks = true;
+            _sections.Hidden = names.Count == 1;
+            if (!names.SequenceEqual(_sections.Items.Select(i => i.Value ?? "")))
+                _sections.SetItems(names);
+            if (_sections.SelectedIndex != row)
+                _sections.SelectedIndex = row;
+            _syncingTracks = was;
+        }
+
+        private void NewSection()
+        {
+            var score = _session.Score;
+            var bar = Math.Min(_session.Pos.Bar, score.Bars.Count - 1);
+            var taken = _session.Root.Sections.Select(s => s.Name).ToHashSet();
+            var number = 1;
+            while (taken.Contains($"Section {number}"))
+                number++;
+            _session.Remember("new section");
+            var section = _session.Root.AddSection($"Section {number}", score.TimeAt(bar), score.KeyAt(bar));
+            _session.EnterSection(section.Id, from: null);
+            SyncTracks();
+            _app.Announce(section.Name);
+            _timeline.Reset();
+            UpdateTaskName();
+        }
+
+        private void RenameSection()
+        {
+            if (_sections.SelectedIndex < 1 || _sections.SelectedIndex > _session.Root.Sections.Count)
+            {
+                _app.Announce("The song is not a section");
+                return;
+            }
+            var id = _session.Root.Sections[_sections.SelectedIndex - 1].Id;
+            Ask(_session.Root.Find(id)!.Name, text =>
+            {
+                if (text.Length == 0)
+                    return "Type a name";
+                _session.Remember("rename section");
+                if (_session.Root.Find(id) is { } section)
+                    section.Name = text;
+                SyncTracks();
+                UpdateTaskName();
+                return null;
+            });
+        }
+
+        private void DeleteSection()
+        {
+            if (_sections.SelectedIndex < 1 || _sections.SelectedIndex > _session.Root.Sections.Count)
+            {
+                _app.Announce("The song is not a section");
+                return;
+            }
+            var section = _session.Root.Sections[_sections.SelectedIndex - 1];
+            var hosts = _session.Root.Sections.Select(s => s.Body).Append(_session.Root).ToList();
+            var places = hosts.Sum(h => h.Instances.Count(i => i.Section == section.Id));
+            void Go()
+            {
+                _session.Remember("delete section");
+                if (_session.Scope == section.Id)
+                    _session.EnterPiece();
+                foreach (var host in hosts)
+                    foreach (var instance in host.Instances.Where(i => i.Section == section.Id).ToList())
+                        host.RemoveInstance(instance);
+                _session.Root.Sections.Remove(section);
+                // Its automation goes with it.
+                foreach (var setting in _mixer.Mix.Parts.Values.Concat(_mixer.Mix.Buses).Append(_mixer.Mix.Master))
+                    setting.Lanes.RemoveAll(l => l.Section == section.Id);
+                _mixer.Touch();
+                _session.Settle();
+                SyncTracks();
+                _timeline.Reset();
+                _app.Quiet();
+                UpdateTaskName();
+            }
+            if (places > 0)
+                _app.Confirm($"Delete {section.Name}? It is used in {(places == 1 ? "1 place" : $"{places} places")}, which go with it.", Go);
+            else
+                Go();
+        }
+
+        /// <summary>Which section to put in at the cursor: a list of
+        /// those that can go there, and whether its automation is
+        /// followed. It goes in at the start of the bar the cursor is in,
+        /// or of the next where the cursor is part way through one.</summary>
+        private void AskSection(bool everyTrack)
+        {
+            var score = _session.Score;
+            var own = score.Own;
+            var sections = _session.Root.Sections.Where(s => own is null || (s.Id != own.Id && !score.Uses(s.Id, own.Id))).ToList();
+            if (sections.Count == 0)
+            {
+                _app.Announce(_session.Root.Sections.Count == 0 ? "There is no section. New Section makes one."
+                    : "No section can go in this one");
+                return;
+            }
+            var dialog = _app.OpenDialog();
+            var list = new ListBox(dialog, everyTrack ? "Section for every track" : "Section", sections.Select(s => s.Name).ToList());
+            list.SelectedIndex = 0;
+            var follow = new CheckBox(dialog, "Follow section automation", true);
+            var ok = new Button(dialog, "OK");
+            ok.Activated += () =>
+            {
+                var section = sections[Math.Max(0, list.SelectedIndex)];
+                var pos = _session.Pos;
+                var bar = pos.Offset.IsZero ? pos.Bar : pos.Bar + 1;
+                _session.Remember("insert section");
+                if (_session.Score.InsertInstance(everyTrack ? null : _session.Track, bar, section.Id, follow.Checked) is { } refusal)
+                {
+                    _session.Forget();
+                    _app.Announce(refusal);
+                    return;
+                }
+                _session.Pos = new Pos(bar, Fraction.Zero);
+                _session.Touch(section.Id, bar);
+                dialog.Close();
+                SyncTracks();
+                _timeline.Landing();
+                UpdateTaskName();
+            };
+            var cancel = new Button(dialog, "Cancel");
+            cancel.Activated += dialog.Close;
+            _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
+            list.Focus();
+            dialog.AnnounceOpened();
+        }
+
+        private void AskTimes()
+        {
+            if (_timeline.SectionHere is not { } instance)
+            {
+                _app.Announce("No section here");
+                return;
+            }
+            Ask(instance.Times.ToString(), text =>
+            {
+                if (!int.TryParse(text, out var times) || times < 1 || times > 64)
+                    return "Type how many times, from 1 to 64";
+                // The section as the score has it now, found again by where it is.
+                if (_timeline.SectionHere is not { } now)
+                    return "No section here";
+                _session.Remember("section times");
+                now.Times = times;
+                _session.Settle();
+                _timeline.Landing();
+                UpdateTaskName();
+                return null;
+            });
+        }
+
         private void OnScoreChanged()
         {
+            SyncSections();
             if (!TrackNames().SequenceEqual(_tracks.Items.Select(i => i.Value ?? "")))
                 SyncTracks();
             UpdateTaskName();
@@ -618,7 +810,7 @@ public static class MusicEditorProgram
 
         private void Audition(IReadOnlyList<Pitch> pitches)
         {
-            if (_session.Version != _syncedVersion)
+            if (_session.Version + _session.View != _syncedVersion)
                 Sync();
             // The lanes are where the cursor is before the note sounds.
             _playback.Follow(_session.Score, _session.Pos);
@@ -670,6 +862,67 @@ public static class MusicEditorProgram
 
         /// <summary>Starts a take from the cursor, after a bar counted
         /// in; or ends the one under way.</summary>
+        /// <summary>How many times a section heard on its own goes round
+        /// before it stops.</summary>
+        private const int SectionLoops = 64;
+
+        // What a take has written so far, where it goes round a section
+        // and is written a pass at a time, and which pass it is in.
+        private (int Notes, int Voices, int Dropped) _recorded;
+        private int _recordPass;
+
+        /// <summary>Writes what was played up to a beat into the score,
+        /// and keeps a key still down then as one struck there.</summary>
+        private void WriteTake(double upTo, bool carryOn)
+        {
+            _take.AddRange(_engine.TakeKeys());
+            _take.AddRange(_computerKeys);
+            _computerKeys.Clear();
+            var keys = _take.Where(k => k.Beat >= _recordFromBeat - 0.25)
+                .Select(k => k with { Beat = Math.Max(k.Beat, _recordFromBeat) }).OrderBy(k => k.Beat).ToList();
+            var now = keys.Where(k => k.Beat < upTo || !carryOn).ToList();
+            var later = keys.Where(k => k.Beat >= upTo && carryOn).ToList();
+            _take.Clear();
+            if (carryOn)
+            {
+                // A key down across the turn is two notes, one each side of it.
+                var down = new Dictionary<int, KeyEvent>();
+                foreach (var key in now)
+                    if (key.Velocity > 0)
+                        down[key.Key] = key;
+                    else
+                        down.Remove(key.Key);
+                _take.AddRange(down.Values.Select(k => k with { Beat = upTo }));
+                _take.AddRange(later);
+            }
+            var held = Recorder.Pair(now, carryOn ? upTo : now.Count == 0 ? _recordFromBeat : Math.Max(now.Max(k => k.Beat), _recordFromBeat));
+            if (held.Count == 0)
+                return;
+            var score = _session.Score;
+            var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration);
+            var outcome = Recorder.Write(score, _session.Track, written);
+            _recorded = (_recorded.Notes + outcome.Notes, _recorded.Voices + outcome.Voices, _recorded.Dropped + outcome.Dropped);
+            // The take goes into the score long after the step of undo it
+            // belongs to was begun: the engine is given the score again now.
+            Sync();
+        }
+
+        /// <summary>While a take goes round a section, each pass is
+        /// written as it ends, so it is heard on the next.</summary>
+        private void WritePasses()
+        {
+            if (!_recording || _session.Scope is null || !_playback.Playing)
+                return;
+            var length = _playback.Performance.Length / SectionLoops;
+            if (length <= 0)
+                return;
+            var pass = (int)Math.Floor(_engine.Beat / length);
+            if (pass <= _recordPass)
+                return;
+            _recordPass = pass;
+            WriteTake(pass * length, carryOn: true);
+        }
+
         private void Record()
         {
             if (_recording)
@@ -699,6 +952,9 @@ public static class MusicEditorProgram
             _take.Clear();
             _recordFrom = _session.Pos;
             _recordFromBeat = _playback.Performance.BeatOf(_recordFrom) ?? 0;
+            _recorded = default;
+            _recordPass = _session.Scope is null ? 0
+                : (int)Math.Floor(_recordFromBeat / Math.Max(1e-9, _playback.Performance.Length / SectionLoops));
             _recording = _playback.Play(_session.Score, _recordFrom, recording: true);
             if (!_recording)
                 _session.Revert();
@@ -709,14 +965,9 @@ public static class MusicEditorProgram
         private void EndTake()
         {
             _recording = false;
-            _take.AddRange(_engine.TakeKeys());
-            _take.AddRange(_computerKeys);
-            _computerKeys.Clear();
-            var end = _take.Count == 0 ? _recordFromBeat : Math.Max(_take.Max(k => k.Beat), _recordFromBeat);
-            var held = Recorder.Pair(_take.Where(k => k.Beat >= _recordFromBeat - 0.25)
-                .Select(k => k with { Beat = Math.Max(k.Beat, _recordFromBeat) }), end);
-            _take.Clear();
-            if (held.Count == 0)
+            WriteTake(double.MaxValue, carryOn: false);
+            var outcome = _recorded;
+            if (outcome.Notes == 0)
             {
                 _session.Revert();
                 _app.Announce("Nothing recorded");
@@ -725,12 +976,7 @@ public static class MusicEditorProgram
                 _app.Quiet();
                 return;
             }
-            var score = _session.Score;
-            var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration);
-            var outcome = Recorder.Write(score, _session.Track, written);
             _session.Pos = _recordFrom;
-            // The take went into the score long after the step of undo it
-            // belongs to was begun: the engine is given the score again now.
             Sync();
             var said = $"Recorded {outcome.Notes} {(outcome.Notes == 1 ? "note" : "notes")}";
             if (outcome.Voices > 0)
@@ -768,6 +1014,7 @@ public static class MusicEditorProgram
             }
             _playback.Stop();
             _recording = false;
+            SectionFiles.Load(score, extras);
             _session.Load(score);
             _mixer.Load(Mixer.Read(extras));
             Sync();
@@ -785,7 +1032,10 @@ public static class MusicEditorProgram
         /// are not part of the piece.</summary>
         private Score ForFile()
         {
-            var copy = _session.Score.Clone();
+            // The piece, whichever timeline the user is in, with its
+            // sections written out: another program reads the notes.
+            _session.Settle();
+            var copy = _session.Root.Flatten();
             copy.TrimEnd();
             return copy;
         }
@@ -799,7 +1049,12 @@ public static class MusicEditorProgram
             try
             {
                 if (compressed)
-                    MusicXml.WriteCompressed(path, MusicXml.Write(score), _mixer.Save(score));
+                {
+                    var extras = _mixer.Save(score);
+                    foreach (var (name, bytes) in SectionFiles.Save(_session.Root))
+                        extras[name] = bytes;
+                    MusicXml.WriteCompressed(path, MusicXml.Write(score), extras);
+                }
                 else
                     File.WriteAllText(path, MusicXml.Write(score));
             }
@@ -808,13 +1063,14 @@ public static class MusicEditorProgram
                 _app.ShowMessage($"Couldn't save {Path.GetFileName(path)}: {e.Message}");
                 return;
             }
-            if (!compressed && _mixer.HasSomethingToKeep(score))
+            var sections = _session.Root.Sections.Count > 0;
+            if (!compressed && (sections || _mixer.HasSomethingToKeep(score)))
             {
                 // The mix is not in the file, and still wants saving.
                 _path = path;
                 _savedVersion = _session.Version;
                 UpdateTaskName();
-                _app.Announce($"Saved {DocumentName} without its mix: a plain MusicXML file holds only the score. Save As an m x l file to keep both.");
+                _app.Announce($"Saved {DocumentName} without its {(sections ? "sections and mix" : "mix")}: a plain MusicXML file holds only the score{(sections ? ", with each section written out as its notes" : "")}. Save As an m x l file to keep {(sections ? "them" : "both")}.");
                 afterSave?.Invoke();
                 return;
             }
@@ -1269,6 +1525,12 @@ public static class MusicEditorProgram
 
         private void RenameTrack()
         {
+            // In the sections list, F2 names the section.
+            if (_app.FocusedWidget == _sections)
+            {
+                RenameSection();
+                return;
+            }
             if (Target() is { IsBus: true } strip)
             {
                 var bus = _mixer.Mix.Buses.First(b => b.Id == strip.Id);
@@ -1564,7 +1826,7 @@ public static class MusicEditorProgram
         {
             if (_computerKeyboard)
                 return;
-            if (_session.Version != _syncedVersion)
+            if (_session.Version + _session.View != _syncedVersion)
                 Sync();
             var dialog = _app.OpenDialog();
             var keys = new CustomWidget(dialog, "Keyboard")
@@ -1983,6 +2245,12 @@ public static class MusicEditorProgram
         {
             if (_dialogs is null)
                 return;
+            // What the engine has is the timeline the user is in.
+            if (_session.Section is { } inside)
+            {
+                _app.Announce($"In {inside.Name}. Leave the section to export the song");
+                return;
+            }
             if (_bouncing is not null)
             {
                 _app.Announce("Still exporting");
@@ -2045,6 +2313,8 @@ public static class MusicEditorProgram
             Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,
                 "What the piece starts with: its tempo, time signature and key");
 
+            Add("New Section", "Sections", KeyCombo.CtrlShift(Key.Char('n')), NewSection,
+                "A stretch of music with a timeline of its own, to put in the piece wherever it is wanted");
             Add("New Track", "Tracks", KeyCombo.WithCtrl(Key.Char('t')), NewTrack, "Another instrument");
             Add("New Voice", "Tracks", KeyCombo.CtrlShift(Key.Char('t')), NewVoice,
                 "Another voice of this track's instrument, on the same staff: for notes of different lengths at once");

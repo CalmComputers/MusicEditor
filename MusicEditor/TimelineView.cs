@@ -110,6 +110,10 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// <summary>Raised after the score changes, at drain time.</summary>
     public Action? ScoreChanged { get; init; }
 
+    /// <summary>Asks which section to put in at the cursor: in this
+    /// track, or with true in every track.</summary>
+    public Action<bool>? AskSection { get; init; }
+
     protected override Srui.Element? CurrentItem => _item;
 
     /// <summary>The length new notes get, and what a grid unit is.</summary>
@@ -229,6 +233,20 @@ public sealed class TimelineView : Widget, ICommandOwner
             case At.Gap gap:
                 parts.Add($"empty, {Words.Beats(gap.End - pos.Offset, time)}");
                 break;
+            case At.InSection { Instance: var instance }:
+                {
+                    var name = Score.Find(instance.Section)?.Name ?? "";
+                    if (pos.Bar == instance.Bar && pos.Offset.IsZero)
+                    {
+                        var said = $"section {name}, {(instance.Bars == 1 ? "1 bar" : $"{instance.Bars} bars")}";
+                        if (instance.Times > 1)
+                            said += $", {instance.Times} times";
+                        parts.Add(said);
+                    }
+                    else
+                        parts.Add($"in section {name}, bar {pos.Bar - instance.Bar + 1} of {instance.Bars}");
+                    break;
+                }
         }
         return string.Join(", ", parts);
     }
@@ -394,7 +412,18 @@ public sealed class TimelineView : Widget, ICommandOwner
         Add("Repeat", "Repeat", KeyCombo.WithCtrl(Key.Char('r')), AddRepeat,
             "Makes the bars selected, or the bar the cursor is in, a repeat, in every track");
         Add("Expand Repeat", "Repeat", KeyCombo.CtrlShift(Key.Char('r')), ExpandRepeat,
-            "Writes the repeat out as bars of its own, and takes the signs off");
+            "Writes the repeat out as bars of its own, and takes the signs off; on a section, writes it out as its notes");
+        Add("Insert Section", "Sections", KeyCombo.WithShift(Key.Enter), () => AskSection?.Invoke(false),
+            "Puts a section in this track at the cursor, and moves what is there later");
+        Add("Insert Section In Every Track", "Sections", KeyCombo.CtrlShift(Key.Enter), () => AskSection?.Invoke(true));
+        Add("Go Into Section", "Sections", KeyCombo.Plain(Key.Enter), EnterSection,
+            "The timeline of the section the cursor is on");
+        Add("Leave Section", "Sections", KeyCombo.Plain(Key.Escape), LeaveSection,
+            "Back to where the section was gone into, or to where it is in the piece");
+        Add("Make Section Unique", "Sections", null, MakeUnique,
+            "A copy of the section for this place alone, to change without changing the others");
+        Add("Section Times", "Sections", null, () => AskTimes?.Invoke(),
+            "How many times over the section the cursor is on is played here");
         Add("Remove Repeat", "Repeat", null, RemoveRepeat,
             "Takes the repeat signs off; the music is played once");
 
@@ -628,7 +657,8 @@ public sealed class TimelineView : Widget, ICommandOwner
         // bar: that is where the piece carries on.
         var pos = _session.Pos;
         List<Fraction> StopsIn(int bar) =>
-            Track.Measures[bar].Count == 0 ? new List<Fraction>() : Score.Stops(Track, bar);
+            Track.Measures[bar].Count == 0 && Score.InstanceAt(Track, bar) is null
+                ? new List<Fraction>() : Score.Stops(Track, bar);
         var bars = Score.Bars.Count;
         var end = EndOfTrack();
         var before = pos.Bar < end.Bar || (pos.Bar == end.Bar && pos.Offset < end.Offset);
@@ -765,8 +795,74 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// <summary>The repeat the cursor is in is written out, and is a
     /// repeat no longer. The cursor stays where it is: what is added is
     /// after it.</summary>
+    /// <summary>Asks how many times the section under the cursor is played.</summary>
+    public Action? AskTimes { get; init; }
+
+    /// <summary>The section the cursor is on or in, in this track.</summary>
+    public Instance? SectionHere => _session.Here is At.InSection { Instance: var instance } ? instance : null;
+
+    private void EnterSection()
+    {
+        if (SectionHere is not { } instance || Score.Find(instance.Section) is not { } section)
+        {
+            Say("No section here");
+            return;
+        }
+        Leave();
+        _session.EnterSection(section.Id, instance.Bar);
+        // Its name, then where the cursor is in it.
+        Announce(section.Name);
+        _saidBar = -1;
+        Refresh(landing: true, force: true);
+        Edited();
+    }
+
+    private void LeaveSection()
+    {
+        Leave();
+        if (!_session.LeaveSection())
+            return;
+        _saidBar = -1;
+        Refresh(landing: true, force: true);
+        Edited();
+    }
+
+    private void MakeUnique()
+    {
+        if (SectionHere is not { } instance || Score.Find(instance.Section) is not { } section)
+        {
+            Say("No section here");
+            return;
+        }
+        _session.Remember("make section unique");
+        var piece = Score.Piece;
+        var copy = section.Body.Clone();
+        copy.Root = piece;
+        var names = piece.Sections.Select(s => s.Name).ToHashSet();
+        var number = 2;
+        while (names.Contains($"{section.Name} {number}"))
+            number++;
+        var made = new Section { Id = piece.Sections.Max(s => s.Id) + 1, Name = $"{section.Name} {number}", Body = copy };
+        piece.Sections.Add(made);
+        instance.Section = made.Id;
+        Refresh();
+        Say(made.Name);
+        Edited();
+    }
+
     private void ExpandRepeat()
     {
+        if (SectionHere is { } here)
+        {
+            _session.Remember("expand section");
+            Score.Expand(here);
+            Leave();
+            _session.Pos = new Pos(here.Bar, Fraction.Zero);
+            Refresh();
+            Say($"Expanded, {(here.Bars == 1 ? "1 bar" : $"{here.Bars} bars")}");
+            Edited();
+            return;
+        }
         if (Score.RepeatAt(_session.Pos.Bar) is not { } repeat)
         {
             Say("Not in a repeat");
@@ -1018,8 +1114,13 @@ public sealed class TimelineView : Widget, ICommandOwner
     private Pos EndOfTrack()
     {
         for (var bar = Score.Bars.Count - 1; bar >= 0; bar--)
+        {
+            // A section is something in the track, to its last bar.
+            if (Score.InstanceAt(Track, bar) is not null)
+                return new Pos(bar + 1, Fraction.Zero);
             if (Track.Measures[bar].Count > 0)
                 return _session.After(new Pos(bar, Fraction.Zero), Track.Measures[bar][^1].End);
+        }
         return new Pos(0, Fraction.Zero);
     }
 
@@ -1188,6 +1289,17 @@ public sealed class TimelineView : Widget, ICommandOwner
             At.Inside inside => inside.Element,
             _ => null,
         };
+        if (!_session.HasSelection && SectionHere is { } section)
+        {
+            // The section goes from here, with its bars; it is still a section.
+            _session.Remember("delete section");
+            Score.RemoveInstance(section);
+            Leave();
+            _session.Pos = new Pos(Math.Min(section.Bar, Score.Bars.Count), Fraction.Zero);
+            Refresh(landing: true, force: true);
+            Edited();
+            return;
+        }
         if (_session.HasSelection)
         {
             var selected = _session.Selected();

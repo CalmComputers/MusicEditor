@@ -132,10 +132,13 @@ public sealed class Playback
     }
 
     /// <summary>The score as it is played. Tied notes are one note.</summary>
-    public static Performance Perform(Score score)
+    /// <param name="loops">How many times over the whole of it is played:
+    /// a section heard on its own goes round.</param>
+    public static Performance Perform(Score score, int loops = 1)
     {
         var performance = new Performance();
-        var route = Route(score);
+        var once = Route(score);
+        var route = Enumerable.Repeat(once, Math.Max(1, loops)).SelectMany(r => r).ToList();
         var clock = 0.0;
         double? tempo = null;
         foreach (var bar in route)
@@ -313,9 +316,9 @@ public sealed class Playback
     /// <summary>Gives the engine the score as it now is: each part's
     /// notes to its strip, the tempo, and the bars. Called after every
     /// change, playing or not, so what is heard is what is written.</summary>
-    public void Sync(Score score, Func<int, int?> stripOf)
+    public void Sync(Score score, Func<int, int?> stripOf, int loops = 1)
     {
-        _performance = Perform(score);
+        _performance = Perform(score, loops);
         foreach (var part in score.Tracks.Select(t => t.Part).Distinct())
         {
             if (stripOf(part) is not { } strip)

@@ -6,8 +6,8 @@
 /// the score: a score is small, and a copy cannot be wrong.</summary>
 public sealed class Session
 {
-    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside)> _undo = new();
-    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside)> _redo = new();
+    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside, int? Scope)> _undo = new();
+    private readonly List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside, int? Scope)> _redo = new();
 
     /// <summary>Whether the step last undone or redone changed only what
     /// is kept beside the score, the mix, and nothing in the score: then
@@ -22,7 +22,104 @@ public sealed class Session
     public Func<object?>? Keep { get; set; }
     public Action<object?>? PutBack { get; set; }
 
-    public Score Score { get; private set; } = Score.New();
+    /// <summary>The whole piece, with its sections.</summary>
+    public Score Root { get; private set; } = Score.New();
+
+    /// <summary>The section whose timeline the user is in, by its id;
+    /// null is the piece's own.</summary>
+    public int? Scope { get; private set; }
+
+    public Section? Section => Scope is { } id ? Root.Find(id) : null;
+
+    /// <summary>The timeline the user is in: the piece's, or a
+    /// section's. Every edit is to this one.</summary>
+    public Score Score => Section?.Body ?? Root;
+
+    // Where Enter on a section was pressed, to go back to with Escape,
+    // and for each section the place it was last put or gone into.
+    private readonly List<(int? Scope, int Track, Pos Pos)> _came = new();
+    private readonly Dictionary<int, (int? Scope, int Bar)> _touched = new();
+
+    /// <summary>The tracks of every timeline made those of this one,
+    /// and every section's place as long as the section now is. Called
+    /// after a change, and before the user goes to another timeline.</summary>
+    public void Settle()
+    {
+        if (Scope is not null && Section is null)
+            Scope = null;
+        Root.Mirror(Score);
+        Root.Reflow();
+        TrackIndex = Math.Clamp(TrackIndex, 0, Score.Tracks.Count - 1);
+        if (Pos.Bar > Score.Bars.Count)
+            Pos = new Pos(Score.Bars.Count, Fraction.Zero);
+    }
+
+    /// <summary>A section was put in or gone into at a bar of the
+    /// timeline the user is in: the place Escape goes back to from it.</summary>
+    public void Touch(int section, int bar) => _touched[section] = (Scope, bar);
+
+    private void GoTo(int? scope, int track, Pos pos)
+    {
+        Settle();
+        Scope = scope is { } id && Root.Find(id) is not null ? scope : null;
+        TrackIndex = Math.Clamp(track, 0, Score.Tracks.Count - 1);
+        Pos = pos.Bar <= Score.Bars.Count ? pos : new Pos(0, Fraction.Zero);
+        ChordNote = -1;
+        Anchor = null;
+        View++;
+    }
+
+    /// <summary>Moves when the user goes to another timeline: what is
+    /// heard is then another, though nothing has changed to save.</summary>
+    public long View { get; private set; }
+
+    /// <summary>Into a section's timeline, at its start.
+    /// <paramref name="from"/> is the bar of the section in this
+    /// timeline that Enter was pressed on, which Escape comes back to;
+    /// null where it was chosen from the list.</summary>
+    public void EnterSection(int section, int? from)
+    {
+        if (from is { } bar)
+        {
+            _came.Add((Scope, TrackIndex, Pos));
+            Touch(section, bar);
+        }
+        else
+            _came.Clear();
+        GoTo(section, TrackIndex, new Pos(0, Fraction.Zero));
+    }
+
+    /// <summary>The piece's own timeline, as chosen from the list.</summary>
+    public void EnterPiece()
+    {
+        _came.Clear();
+        GoTo(null, TrackIndex, new Pos(0, Fraction.Zero));
+    }
+
+    /// <summary>Out of the section the user is in: back to where Enter
+    /// was pressed, or else to where the section was last put or gone
+    /// into in the piece, or else to one of its places there, or else to
+    /// the piece's start. False in the piece's own timeline.</summary>
+    public bool LeaveSection()
+    {
+        if (Scope is not { } left)
+            return false;
+        if (_came.Count > 0)
+        {
+            var (scope, track, pos) = _came[^1];
+            _came.RemoveAt(_came.Count - 1);
+            GoTo(scope, track, pos);
+            return true;
+        }
+        Settle();
+        int? scopeTo = null;
+        var bar = Root.Instances.FirstOrDefault(i => i.Section == left)?.Bar ?? 0;
+        if (_touched.TryGetValue(left, out var touched) && (touched.Scope is null ? Root : Root.Find(touched.Scope.Value)?.Body)
+            is { } host && host.Instances.Any(i => i.Section == left && i.Bar == touched.Bar))
+            (scopeTo, bar) = touched;
+        GoTo(scopeTo, TrackIndex, new Pos(bar, Fraction.Zero));
+        return true;
+    }
     public int TrackIndex;
     public Pos Pos;
 
@@ -74,8 +171,9 @@ public sealed class Session
             return;
         var entry = _undo[^1];
         _undo.RemoveAt(_undo.Count - 1);
-        entry.Score.Names = Score.Names;
-        Score = entry.Score;
+        entry.Score.Names = Root.Names;
+        Root = entry.Score;
+        Scope = entry.Scope is { } id && Root.Find(id) is not null ? entry.Scope : null;
         TrackIndex = Math.Clamp(entry.Track, 0, Score.Tracks.Count - 1);
         Pos = entry.Pos;
         PutBack?.Invoke(entry.With);
@@ -88,14 +186,22 @@ public sealed class Session
 
     public Names Names
     {
-        get => Score.Names;
-        set => Score.Names = value;
+        get => Root.Names;
+        set
+        {
+            Root.Names = value;
+            foreach (var section in Root.Sections)
+                section.Body.Names = value;
+        }
     }
 
     public void Load(Score score)
     {
-        score.Names = Score.Names;
-        Score = score;
+        score.Names = Root.Names;
+        Root = score;
+        Scope = null;
+        _came.Clear();
+        _touched.Clear();
         TrackIndex = 0;
         Pos = new Pos(0, Fraction.Zero);
         ChordNote = -1;
@@ -110,7 +216,7 @@ public sealed class Session
     /// <param name="aside">The change is to the mix alone.</param>
     public void Remember(string what, bool aside = false)
     {
-        _undo.Add((Score.Clone(), TrackIndex, Pos, what, Keep?.Invoke(), aside));
+        _undo.Add((Root.Clone(), TrackIndex, Pos, what, Keep?.Invoke(), aside, Scope));
         if (_undo.Count > 200)
             _undo.RemoveAt(0);
         _redo.Clear();
@@ -143,17 +249,18 @@ public sealed class Session
 
     public string? Redo() => Swap(_redo, _undo);
 
-    private string? Swap(List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside)> from,
-        List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside)> to)
+    private string? Swap(List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside, int? Scope)> from,
+        List<(Score Score, int Track, Pos Pos, string What, object? With, bool Aside, int? Scope)> to)
     {
         if (from.Count == 0)
             return null;
         var entry = from[^1];
         from.RemoveAt(from.Count - 1);
-        to.Add((Score, TrackIndex, Pos, entry.What, Keep?.Invoke(), entry.Aside));
+        to.Add((Root, TrackIndex, Pos, entry.What, Keep?.Invoke(), entry.Aside, Scope));
         LastAside = entry.Aside;
-        entry.Score.Names = Score.Names;
-        Score = entry.Score;
+        entry.Score.Names = Root.Names;
+        Root = entry.Score;
+        Scope = entry.Scope is { } id && Root.Find(id) is not null ? entry.Scope : null;
         TrackIndex = Math.Clamp(entry.Track, 0, Score.Tracks.Count - 1);
         Pos = entry.Pos;
         ChordNote = -1;

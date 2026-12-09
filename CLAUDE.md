@@ -46,6 +46,8 @@ program.
   - `Recorder.cs` - a take from the keyboard made into notation
     (section 7).
   - `EnvelopeView.cs` - an automation lane as a widget (section 8).
+  - `Sections.cs` - sections, the places they are put, and how they
+    go to a file (section 9).
   - `NoteSlider.cs` - a slider whose value is a note.
   - `MusicEditorProgram.cs` - the entry point, the definition, the
     instance (files, tracks, the event commands, the dialogs), and
@@ -594,7 +596,80 @@ Pan sliders each have theirs a Tab on.
 Expand Repeat does not yet copy a repeat's points to the bars it
 makes, nor move the points of the bars after it.
 
-# 9. Build, Test, Publish
+# 9. Sections
+
+A `Section` is a stretch of music with a name and a timeline of its
+own, written once and used wherever it is put: the pattern of a
+pattern sequencer, in notation. Its body is a `Score` with bars of
+its own and the piece's tracks, which every timeline shares: a track
+has an `Id`, and `Score.Mirror` makes the tracks of the piece and of
+every section those of the timeline the user is in, so every track
+command works from either. A body's `Root` is the piece, which alone
+holds `Sections`. A section has no tempo unless one is put in it; on
+its own it is at the piece's first.
+
+An `Instance` is one place a section is put, in the piece or in
+another section (a section never holds itself, however deep:
+`Score.CannotInsert`): its bar, how many `Times` over it is played,
+whether it is in every track (`Track` 0) or one, and whether its
+automation is followed. It is the section and not a copy. The bars it
+holds are real bars of the timeline it is in, empty in the tracks it
+covers, so a bar's number means the same everywhere; `Score.Reflow`
+keeps them as many as the section now has, moving what follows, and
+in every track makes them the section's bars (time, key, and tempo
+where it has one). `Score.Flatten` is a copy of a timeline with every
+section in it written out as its notes, bar for bar the same: it is
+what is played (the instance's `Sync`), saved as the score, and printed.
+`Session.Settle` mirrors and reflows after every change.
+
+`Session.Score` is the timeline the user is in, the piece's or a
+section's (`Session.Scope`), and every edit is to it; `Session.Root`
+is the piece. Undo keeps the piece, sections and all.
+
+- New Section (Control+Shift+N) makes one, of one bar in the time and
+  key at the cursor, and goes into it.
+- The Sections list is a Tab on from the track list, there once there
+  is a section: "Song", then each section. Moving in it goes to that
+  timeline. F2 names a section; Delete deletes it, asked first where
+  it is used, with every place it is put and its automation.
+- Insert Section (Shift+Enter) puts one in this track at the cursor,
+  and Insert Section In Every Track (Control+Shift+Enter) in all of
+  them: a list of the sections that can go there, and "Follow section
+  automation". It goes in at the start of the cursor's bar, or the
+  next where the cursor is part way through one, and what is there
+  moves later: in every track, the bars; in one, that track's notes.
+  One track's is refused where the time signatures are not the
+  section's throughout, or where a section in every track comes later.
+- In the timeline a section is one stop, "section Chorus, 4 bars",
+  and nothing is typed over it. Enter goes into it; Escape leaves a
+  section, back to where Enter was pressed, or, come to from the
+  list, to where it was last put or gone into, else to a place it is
+  in the piece, else the piece's start. Delete takes it out with its
+  bars. Expand Repeat on one writes it out as its notes. Make Section
+  Unique gives that place a copy of its own, and Section Times asks
+  how many times over it is played there (neither has a key).
+- In a section only the section is heard, and it goes round
+  (`SectionLoops` times). A take recorded there is written a pass at a
+  time (`WritePasses`), so each pass is heard on the next, and is one
+  step of undo. Export Audio is refused there.
+- A lane belongs to a timeline (`LaneSetting.Section`), so automation
+  made in a section is the section's. Where a section is put with its
+  automation followed, its lanes are played there in place of the
+  timeline's own for as long as it lasts (`Mixer.Along`); one in a
+  single track is that track's strip's alone.
+- In a file the score has every section written out, for other
+  programs, and the sections are beside the mix: `sections.json`, the
+  list and the places, and each body as a score, `section-N.musicxml`
+  (`SectionFiles`). Reading takes the written-out notes out again. A
+  plain `.musicxml` holds the notes and loses the sections, and says so.
+
+Not yet: selecting, copying, or moving a section's place; a section
+in one track is not moved by a later change to a section in every
+track before it, and one whose section grows moves its track's notes
+through a later section in every track; the points of the bars after
+a place are not moved when its section changes length.
+
+# 10. Build, Test, Publish
 
 - `dotnet build` - builds the program and, because `Lightspeed.Core`
   is a project reference, whatever of Lightspeed it needs. A Debug
@@ -613,7 +688,7 @@ makes, nor move the points of the bars after it.
 Bump `Version` in `Lightspeed.MusicEditor.csproj` for a release; the
 key (`musiceditor`) never changes.
 
-# 10. Conventions
+# 11. Conventions
 
 - What is said follows REAPER where it has a word: a measure is a
   "bar", and a place is "bar 3 beat 2 50%", the percentage being how

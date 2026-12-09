@@ -350,6 +350,202 @@ public sealed class DawTests : IDisposable
         ui.Expect("Tracks list w");
     }
 
+    private static string Heard(RecordingEngine engine, int strip) =>
+        string.Join(",", engine.NotesOf(strip).Select(n => $"{n.Start}:{n.Pitch}"));
+
+    [Fact]
+    public void ASectionIsWrittenOnceAndHeardWhereverItIsPut()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "c", "d", "e", "f");
+        // A new section is a timeline of its own, and the user is in it.
+        ui.Press("ctrl+shift+n");
+        ui.Expect("Section 1", "bar 1, empty, 4 beats");
+        Keys(ui, "2", "g", "a");
+        ui.Wait(10);
+        // On its own it is all that is heard, and it goes round.
+        Assert.StartsWith("0:67,2:69,4:67,6:69,", Heard(_engine, strip));
+        // Escape, with the section nowhere in the piece, is the piece's start.
+        ui.Press("escape");
+        ui.Expect("bar 1, C 4 quarter");
+        ui.Press("ctrl+end");
+        ui.Press("shift+enter");
+        ui.Expect("Section list Section 1");
+        ui.Press("enter");
+        ui.Expect("timeline bar 2, section Section 1, 1 bar");
+        ui.Wait(10);
+        Assert.Equal("0:60,1:62,2:64,3:65,4:67,6:69", Heard(_engine, strip));
+        // It is one stop, from either side, and nothing is typed over it.
+        ui.Press("left");
+        ui.Expect("bar 1, F 4 quarter");
+        ui.Press("right");
+        ui.Expect("bar 2, section Section 1, 1 bar");
+        ui.Press("c");
+        ui.Expect("The section Section 1 is there. Delete it first, or add a voice for it.");
+        ui.Press("right");
+        ui.Expect("double barline");
+        ui.Press("c");
+        Keys(ui, "left");
+        ui.Press("left");
+        ui.Expect("bar 2, section Section 1, 1 bar");
+        // Enter goes into it; what is written there is written wherever it is.
+        ui.Press("enter");
+        ui.Expect("Section 1", "bar 1, G 4 half");
+        Keys(ui, "ctrl+end", "b", "b");
+        ui.Press("escape");
+        ui.Expect("bar 2, section Section 1, 2 bars");
+        ui.Wait(10);
+        Assert.Equal("0:60,1:62,2:64,3:65,4:67,6:69,8:71,10:71,12:60", Heard(_engine, strip));
+        ui.Press("right");
+        ui.Expect("bar 4, C 4 half");
+        // The sections list: the song, then each section; F2 names one.
+        Keys(ui, "tab");
+        ui.Press("tab");
+        ui.Expect("Sections list Song");
+        ui.Press("down");
+        ui.Expect("Section 1");
+        ui.Press("f2");
+        ui.Type("Chorus");
+        ui.Spoken();
+        ui.Press("enter");
+        ui.Expect("Sections list Chorus");
+        ui.Press("up");
+        ui.Expect("Song");
+        Keys(ui, "shift+tab", "shift+tab", "ctrl+home");
+        // In every track, at the start: the piece moves later.
+        ui.Press("ctrl+shift+enter");
+        ui.Spoken();
+        ui.Press("enter");
+        ui.Expect("timeline section Chorus, 2 bars");
+        ui.Wait(10);
+        Assert.Equal("0:67,2:69,4:71,6:71,8:60,9:62,10:64,11:65,12:67,14:69,16:71,18:71,20:60", Heard(_engine, strip));
+        // Expand writes it out as its notes.
+        ui.Press("ctrl+shift+r");
+        ui.Expect("Expanded, 2 bars");
+        ui.Press("right");
+        ui.Expect("eigh 4 half");
+        // Delete takes one out with its bars, and is undone.
+        Keys(ui, "ctrl+end", "left");
+        ui.Press("left");
+        ui.Expect("bar 4, section Chorus, 2 bars");
+        ui.Press("delete");
+        ui.Expect("bar 4, C 4 half");
+        ui.Wait(10);
+        Assert.Equal("0:67,2:69,4:71,6:71,8:60,9:62,10:64,11:65,12:60", Heard(_engine, strip));
+        ui.Press("ctrl+z");
+        ui.Expect("Undid delete section", "bar 4, section Chorus, 2 bars");
+    }
+
+    [Fact]
+    public void SectionsHoldSectionsButNotThemselvesAndGoToTheFile()
+    {
+        var piece = Score.New();
+        piece.Mirror(piece);
+        var track = piece.Tracks[0];
+        piece.Place(track, new Pos(0, Fraction.Zero), new Fraction(1, 4), new[] { new Pitch(0, 0, 4) });
+        var riff = piece.AddSection("Riff", new TimeSig(4, 4), new KeySig(0, false, Paired: true));
+        riff.Body.Place(riff.Body.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 2), new[] { new Pitch(4, 0, 4) });
+        var verse = piece.AddSection("Verse", new TimeSig(4, 4), new KeySig(0, false, Paired: true));
+        // The riff twice over in the verse, and the verse in the piece's one track.
+        Assert.Null(verse.Body.InsertInstance(null, 0, riff.Id, true));
+        verse.Body.Instances[0].Times = 2;
+        Assert.Null(piece.InsertInstance(track, 1, verse.Id, true));
+        Assert.Equal("Verse has Riff in it, and cannot go in it", riff.Body.CannotInsert(null, 0, verse.Id));
+        Assert.Equal("A section cannot go in itself", verse.Body.CannotInsert(null, 0, verse.Id));
+        // The verse is the riff's two bars and the bar it began with.
+        string Notes(Score score) => string.Join(",", Playback.Perform(score.Flatten()).Notes.Select(n => $"{n.Start}:{n.Pitch}"));
+        Assert.Equal(3, piece.Instances[0].Bars);
+        Assert.Equal("0:60,4:67,8:67", Notes(piece));
+        // A bar more in the riff is two more in the verse, and so in the piece.
+        riff.Body.EnsureBars(2);
+        riff.Body.Place(riff.Body.Tracks[0], new Pos(1, Fraction.Zero), new Fraction(1, 4), new[] { new Pitch(5, 0, 4) });
+        piece.Reflow();
+        Assert.Equal(5, piece.Instances[0].Bars);
+        Assert.Equal("0:60,4:67,8:69,12:67,16:69", Notes(piece));
+        // The file: the score with every section written out, and the sections beside it.
+        var files = SectionFiles.Save(piece);
+        var back = MusicXml.Read(MusicXml.Write(piece.Flatten()));
+        SectionFiles.Load(back, files);
+        Assert.Equal(new[] { "Riff", "Verse" }, back.Sections.Select(s => s.Name));
+        Assert.Equal((verse.Id, 1, 5), (back.Instances[0].Section, back.Instances[0].Bar, back.Instances[0].Bars));
+        Assert.NotEqual(0, back.Instances[0].Track);
+        Assert.Equal(2, back.Find(verse.Id)!.Body.Instances[0].Times);
+        Assert.All(Enumerable.Range(1, 5), bar => Assert.Empty(back.Tracks[0].Measures[bar]));
+        Assert.Equal("0:60,4:67,8:69,12:67,16:69", Notes(back));
+        Assert.Null(back.Find(riff.Id)!.Body.Bars[0].Tempo);
+        // One track's section among changing time signatures is refused.
+        var waltz = piece.AddSection("Waltz", new TimeSig(3, 4), new KeySig(0, false, Paired: true));
+        Assert.Equal("Waltz is not in 4 4 time throughout, as this is. Put it in every track",
+            piece.CannotInsert(track, 0, waltz.Id));
+        Assert.Null(piece.InsertInstance(null, 0, waltz.Id, true));
+        Assert.Equal(new TimeSig(3, 4), piece.TimeAt(0));
+        Assert.Equal(new TimeSig(4, 4), piece.TimeAt(1));
+        Assert.Equal(120, piece.TempoAt(0));
+    }
+
+    [Fact]
+    public void ASectionsAutomationIsPlayedWhereItIsFollowed()
+    {
+        var mixer = new Mixer(_engine, () => "");
+        var piece = Score.New();
+        piece.Mirror(piece);
+        piece.EnsureBars(2);
+        var fade = piece.AddSection("Fade", new TimeSig(4, 4), new KeySig(0, false, Paired: true));
+        Assert.Null(piece.InsertInstance(null, 1, fade.Id, true));
+        mixer.Reconcile(piece);
+        var strip = mixer.StripOfPart(0)!.Value;
+        var lanes = mixer.Setting(StripRef.Part(0)).Lanes;
+        // The piece's pan, and the section's own over its one bar.
+        lanes.Add(new LaneSetting
+        {
+            Target = LaneSetting.Pan,
+            Points = { new LanePoint { Bar = 0, Value = -1 }, new LanePoint { Bar = 1, Num = 1, Den = 2, Value = 0.5 } },
+        });
+        lanes.Add(new LaneSetting
+        {
+            Target = LaneSetting.Pan, Section = fade.Id,
+            Points = { new LanePoint { Bar = 0, Value = 1 }, new LanePoint { Bar = 0, Num = 3, Den = 4, Value = 0 } },
+        });
+        var flat = piece.Flatten();
+        mixer.SyncLanes(Playback.Perform(flat), flat, piece);
+        Assert.Equal(new[] { (0.0, -1.0), (4.0, 1.0), (7.0, 0.0) }, _engine.Lanes[(strip, 1, 0u)].Select(p => (p.Beat, p.Value)));
+        // Not followed, the piece's own carry on through it.
+        piece.Instances[0].Automation = false;
+        mixer.SyncLanes(Playback.Perform(flat), flat, piece);
+        Assert.Equal(new[] { (0.0, -1.0), (6.0, 0.5) }, _engine.Lanes[(strip, 1, 0u)].Select(p => (p.Beat, p.Value)));
+        // In the section itself, its lane is the timeline's.
+        var body = fade.Body.Flatten();
+        mixer.SyncLanes(Playback.Perform(body), body, fade.Body);
+        Assert.Equal(new[] { (0.0, 1.0), (3.0, 0.0) }, _engine.Lanes[(strip, 1, 0u)].Select(p => (p.Beat, p.Value)));
+    }
+
+    [Fact]
+    public void ATakeInASectionGoesRoundAndIsHeardOnTheNextPass()
+    {
+        _engine.Keyboard = true;
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "ctrl+shift+m", "ctrl+shift+m", "ctrl+shift+n");
+        ui.Press("f9");
+        // A C in the first pass, an E in the second, each on the first beat.
+        _engine.Keys.Add(new KeyEvent(0.0, 60, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(1.0, 60, 0, true));
+        ui.Wait(2300);
+        // The first pass is in the score, and so in what is played, before the take ends.
+        Assert.StartsWith("0:60,4:60,", Heard(_engine, strip));
+        _engine.Keys.Add(new KeyEvent(5.0, 64, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(6.0, 64, 0, true));
+        ui.Wait(400);
+        ui.Press("f9");
+        ui.Expect("Recorded 2 notes");
+        ui.Press("right");
+        ui.Expect("E 4 quarter");
+        ui.Press("ctrl+z");
+        ui.Wait(10);
+        Assert.Equal("", Heard(_engine, strip));
+    }
+
     [Fact]
     public void TheMetronomeIsOffWhenRecordingOrOnAndHasItsOwnLevel()
     {

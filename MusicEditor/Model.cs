@@ -160,6 +160,10 @@ public sealed class Track
 {
     public string Name = "";
 
+    /// <summary>What the track is known by in the piece and in each of
+    /// its sections, which have the same tracks; 0 until it is given.</summary>
+    public int Id;
+
     /// <summary>The instrument's name, shared by the tracks of one part.</summary>
     public string PartName = "";
     public int Part;
@@ -174,6 +178,7 @@ public sealed class Track
 
     public Track Clone() => new()
     {
+        Id = Id,
         Name = Name,
         PartName = PartName,
         Part = Part,
@@ -203,12 +208,15 @@ public abstract record At
 
     /// <summary>Past the last measure.</summary>
     public sealed record PastEnd : At;
+
+    /// <summary>A section is here: the place is one of its bars.</summary>
+    public sealed record InSection(Instance Instance) : At;
 }
 
 /// <summary>The whole piece: the bars every track shares, and the tracks.
 /// Passengers are pieces of a MusicXML file this program does not model,
 /// kept by part and measure so they are written back out.</summary>
-public sealed class Score
+public sealed partial class Score
 {
     public string Title = "";
     public List<Bar> Bars = new();
@@ -228,14 +236,20 @@ public sealed class Score
         return score;
     }
 
-    public Score Clone() => new()
+    public Score Clone()
     {
-        Title = Title,
-        Bars = Bars.Select(b => b.Clone()).ToList(),
-        Tracks = Tracks.Select(t => t.Clone()).ToList(),
-        Passengers = Passengers.ToDictionary(p => p.Key, p => p.Value.ToList()),
-        Names = Names,
-    };
+        var copy = new Score
+        {
+            Title = Title,
+            Bars = Bars.Select(b => b.Clone()).ToList(),
+            Tracks = Tracks.Select(t => t.Clone()).ToList(),
+            Passengers = Passengers.ToDictionary(p => p.Key, p => p.Value.ToList()),
+            Names = Names,
+            Root = Root,
+        };
+        CloneSectionsInto(copy);
+        return copy;
+    }
 
     public TimeSig TimeAt(int bar)
     {
@@ -258,7 +272,8 @@ public sealed class Score
         for (var i = Math.Min(bar, Bars.Count - 1); i >= 0; i--)
             if (Bars[i].Tempo is { } tempo)
                 return tempo;
-        return 120;
+        // A section with no tempo of its own is at the piece's.
+        return Root?.TempoAt(0) ?? 120;
     }
 
     /// <summary>A measure's length. One past the end has the length the
@@ -279,7 +294,8 @@ public sealed class Score
     /// the last measure with anything in it does. One measure always stays.</summary>
     public void TrimEnd()
     {
-        while (Bars.Count > 1 && !Bars[^1].HasEvents && Tracks.All(t => t.Measures[Bars.Count - 1].Count == 0))
+        while (Bars.Count > 1 && !Bars[^1].HasEvents && Tracks.All(t => t.Measures[Bars.Count - 1].Count == 0)
+            && !Instances.Any(i => i.Holds(Bars.Count - 1)))
         {
             Bars.RemoveAt(Bars.Count - 1);
             foreach (var track in Tracks)
@@ -313,6 +329,8 @@ public sealed class Score
     {
         if (pos.Bar >= Bars.Count)
             return new At.PastEnd();
+        if (InstanceAt(track, pos.Bar) is { } instance)
+            return new At.InSection(instance);
         var start = Fraction.Zero;
         var end = BarLength(pos.Bar);
         foreach (var element in track.Measures[pos.Bar])
@@ -340,6 +358,13 @@ public sealed class Score
         if (bar >= Bars.Count)
         {
             stops.Add(Fraction.Zero);
+            return stops;
+        }
+        // A section is one stop, where it starts.
+        if (InstanceAt(track, bar) is { } instance)
+        {
+            if (instance.Bar == bar)
+                stops.Add(Fraction.Zero);
             return stops;
         }
         var at = Fraction.Zero;
@@ -426,6 +451,8 @@ public sealed class Score
         var (bar, offset, left) = (pos.Bar, pos.Offset, duration);
         while (left > Fraction.Zero)
         {
+            if (bar < Bars.Count && InstanceAt(track, bar) is { } instance)
+                return $"The section {Find(instance.Section)?.Name} is there";
             var room = BarLength(bar) - offset;
             var length = Fraction.Min(left, room);
             segments.Add((bar, offset, length));

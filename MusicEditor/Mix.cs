@@ -63,12 +63,18 @@ public sealed class LaneSetting
     /// <summary>The parameter's name, as its plugin names it; empty
     /// for the fader and the pan.</summary>
     public string Name { get; set; } = "";
+
+    /// <summary>The section whose timeline the lane is in, by its id; 0
+    /// is the piece's own. A section's lane is played wherever the
+    /// section is put with its automation followed.</summary>
+    public int Section { get; set; }
     public List<LanePoint> Points { get; set; } = new();
 
-    public LaneSetting Clone() => new() { Target = Target, Name = Name, Points = Points.Select(p => p.Clone()).ToList() };
+    public LaneSetting Clone() =>
+        new() { Target = Target, Name = Name, Section = Section, Points = Points.Select(p => p.Clone()).ToList() };
 
     public bool SameAs(LaneSetting other) =>
-        Target == other.Target && Name == other.Name && Points.Count == other.Points.Count
+        Target == other.Target && Name == other.Name && Section == other.Section && Points.Count == other.Points.Count
         && Points.Zip(other.Points).All(p => p.First.Bar == p.Second.Bar && p.First.Offset == p.Second.Offset
                                                && p.First.Value == p.Second.Value && p.First.Shape == p.Second.Shape);
 }
@@ -452,16 +458,61 @@ public sealed class Mixer
     /// A point past the last bar, as one put at the double barline for
     /// where a lane is to end up, is in no bar that is played: it is
     /// played once, as far after the end as it is written.</summary>
-    public void SyncLanes(Performance performance, Score score)
+    /// <summary>A lane's points in a timeline, with those of the
+    /// sections put in it that have the lane and are followed there, in
+    /// place of the timeline's own for as long as each section lasts.</summary>
+    private static List<LanePoint> Along(List<LaneSetting> lanes, int target, string name, Score host, int? part, int depth = 0)
     {
+        var own = host.Own?.Id ?? 0;
+        var points = lanes.FirstOrDefault(l => l.Target == target && l.Name == name && l.Section == own)?.Points
+            .Select(p => p.Clone()).ToList() ?? new List<LanePoint>();
+        if (depth > 32)
+            return points;
+        foreach (var instance in host.Instances.Where(i => i.Automation))
+        {
+            // One in a single track is that track's instrument's alone.
+            if (instance.Track != 0 && host.Tracks.FirstOrDefault(t => t.Id == instance.Track)?.Part != part)
+                continue;
+            if (host.Find(instance.Section) is not { } section)
+                continue;
+            var inner = Along(lanes, target, name, section.Body, part, depth + 1);
+            if (inner.Count == 0)
+                continue;
+            var length = section.Body.Bars.Count;
+            points.RemoveAll(p => instance.Holds(p.Bar));
+            for (var time = 0; time < Math.Max(1, instance.Times); time++)
+                foreach (var point in inner.Where(p => p.Bar < length))
+                {
+                    var copy = point.Clone();
+                    copy.Bar = instance.Bar + time * length + point.Bar;
+                    points.Add(copy);
+                }
+        }
+        return points;
+    }
+
+    /// <param name="score">The timeline being heard, its sections written out.</param>
+    /// <param name="host">The same timeline as it is, with its sections in it.</param>
+    public void SyncLanes(Performance performance, Score score, Score? host = null)
+    {
+        host ??= score;
         var end = score.Absolute(new Pos(score.Bars.Count, Fraction.Zero));
         var sent = new HashSet<(int, int, uint)>();
         foreach (var which in _partStrips.Keys.Select(StripRef.Part).Concat(_busStrips.Keys.Select(StripRef.Bus))
                      .Append(StripRef.Master))
         {
             var strip = StripOf(which)!.Value;
-            foreach (var lane in Setting(which).Lanes.Where(l => l.Points.Count > 0))
+            var all = Setting(which).Lanes;
+            foreach (var kind in all.Where(l => l.Points.Count > 0).GroupBy(l => (l.Target, l.Name)))
             {
+                var lane = new LaneSetting
+                {
+                    Target = kind.Key.Target,
+                    Name = kind.Key.Name,
+                    Points = Along(all, kind.Key.Target, kind.Key.Name, host, which.IsPart ? which.Id : null),
+                };
+                if (lane.Points.Count == 0)
+                    continue;
                 uint param = 0;
                 if (lane.Target is LaneSetting.Instrument or LaneSetting.Effect)
                 {
