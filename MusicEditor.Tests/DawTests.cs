@@ -1163,6 +1163,9 @@ public sealed class DawTests : IDisposable
             Recorder.Quantise(take, score, Playback.Perform(score), new Fraction(1, 4)));
         // On the quarter grid the turn is two chords.
         Assert.Equal(new[] { 1, 2, 2, 1 }, score.Tracks[0].Measures[0].Where(e => !e.IsRest).Select(e => e.Notes.Count));
+        // As a file from before a take followed the grid has it: its notes stay where they are written.
+        foreach (var note in score.Tracks[0].Measures[0].SelectMany(e => e.Notes))
+            note.Free = false;
         var path = Path.Combine(_folder, "turn.musicxml");
         File.WriteAllText(path, MusicXml.Write(score));
         using var ui = Start(path);
@@ -1181,6 +1184,75 @@ public sealed class DawTests : IDisposable
         ui.Wait(10);
         Assert.Equal(new[] { 0.221, 0.175, 0.151 }, _engine.NotesOf(strip).OrderBy(n => n.Start).Skip(1).Take(3).Select(n => n.Length),
             (a, b) => Math.Abs(a - b) < 0.002);
+    }
+
+    private static string[] Written(Score score) =>
+        score.Tracks.SelectMany(t => t.Measures.SelectMany((m, bar) => m.Where(e => !e.IsRest)
+            .Select(e => $"v{t.Voice} bar {bar + 1} {e.Offset} {e.Duration} {string.Join("+", e.Notes.Select(n => n.Pitch.Midi))}"))).ToArray();
+
+    /// <summary>A take that has not been quantized is written again
+    /// whenever the grid changes, as it would have been had the grid
+    /// been that one when it was played, in and out of chords; it sounds
+    /// the same throughout, the changes are one step of undo, and
+    /// Quantize ends it (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void ATakeFollowsTheGridUntilItIsQuantized()
+    {
+        // A triplet turn and two quarters, as Rory played them.
+        var take = new List<Recorder.Held>
+        {
+            new(0.029, 0.766, 75, 0.8f), new(1.044, 1.265, 75, 0.8f), new(1.363, 1.539, 74, 0.8f),
+            new(1.698, 1.849, 75, 0.8f), new(2.011, 2.811, 70, 0.8f), new(2.984, 3.835, 67, 0.8f),
+        };
+        Score On(Fraction grid)
+        {
+            var made = Score.New();
+            Recorder.Write(made, made.Tracks[0], Recorder.Quantise(take, made, Playback.Perform(made), grid));
+            return made;
+        }
+        var quarters = On(new Fraction(1, 4));
+        var path = Path.Combine(_folder, "free.musicxml");
+        File.WriteAllText(path, MusicXml.Write(quarters));
+        using var ui = Start(path);
+        var strip = _engine.Strips.Keys.Single();
+        ui.Wait(10);
+        string Sound() => string.Join(" ", _engine.NotesOf(strip).OrderBy(n => n.Start).ThenBy(n => n.Pitch)
+            .Select(n => $"{n.Start:0.###}/{n.Length:0.###}/{n.Pitch}"));
+        Score Saved()
+        {
+            ui.Press("ctrl+s");
+            return MusicXml.Read(File.ReadAllText(path));
+        }
+        var sound = Sound();
+        // On the quarter grid the turn is two chords; that the notes are free is in the file.
+        Assert.Equal(new[] { 1, 2, 2, 1 }, Saved().Tracks[0].Measures[0].Where(e => !e.IsRest).Select(e => e.Notes.Count));
+        // The eighth triplet grid, by way of the eighth and the dotted eighth: only the grid is said.
+        ui.Press("8");
+        ui.Expect("eighth");
+        ui.Press("shift+=");
+        ui.Press("shift+=");
+        ui.Expect("eighth triplet");
+        // It is written as it would have been, played on that grid: the turn is three triplet eighths.
+        Assert.Equal(Written(On(new Fraction(1, 12))), Written(Saved()));
+        Assert.Contains("v1 bar 1 1/3 1/12 74", Written(Saved()));
+        ui.Wait(10);
+        Assert.Equal(sound, Sound());
+        // And back, into the chords again.
+        ui.Press("4");
+        ui.Expect("quarter");
+        Assert.Equal(Written(quarters), Written(Saved()).Where(w => w.StartsWith("v1")));
+        ui.Wait(10);
+        Assert.Equal(sound, Sound());
+        // All of it is one step of undo.
+        ui.Press("ctrl+z");
+        Assert.Contains("Undid regrid", ui.Spoken());
+        // Quantized, it is where it is played, and follows the grid no more.
+        Keys(ui, "8", "shift+=", "shift+=", "ctrl+a", "q", "home");
+        ui.Press("enter");
+        var quantized = Written(Saved());
+        Assert.All(Saved().Tracks.SelectMany(t => t.Measures).SelectMany(m => m).SelectMany(e => e.Notes), n => Assert.False(n.Free));
+        ui.Press("4");
+        Assert.Equal(quantized, Written(Saved()));
     }
 
     [Fact]

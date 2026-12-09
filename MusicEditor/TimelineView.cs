@@ -108,6 +108,9 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// <summary>Whether the track's instrument plays one note at a time.</summary>
     public Func<bool>? Mono { get; init; }
 
+    /// <summary>Whether a part's instrument plays one note at a time.</summary>
+    public Func<int, bool>? MonoOf { get; init; }
+
     /// <summary>What Humanize draws from; a test gives it a seed.</summary>
     internal Random Chance { get; set; } = new();
 
@@ -139,7 +142,94 @@ public sealed class TimelineView : Widget, ICommandOwner
         _value = 1 - DigitValues.IndexOf(c);
         _type = GridType.Plain;
         _custom = null;
+        Regrid();
         return true;
+    }
+
+    /// <summary>The grid the takes not yet quantized are written on.</summary>
+    private Fraction _regridded = new(1, 4);
+
+    /// <summary>The grid has changed: every note of a take that has not
+    /// been quantized (<see cref="Note.Free"/>) is written again on the
+    /// new grid, from where it was struck and for how long it was held,
+    /// as the take would have been written had the grid been this one
+    /// when it was played (Rory, 10 December 2026: "an unquantized take
+    /// should automatically adjust itself to the grid size you are in
+    /// ... it will shift itself around and in and out of chords"). The
+    /// notes are made keys held again and go through
+    /// <see cref="Recorder.Quantise"/> and <see cref="Recorder.Write"/>,
+    /// so it is the same every time for the same grid, and nothing of
+    /// how it sounds changes: each note is struck when it was and held
+    /// for as long. Every track of the score is gone through, the voices
+    /// of a staff together. It is one step of undo however many grids
+    /// are gone through, and nothing is said of it: the grid is.</summary>
+    private void Regrid()
+    {
+        var grid = CurrentDuration;
+        if (grid == _regridded)
+            return;
+        _regridded = grid;
+        var score = Score;
+        var straight = Performance.Straight(score);
+        var remembered = false;
+        foreach (var lanes in score.Tracks.GroupBy(t => (t.Part, t.Staff)).Select(g => g.OrderBy(t => t.Voice).ToList()).ToList())
+        {
+            var keys = new List<(Recorder.Held Held, Recorder.Carried Kept)>();
+            var taken = new List<(Track Track, int Bar, Element Element)>();
+            Track? target = null;
+            foreach (var track in lanes)
+            {
+                var seen = new HashSet<Element>();
+                for (var bar = 0; bar < track.Measures.Count; bar++)
+                    foreach (var element in track.Measures[bar])
+                    {
+                        if (element.IsRest || seen.Contains(element))
+                            continue;
+                        // The whole note, tied pieces and all, from where it begins.
+                        var chain = score.Chain(track, bar, element);
+                        foreach (var piece in chain)
+                            seen.Add(piece.Element);
+                        var (first, head) = chain[0];
+                        if (!head.Notes.Any(n => n.Free))
+                            continue;
+                        target ??= track;
+                        taken.AddRange(chain.Select(piece => (track, piece.Bar, piece.Element)));
+                        var beats = Score.Length(chain).ToDouble() * 4;
+                        var written = score.Absolute(new Pos(first, head.Offset)).ToDouble() * 4;
+                        for (var i = 0; i < head.Notes.Count; i++)
+                        {
+                            var note = head.Notes[i];
+                            var struck = written + note.Late;
+                            var held = Playback.Sounding(score, track, chain[^1].Bar, chain[^1].Element, note, beats, note.Late) ?? beats;
+                            // A slur is the playing's to say again: legato is slurred as a take's is.
+                            keys.Add((new Recorder.Held(struck, struck + Math.Max(0, held), note.Pitch.Midi, note.Velocity / 127f),
+                                new Recorder.Carried(note.Pitch, i == 0 ? head.Marks & ~Marks.Slur : Marks.None, note.Velocity)));
+                        }
+                    }
+            }
+            if (target is null)
+                continue;
+            if (!remembered)
+                _session.RememberOnce("regrid");
+            remembered = true;
+            foreach (var (track, bar, element) in taken)
+            {
+                if (score.Preceding(track, bar, element) is { } before)
+                    foreach (var note in before.Element.Notes)
+                        if (element.Has(note.Pitch))
+                            note.Tied = false;
+                track.Measures[bar].Remove(element);
+            }
+            keys.Sort((a, b) => a.Held.On.CompareTo(b.Held.On));
+            Recorder.Write(score, target, Recorder.Quantise(keys.Select(k => k.Held).ToList(), score, straight, grid,
+                MonoOf?.Invoke(target.Part) == true, keys.Select(k => k.Kept).ToList()));
+        }
+        if (!remembered)
+            return;
+        _session.Anchor = null;
+        Settle();
+        Refresh();
+        Edited();
     }
 
     public string GridText => $"{CurrentDuration.Num}/{CurrentDuration.Den}";
@@ -160,10 +250,14 @@ public sealed class TimelineView : Widget, ICommandOwner
             {
                 (_value, _type) = (value, type);
                 if (CurrentDuration == length)
+                {
+                    Regrid();
                     return null;
+                }
             }
         (_value, _type) = (NearestValue(length), GridType.Plain);
         _custom = length;
+        Regrid();
         return null;
     }
 
@@ -1252,6 +1346,7 @@ public sealed class TimelineView : Widget, ICommandOwner
     {
         _custom = null;
         _type = _type == GridType.Dotted ? GridType.Plain : GridType.Dotted;
+        Regrid();
         Say(GridName);
     }
 
@@ -1278,6 +1373,7 @@ public sealed class TimelineView : Widget, ICommandOwner
             }
             _value = value;
         }
+        Regrid();
         Say(GridName);
     }
 
@@ -1285,6 +1381,7 @@ public sealed class TimelineView : Widget, ICommandOwner
     {
         _custom = null;
         _type = (GridType)(((int)_type + direction + 3) % 3);
+        Regrid();
         Say(_type == GridType.Plain ? $"plain, {GridName}" : GridName);
     }
 

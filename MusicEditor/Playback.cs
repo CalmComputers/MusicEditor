@@ -21,6 +21,22 @@ public sealed class Performance
     /// <summary>How many beats the whole lasts.</summary>
     public double Length => Bars.Count == 0 ? 0 : Bars[^1].Start + Bars[^1].Length;
 
+    /// <summary>The bars of a score one after another, each once, with
+    /// no repeat taken: beats as the score counts them from its start,
+    /// for bringing notes that are in it to a grid.</summary>
+    public static Performance Straight(Score score)
+    {
+        var straight = new Performance();
+        var clock = 0.0;
+        for (var bar = 0; bar < score.Bars.Count; bar++)
+        {
+            var length = score.BarLength(bar).ToDouble() * 4;
+            straight.Bars.Add(new Played(bar, clock, length));
+            clock += length;
+        }
+        return straight;
+    }
+
     /// <summary>The beat a place is played at, the first time its bar
     /// comes up; null for a bar that is never played.</summary>
     public double? BeatOf(Pos pos)

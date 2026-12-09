@@ -219,6 +219,7 @@ public static class MusicEditorProgram
                 AskHumanize = AskHumanize,
                 AskQuantize = AskQuantize,
                 Mono = () => _mixer.Mono(_session.Track.Part),
+                MonoOf = part => _mixer.Mono(part),
                 ScoreChanged = OnScoreChanged,
                 AskSection = AskSection,
                 AskTimes = AskTimes,

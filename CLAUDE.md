@@ -570,7 +570,28 @@ Keyboard Mode (F8) turns between two uses of it:
   apart so loses the length it shared, which was the coarse grid's:
   each of its notes is written as a take writes it, up to the next
   note struck where its key came up within a grid unit of that and
-  otherwise for as long as it was held, and sounds as long as it did. In the
+  otherwise for as long as it was held, and sounds as long as it did.
+  A take follows the grid until it is quantized (Rory, 10 December
+  2026: "an unquantized take should automatically adjust itself to
+  the grid size you are in ... in and out of chords"). Each note a
+  take writes is free (`Note.Free`, on the first piece of a note of
+  tied pieces). Whenever the grid changes, by a digit, the type keys,
+  the step keys or a typed length, every free note of the score is
+  written again on the new grid (`TimelineView.Regrid`): the notes are
+  made keys held again, each struck where it is played and held for
+  as long as it sounds, and go through `Recorder.Quantise` and
+  `Recorder.Write` as the take did, the voices of a staff together,
+  over bars counted straight through (`Performance.Straight`). So the
+  notation is what the take would have been on that grid, the same
+  every time, and how it sounds does not change at all. A free note
+  keeps its name, its marks other than the slur, which the playing
+  says again, and its velocity. The changes are one step of undo
+  however many grids are gone through ("regrid"), and nothing is said
+  but the grid. Quantize clears `Free`: what it writes is where it is
+  played, and stays. A voice a coarse grid needed is left, empty,
+  when a finer one no longer does. The file keeps the flag as the
+  note's `<play><other-play type="take">`; a file opened is not
+  written again until the grid next changes. In the
   notation, a note is written up to the next one struck where it
   was played up to it: a key still down as the next note is struck,
   and let go within a grid unit of it (or 150 ms, `Recorder.Legato`,

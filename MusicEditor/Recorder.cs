@@ -16,7 +16,7 @@ public static class Recorder
     /// later than that it is struck and for how long it then sounds, in
     /// quarter notes, where it was played.</summary>
     public readonly record struct Written(Pos Start, Fraction Length, int Key, int Velocity, Pitch? Spelled = null,
-        Marks Marks = Marks.None, double Late = 0, double? Played = null);
+        Marks Marks = Marks.None, double Late = 0, double? Played = null, bool Free = false);
 
     /// <summary>A note on its way to the grid: where it starts from the
     /// start of the piece and how long it is, in whole notes; its key
@@ -25,7 +25,13 @@ public static class Recorder
     /// the grid it was struck and how long its key was down go with it,
     /// in quarter notes: it is written on the grid and played as it was.</summary>
     public readonly record struct Loose(Fraction Start, Fraction Length, int Key, int Velocity, Pitch? Spelled = null,
-        Marks Marks = Marks.None, double Late = 0, double? Played = null);
+        Marks Marks = Marks.None, double Late = 0, double? Played = null, bool Free = false);
+
+    /// <summary>What a note that is in the score already brings with it
+    /// when it is brought to the grid again as a key held: the name it
+    /// has, its marks, and how hard it is struck as the score has it,
+    /// which is 0 for a note that says nothing.</summary>
+    public readonly record struct Carried(Pitch Spelled, Marks Marks, int Velocity);
 
     /// <summary>What a take came to.</summary>
     public readonly record struct Outcome(int Notes, int Voices, int Dropped);
@@ -109,8 +115,10 @@ public static class Recorder
     /// (<paramref name="mono"/>), so does the take: a note ends where
     /// the next begins, however long its key was down, and is slurred
     /// into it where it was down as that was struck.</summary>
+    /// <param name="kept">For notes of the score brought to the grid
+    /// again, what each key held brings with it, one for one.</param>
     public static List<Written> Quantise(IReadOnlyList<Held> take, Score score, Performance performance, Fraction grid,
-        bool mono = false)
+        bool mono = false, IReadOnlyList<Carried>? kept = null)
     {
         var notes = new List<Loose>();
         var keys = new List<Held>();
@@ -145,14 +153,20 @@ public static class Recorder
             return (at, (into - Fraction.Min(offset, whole).ToDouble()) * 4, bar);
         }
         var bars = new List<int>();
-        foreach (var held in take)
+        for (var index = 0; index < take.Count; index++)
         {
+            var held = take[index];
             // Struck so far from the grid, to be played so; and written
             // from the one place on the grid to the other.
             var (start, late, bar) = Place(held.On);
             var end = Fraction.Max(Place(Math.Max(held.On, held.Off)).At, start + grid);
-            notes.Add(new Loose(start, end - start, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127),
-                Late: late, Played: Math.Max(0, held.Off - held.On)));
+            // A take is free of the grid until it is quantized: written
+            // again whenever the grid changes.
+            notes.Add(kept is null
+                ? new Loose(start, end - start, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127),
+                    Late: late, Played: Math.Max(0, held.Off - held.On), Free: true)
+                : new Loose(start, end - start, held.Key, kept[index].Velocity, kept[index].Spelled, kept[index].Marks,
+                    late, Math.Max(0, held.Off - held.On), Free: true));
             keys.Add(held);
             bars.Add(bar);
         }
@@ -260,7 +274,7 @@ public static class Recorder
             i = j;
         }
         return notes.Select(n => new Written(score.Locate(n.Start), n.Length, n.Key, n.Velocity, n.Spelled, n.Marks, n.Late,
-            n.Played)).ToList();
+            n.Played, n.Free)).ToList();
     }
 
     /// <summary>Writes a take into a track, beside what is there. A note
@@ -314,7 +328,7 @@ public static class Recorder
                 element.Marks |= note.Marks;
                 if (element.Notes.FirstOrDefault(n => n.Pitch == pitch) is { } written)
                 {
-                    (written.Velocity, written.Late, written.Release) = (note.Velocity, note.Late, null);
+                    (written.Velocity, written.Late, written.Release, written.Free) = (note.Velocity, note.Late, null, note.Free);
                     if (note.Played is { } sounds)
                         played.Add((into, note.Start.Bar, element, written, sounds));
                 }

@@ -242,6 +242,10 @@ public static class MusicXml
                                         AddMarks(notations, element.Marks);
                                     xml.Add(notations);
                                 }
+                                // Of a take not yet quantized (Note.Free): the format's
+                                // place for what a program has to say of how a note is played.
+                                if (note.Free)
+                                    xml.Add(new XElement("play", new XElement("other-play", new XAttribute("type", "take"), "free")));
                                 measure.Add(xml);
                             }
                         }
@@ -783,6 +787,8 @@ public static class MusicXml
                                             Late = (ParseDouble(child.Attribute("attack")?.Value) ?? 0) / divisions,
                                             Release = ParseDouble(child.Attribute("release")?.Value) is { } release
                                                 ? release / divisions : null,
+                                            Free = child.Element("play")?.Elements("other-play")
+                                                .Any(p => p.Attribute("type")?.Value == "take") == true,
                                         });
                                     element.Sort();
                                 }

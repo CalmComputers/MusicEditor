@@ -48,7 +48,17 @@ public sealed class Note
     /// clears it where it is asked to bring lengths to the grid.</summary>
     public double? Release;
 
-    public Note Clone() => new() { Pitch = Pitch, Tied = Tied, Velocity = Velocity, Late = Late, Release = Release };
+    /// <summary>The note is of a take that has not been quantized: it is
+    /// written where the grid of the time put it, and is written again,
+    /// from where it was struck and for how long it was held, whenever
+    /// the grid changes (<see cref="TimelineView"/>'s Regrid). How it
+    /// sounds never changes by that. Quantize, which makes where it is
+    /// written where it is played, clears it. On the first piece of a
+    /// note of tied pieces, as <see cref="Late"/> is.</summary>
+    public bool Free;
+
+    public Note Clone() =>
+        new() { Pitch = Pitch, Tied = Tied, Velocity = Velocity, Late = Late, Release = Release, Free = Free };
 }
 
 /// <summary>What a note is marked with, apart from its pitch and length:
