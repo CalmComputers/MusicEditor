@@ -627,7 +627,9 @@ section's (`Session.Scope`), and every edit is to it; `Session.Root`
 is the piece. Undo keeps the piece, sections and all.
 
 - New Section (Control+Shift+N) makes one, of one bar in the time and
-  key at the cursor, and goes into it.
+  key at the cursor, and goes into it. Its name is asked for as it is
+  made, as a new track's is, with the next number's there to take;
+  Escape makes nothing.
 - The Sections list is a Tab on from the track list, there once there
   is a section: "Song", then each section. Moving in it goes to that
   timeline. F2 names a section; Delete deletes it, asked first where

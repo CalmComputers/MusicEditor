@@ -665,13 +665,19 @@ public static class MusicEditorProgram
             var number = 1;
             while (taken.Contains($"Section {number}"))
                 number++;
-            _session.Remember("new section");
-            var section = _session.Root.AddSection($"Section {number}", score.TimeAt(bar), score.KeyAt(bar));
-            _session.EnterSection(section.Id, from: null);
-            SyncTracks();
-            _app.Announce(section.Name);
-            _timeline.Reset();
-            UpdateTaskName();
+            // Named as it is made; Escape makes no section.
+            Ask($"Section {number}", name =>
+            {
+                if (name.Length == 0)
+                    return "Type a name";
+                _session.Remember("new section");
+                var section = _session.Root.AddSection(name, score.TimeAt(bar), score.KeyAt(bar));
+                _session.EnterSection(section.Id, from: null);
+                SyncTracks();
+                _timeline.Reset();
+                UpdateTaskName();
+                return null;
+            });
         }
 
         private void RenameSection()
@@ -1494,13 +1500,21 @@ public static class MusicEditorProgram
         private void NewTrack()
         {
             var score = _session.Score;
-            var name = $"Track {score.Tracks.Select(t => t.Part).Distinct().Count() + 1}";
-            Change("new track", name, () => AddTrack(new Track
+            // Its name is asked for as it is made, with the next number's
+            // there to take; Escape makes no track.
+            Ask($"Track {score.Tracks.Select(t => t.Part).Distinct().Count() + 1}", name =>
             {
-                Name = name,
-                PartName = name,
-                Part = score.Tracks.Max(t => t.Part) + 1,
-            }, score.Tracks.Count));
+                if (name.Length == 0)
+                    return "Type a name";
+                var now = _session.Score;
+                Change("new track", name, () => AddTrack(new Track
+                {
+                    Name = name,
+                    PartName = name,
+                    Part = now.Tracks.Max(t => t.Part) + 1,
+                }, now.Tracks.Count));
+                return null;
+            });
         }
 
         private void NewVoice()

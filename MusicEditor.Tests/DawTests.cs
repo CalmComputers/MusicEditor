@@ -51,7 +51,7 @@ public sealed class DawTests : IDisposable
         // In quarter notes, as the engine has them.
         Assert.Equal(new[] { (0.0, 60f), (1.0, 62f) }, _engine.NotesOf(strip).Select(n => (n.Start, n.Pitch)));
         // A second instrument is a second strip, and the one played by hand.
-        ui.Press("ctrl+t");
+        Keys(ui, "ctrl+t", "enter");
         ui.Wait(10);
         Assert.Equal(2, _engine.Strips.Count);
         Assert.NotEqual(strip, _engine.Live);
@@ -92,7 +92,7 @@ public sealed class DawTests : IDisposable
     public void SoloSilencesTheOtherTracks()
     {
         using var ui = Start();
-        ui.Press("ctrl+t");
+        Keys(ui, "ctrl+t", "enter");
         ui.Wait(10);
         var strips = _engine.Strips.Keys.OrderBy(k => k).ToList();
         _engine.Asked.Clear();
@@ -360,8 +360,11 @@ public sealed class DawTests : IDisposable
         var strip = _engine.Strips.Keys.Single();
         Keys(ui, "c", "d", "e", "f");
         // A new section is a timeline of its own, and the user is in it.
+        // It is named as it is made.
         ui.Press("ctrl+shift+n");
-        ui.Expect("Section 1", "bar 1, empty, 4 beats");
+        ui.Expect("edit selected Section 1");
+        ui.Press("enter");
+        ui.Expect("timeline bar 1, empty, 4 beats");
         Keys(ui, "2", "g", "a");
         ui.Wait(10);
         // On its own it is all that is heard, and it goes round.
@@ -526,7 +529,7 @@ public sealed class DawTests : IDisposable
         _engine.Keyboard = true;
         using var ui = Start();
         var strip = _engine.Strips.Keys.Single();
-        Keys(ui, "ctrl+shift+m", "ctrl+shift+m", "ctrl+shift+n");
+        Keys(ui, "ctrl+shift+m", "ctrl+shift+m", "ctrl+shift+n", "enter");
         ui.Press("f9");
         // A C in the first pass, an E in the second, each on the first beat.
         _engine.Keys.Add(new KeyEvent(0.0, 60, 0.8f, true));

@@ -565,12 +565,20 @@ public sealed class MusicEditorTests
     {
         using var ui = Start();
         Keys(ui, "c", "d");
+        // A new track is named as it is made; Escape makes none.
         ui.Press("ctrl+t");
-        ui.Expect("Track 2");
+        ui.Expect("edit selected Track 2");
+        ui.Press("escape");
+        ui.Spoken();
+        ui.Press("ctrl+t");
+        ui.Type("Bass");
+        ui.Spoken();
+        ui.Press("enter");
+        ui.Expect("timeline empty, 2 beats");
         ui.Press("e");
         ui.Expect("E 4");
         ui.Press("tab");
-        ui.Expect("Tracks list Track 2");
+        ui.Expect("Tracks list Bass");
         ui.Press("up");
         ui.Expect("Track 1");
         // Back on the first track at the same time, which there is empty.
