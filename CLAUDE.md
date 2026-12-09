@@ -147,6 +147,10 @@ heard in place of the reading.
   the double barline: it is where the piece carries on. Empty space
   landed in is one stop that ends at the barline, and is where the
   cursor is left after a note is typed.
+  Alt with Left and Right move the cursor a grid unit, to exactly
+  that place, whatever is there: into a note, or into empty space.
+  They are the timeline's own; elsewhere Alt with the arrows is the
+  framework's.
   Up and Down pick one note of a chord, coming in from the bottom
   going up. Page Up and Page Down move a measure and keep the beat.
   Home and End are the measure's ends; with Control, the piece's
@@ -497,8 +501,8 @@ with the digits the octave above, each sounding for as long as it is
 held. Left and Right move it an octave and Up and Down set how hard it
 strikes; Control with the right and left brackets are the
 instrument's next and previous patch, passed on to CalmSynth
-(`EmbeddedController.StepPatch`). Its dialog is the keyboard, the track's Instrument tree and
-its Effect's, the centre note, and Close. The centre note is a
+(`EmbeddedController.StepPatch`). Its dialog is the keyboard, the centre note, the track's
+Instrument tree and its Effect's, and Close. The centre note is a
 `NoteSlider`: the arrows move it a semitone, the page keys an octave,
 and a letter takes it to the nearest note of that name, with Shift
 its sharp, or its flat where the key signature is of flats; it is

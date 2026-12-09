@@ -355,6 +355,10 @@ public sealed class TimelineView : Widget, ICommandOwner
             "A bar back, at the same beat");
         Add("Jump", "Move", KeyCombo.WithCtrl(Key.Char('j')), () => Post(() => Jump?.Invoke()),
             "Goes to a bar and beat, exactly");
+        Add("Grid Later", "Move", KeyCombo.WithAlt(Key.Right), () => MoveByGrid(1),
+            "The cursor a grid unit later, wherever that is: in a note, or in empty space");
+        Add("Grid Earlier", "Move", KeyCombo.WithAlt(Key.Left), () => MoveByGrid(-1),
+            "The cursor a grid unit earlier");
         Add("Go To Start", "Move", KeyCombo.Plain(Key.Char('w')), () => GoTo(new Pos(0, Fraction.Zero)),
             "The start of the track");
         Add("Where Am I", "Move", KeyCombo.CtrlShift(Key.Char('j')), () => Say(WhereAmI()));
@@ -640,6 +644,21 @@ public sealed class TimelineView : Widget, ICommandOwner
             Leave();
             AnnounceBoundary(direction > 0 ? Boundary.Right : Boundary.Left);
         }
+    }
+
+    /// <summary>The cursor a grid unit later or earlier, to exactly that
+    /// place, whatever is there, as Jump goes to one: as far as the start
+    /// of the piece and the double barline.</summary>
+    private void MoveByGrid(int direction)
+    {
+        var to = Score.Absolute(_session.Pos) + CurrentDuration * direction;
+        if (to < Fraction.Zero || to > Score.Absolute(new Pos(Score.Bars.Count, Fraction.Zero)))
+        {
+            Leave();
+            AnnounceBoundary(direction > 0 ? Boundary.Right : Boundary.Left);
+            return;
+        }
+        GoTo(Score.Locate(to));
     }
 
     private void MoveMeasure(int direction)

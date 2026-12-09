@@ -1506,11 +1506,11 @@ public static class MusicEditorProgram
             }
             keys.BindKey(KeyCombo.WithCtrl(Key.Char(']')), KeyPhase.Press, () => StepPatch(1));
             keys.BindKey(KeyCombo.WithCtrl(Key.Char('[')), KeyPhase.Press, () => StepPatch(-1));
-            // The instrument being played, and its effect, a Tab on.
-            HoldTrees(dialog, StripRef.Part(_session.Track.Part));
-            // Then the note Z plays, as a slider that takes a note typed.
+            // The note Z plays, a Tab on, as a slider that takes a note typed.
             centre = new NoteSlider(dialog, "Centre note", _centre, Fifths);
             centre.Changed += () => _centre = centre.Note;
+            // Then the instrument being played, and its effect.
+            HoldTrees(dialog, StripRef.Part(_session.Track.Part));
             var close = new Button(dialog, "Close");
             close.Activated += () =>
             {

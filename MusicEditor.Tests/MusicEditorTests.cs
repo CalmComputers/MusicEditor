@@ -457,6 +457,29 @@ public sealed class MusicEditorTests
     }
 
     [Fact]
+    public void AltWithLeftAndRightMoveTheCursorByTheGrid()
+    {
+        using var ui = Start();
+        // A half note, then a sixteenth grid: the cursor goes into the note a sixteenth at a time.
+        Keys(ui, "2", "c", "6", "ctrl+home");
+        ui.Press("alt+right");
+        ui.Expect("inside C 4 half, a quarter of a beat in");
+        ui.Press("alt+right");
+        ui.Expect("inside C 4 half, half a beat in");
+        ui.Press("alt+left");
+        ui.Expect("inside C 4 half, a quarter of a beat in");
+        Keys(ui, "alt+left");
+        ui.Press("alt+left");
+        ui.Expect("left, C 4 half");
+        // By a whole note it is a bar at a time, as far as the double barline.
+        Keys(ui, "1");
+        ui.Press("alt+right");
+        ui.Expect("double barline");
+        ui.Press("alt+right");
+        ui.Expect("right, double barline");
+    }
+
+    [Fact]
     public void ABarWithNothingInItIsPassedOver()
     {
         using var ui = Start();
