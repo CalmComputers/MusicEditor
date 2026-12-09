@@ -204,14 +204,20 @@ public sealed class Mixer
     /// low pass that opens with each note, as a plugin's saved state has
     /// a patch: eight bytes of length, then JSON holding the patch
     /// file's text (CalmSynth's docs/plugin/clap.md, section 11).</summary>
-    public static byte[] DefaultState
+    public static byte[] DefaultState => _defaultState ??= StateOf("saw.calmsynth");
+
+    /// <summary>The state of an instrument that starts as CalmSynth
+    /// itself starts: the player's own init patch. No state at all,
+    /// which a plugin given none makes of itself.</summary>
+    public static readonly byte[] OwnStart = Array.Empty<byte>();
+
+    /// <summary>A patch built into this assembly as a plugin's saved
+    /// state has one.</summary>
+    public static byte[] StateOf(string resource)
     {
-        get
         {
-            if (_defaultState is not null)
-                return _defaultState;
-            using var stream = typeof(Mixer).Assembly.GetManifestResourceStream("saw.calmsynth")
-                ?? throw new InvalidOperationException("saw.calmsynth is not built in");
+            using var stream = typeof(Mixer).Assembly.GetManifestResourceStream(resource)
+                ?? throw new InvalidOperationException($"{resource} is not built in");
             var patch = new StreamReader(stream).ReadToEnd();
             var json = new System.Text.Json.Nodes.JsonObject
             {
@@ -221,7 +227,7 @@ public sealed class Mixer
                 ["slots"] = new System.Text.Json.Nodes.JsonArray(),
             };
             var text = System.Text.Encoding.UTF8.GetBytes(json.ToJsonString());
-            return _defaultState = BitConverter.GetBytes((ulong)text.Length).Concat(text).ToArray();
+            return BitConverter.GetBytes((ulong)text.Length).Concat(text).ToArray();
         }
     }
 
@@ -411,7 +417,8 @@ public sealed class Mixer
     private void LoadInstrument(StripRef which, int strip, PluginSetting? own)
     {
         BeforeLoad?.Invoke(which, false);
-        if (_engine.LoadPlugin(strip, false, _pluginPath(), own?.Id ?? InstrumentId, own?.State ?? DefaultState) is { } problem)
+        var state = own?.State ?? DefaultState;
+        if (_engine.LoadPlugin(strip, false, _pluginPath(), own?.Id ?? InstrumentId, state.Length == 0 ? null : state) is { } problem)
             Trouble(problem);
         else if (own is null)
             _untouched ??= Patch(_engine.PluginState(strip, effect: false));
@@ -668,6 +675,20 @@ public sealed class Mixer
             setting.Instrument = plugin;
         Touch();
         return null;
+    }
+
+    /// <summary>Gives a part an instrument that starts from a state:
+    /// a patch built in (<see cref="StateOf"/>), or
+    /// <see cref="OwnStart"/>. A part that has its strip already has the
+    /// instrument put on it now, in place of the one it had.</summary>
+    public void SetInstrument(StripRef which, byte[]? state)
+    {
+        var setting = Setting(which);
+        // With none, the instrument every track starts with, which is no setting.
+        setting.Instrument = state is null ? null : new PluginSetting { Id = InstrumentId, State = state };
+        if (StripOf(which) is { } strip)
+            LoadInstrument(which, strip, setting.Instrument);
+        Touch();
     }
 
     /// <summary>Reads a strip's plugins' states into its settings.</summary>

@@ -292,7 +292,9 @@ public static class Recorder
         {
             var end = score.Locate(score.Absolute(note.Start) + note.Length);
             score.EnsureBars(Math.Max(note.Start.Bar, end.Offset == Fraction.Zero ? end.Bar - 1 : end.Bar) + 1);
-            var pitch = note.Spelled ?? Spelling.FromKey(note.Key, score.KeyAt(note.Start.Bar).Fifths);
+            // A key played is what sounds: a transposing instrument's part is written from it.
+            var pitch = note.Spelled
+                ?? Spelling.FromKey(note.Key - target.Chromatic, score.KeyFor(target, note.Start.Bar).Fifths);
             var lanes = score.Tracks.Where(t => t.Part == target.Part && t.Staff == target.Staff)
                 .OrderBy(t => t == target ? 0 : 1).ThenBy(t => t.Voice).ToList();
             var into = lanes.FirstOrDefault(t => score.PlaceOrJoin(t, note.Start, note.Length, new[] { pitch }) is null);
@@ -309,6 +311,9 @@ public static class Recorder
                     Voice = siblings.Max(t => t.Voice) + 1,
                     Clef = target.Clef,
                     Program = target.Program,
+                    Instrument = target.Instrument,
+                    Chromatic = target.Chromatic,
+                    Diatonic = target.Diatonic,
                 };
                 while (into.Measures.Count < score.Bars.Count)
                     into.Measures.Add(new List<Element>());

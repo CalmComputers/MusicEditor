@@ -17,7 +17,7 @@ public sealed class DawTests : IDisposable
 
     private ShellTestUi Start(string? argument = null)
     {
-        var ui = new ShellTestUi(MusicEditorProgram.Create(_engine.For));
+        var ui = new ShellTestUi(MusicEditorProgram.Create(_engine.For, asks: false));
         // CalmSynth's plugin is a file that must be there; here, any file.
         var plugin = Path.Combine(_folder, "CalmSynth.clap");
         File.WriteAllText(plugin, "");
@@ -81,7 +81,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("Muted");
         Assert.Contains($"mute {strip} True", _engine.Asked);
         ui.Press("alt+shift+i");
-        ui.Expect("Track 1: minus 2 dB, 10% left, muted, Acoustic Grand Piano");
+        ui.Expect("Track 1: minus 2 dB, 10% left, muted, Keyboard");
         ui.Press("f5");
         ui.Expect("Unmuted");
         // The mix is something to save.
@@ -110,13 +110,11 @@ public sealed class DawTests : IDisposable
         // A new track has the instrument every track starts with: a CalmSynth, with the patch built in.
         Assert.Equal((Mixer.InstrumentId, Mixer.DefaultState), _engine.Plugins[(strip, false)]);
         // Which instrument it is is its name, in the score and in print.
-        ui.Press("ctrl+i");
-        ui.Expect("Instrument list Acoustic Grand Piano 1 of 128 no filter");
-        ui.Type("violin");
-        ui.Press("enter");
-        ui.Expect("timeline empty, 4 beats alt l");
+        // What it appears as is its name in print; a file that says only a General MIDI
+        // instrument is named by that.
+        Assert.Contains("<instrument-name>Keyboard</instrument-name>", MusicXml.Write(Score.New()));
         Assert.Contains("<instrument-name>Violin</instrument-name>", MusicXml.Write(Score.New() is var score
-            && (score.Tracks[0].Program = 40) == 40 ? score : score));
+            && (score.Tracks[0].Instrument = "").Length == 0 && (score.Tracks[0].Program = 40) == 40 ? score : score));
         ui.Press("f7");
         ui.Expect("Track 1 has no effect");
         ui.Press("ctrl+shift+e");
@@ -126,7 +124,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("Bypassed");
         Assert.Contains($"bypass {strip} True", _engine.Asked);
         ui.Press("alt+shift+i");
-        ui.Expect("Track 1: 0 dB, centre, Violin, effect bypassed");
+        ui.Expect("Track 1: 0 dB, centre, Keyboard, effect bypassed");
         ui.Press("f7");
         ui.Expect("Effect on");
         Assert.Equal($"bypass {strip} False", _engine.Asked.Last(a => a.StartsWith("bypass")));
@@ -256,7 +254,7 @@ public sealed class DawTests : IDisposable
         Assert.Contains($"gain {track} 0.708", _engine.Asked);
         Assert.Contains($"send {track} {bus} 0 0.251", _engine.Asked);
         ui.Press("alt+shift+i");
-        ui.Expect("Track 1: minus 3 dB, 50% right, Acoustic Grand Piano, sends to Room at minus 12 dB");
+        ui.Expect("Track 1: minus 3 dB, 50% right, Keyboard, sends to Room at minus 12 dB");
         // Saved, it is the same again, the states read from the plugins.
         ui.Press("alt+=");
         ui.Press("ctrl+s");
@@ -1051,7 +1049,7 @@ public sealed class DawTests : IDisposable
         ui.Press("escape");
         ui.Expect("timeline C 4 quarter alt l");
         ui.Press("alt+shift+i");
-        ui.Expect("Track 1: minus 1 dB, 5% right, muted, Acoustic Grand Piano, to Bus 1");
+        ui.Expect("Track 1: minus 1 dB, 5% right, muted, Keyboard, to Bus 1");
     }
 
     [Fact]
@@ -1255,6 +1253,186 @@ public sealed class DawTests : IDisposable
         Assert.Equal(quantized, Written(Saved()));
     }
 
+    private const string KeyboardLine = "Keyboard, starts with a basic but tasteful polyphonic velocity-sensitive synthesizer sound, "
+        + "useful for composing but not a good start for raw sound design";
+
+    /// <summary>A new track is made in the instrument dialog: what it
+    /// is made as, its name, and what it appears as, the name following
+    /// the other two until it is typed over. A clarinet in B flat is
+    /// written a tone above where it sounds, in its own key (Rory, 10
+    /// December 2026).</summary>
+    [Fact]
+    public void ANewTrackIsMadeAsAnInstrumentAndATransposingOneSoundsWhereItShould()
+    {
+        var path = Path.Combine(_folder, "clarinet.musicxml");
+        File.WriteAllText(path, MusicXml.Write(Score.New()));
+        using var ui = Start(path);
+        ui.Press("ctrl+t");
+        ui.Expect("Instrument list " + KeyboardLine);
+        ui.Press("down");
+        ui.Expect("Synth, loads your own CalmSynth initialize preset and makes no further changes");
+        ui.Press("down");
+        ui.Expect("Monosynth, loads your own CalmSynth initialize preset and sets polyphony to mono with glide");
+        // The name is the instrument's, and the appearance what that instrument usually is.
+        ui.Press("tab");
+        ui.Expect("Name edit selected Monosynth");
+        ui.Press("tab");
+        ui.Expect("Appearance list Synthesizer");
+        Keys(ui, "c", "l");
+        ui.Press("shift+tab");
+        ui.Expect("Name edit selected Clarinet in B flat");
+        ui.Press("enter");
+        ui.Expect("timeline empty, 4 beats alt l");
+        ui.Wait(10);
+        // It starts as CalmSynth itself starts, with no state of ours.
+        var strip = _engine.Strips.Keys.Max();
+        // (This engine's stand-in for what a plugin given no state makes of itself.)
+        Assert.Equal(new byte[] { 1, 2, 3 }, _engine.Plugins[(strip, false)].State);
+        // The piece is in C, so the clarinet reads two sharps: its C is C sharp, as the key
+        // names it, and sounds the B below.
+        ui.Press("c");
+        ui.Expect("C sharp 4");
+        ui.Wait(10);
+        Assert.Equal(new[] { 59f }, _engine.NotesOf(strip).Select(n => n.Pitch));
+        ui.Press("alt+shift+i");
+        ui.Expect("Clarinet in B flat: 0 dB, centre, Clarinet in B flat");
+        ui.Press("ctrl+s");
+        var saved = File.ReadAllText(path).Replace("\r", "").Replace("\n", "").Replace(" ", "");
+        Assert.Contains("<instrument-sound>wind.reed.clarinet.bflat</instrument-sound>", saved);
+        Assert.Contains("<part-abbreviation>Cl.</part-abbreviation>", saved);
+        Assert.Contains("<key><fifths>2</fifths></key>", saved);
+        Assert.Contains("<transpose><diatonic>-1</diatonic><chromatic>-2</chromatic></transpose>", saved);
+        // And it comes back as it went.
+        var read = MusicXml.Read(File.ReadAllText(path));
+        Assert.Equal(0, read.KeyAt(0).Fifths);
+        var clarinet = read.Tracks.Single(t => t.PartName == "Clarinet in B flat");
+        Assert.Equal(("wind.reed.clarinet.bflat", -2, -1, 2), (clarinet.Instrument, clarinet.Chromatic, clarinet.Diatonic, read.KeyFor(clarinet, 0).Fifths));
+        // A second of the same is numbered, and a name typed is kept whatever is chosen after.
+        Keys(ui, "ctrl+t", "tab", "tab", "c", "l", "shift+tab");
+        ui.Expect("Name edit selected Clarinet in B flat 2");
+        ui.Type("Second");
+        Keys(ui, "tab", "f");
+        ui.Press("shift+tab");
+        ui.Expect("Name edit selected Second");
+        ui.Press("escape");
+    }
+
+    /// <summary>A drum is a sampler that plays its sample as it is; a
+    /// piano is written on two staves.</summary>
+    [Fact]
+    public void ADrumStartsFromItsPatchAndAPianoHasTwoStaves()
+    {
+        using var ui = Start();
+        Keys(ui, "ctrl+t", "d");
+        ui.Press("tab");
+        ui.Expect("Name edit selected Drum");
+        ui.Press("tab");
+        ui.Expect("Appearance list Drums");
+        ui.Press("enter");
+        ui.Wait(10);
+        var drum = _engine.Plugins[(_engine.Strips.Keys.Max(), false)];
+        Assert.Equal(Mixer.StateOf("drum.calmsynth"), drum.State);
+        Assert.NotEqual(Mixer.StateOf("sample.calmsynth"), drum.State);
+        Keys(ui, "ctrl+t", "tab", "tab", "p", "i", "a");
+        ui.Expect("Piano");
+        ui.Press("enter");
+        ui.Press("tab");
+        ui.Expect("Tracks list Piano, staff 1 alt t");
+        ui.Press("down");
+        ui.Expect("Piano, staff 2");
+        // One instrument, of the keyboard every track started with.
+        ui.Wait(10);
+        Assert.Equal(3, _engine.Strips.Count);
+        Assert.Equal(Mixer.DefaultState, _engine.Plugins[(_engine.Strips.Keys.Max(), false)].State);
+    }
+
+    /// <summary>Control+I is the same dialog for the track that is
+    /// there: its sound is kept unless another is chosen, and given a
+    /// transposing appearance its notes are written again and sound as
+    /// they did.</summary>
+    [Fact]
+    public void ControlIChangesWhatATrackAppearsAsAndKeepsItsSound()
+    {
+        var path = Path.Combine(_folder, "kept.musicxml");
+        File.WriteAllText(path, MusicXml.Write(Score.New()));
+        using var ui = Start(path);
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "c", "e");
+        ui.Wait(10);
+        var before = _engine.Plugins[(strip, false)];
+        ui.Press("ctrl+i");
+        ui.Expect("Instrument list Current sound, keeps this track's instrument as it is");
+        ui.Press("tab");
+        ui.Expect("Name edit selected Track 1");
+        ui.Press("tab");
+        ui.Expect("Appearance list Keyboard");
+        Keys(ui, "a", "l", "t");
+        ui.Expect("Alto Saxophone");
+        ui.Press("enter");
+        ui.Expect("timeline empty, 2 beats alt l");
+        ui.Wait(10);
+        // The same instrument, the same two notes sounding.
+        Assert.Equal(before, _engine.Plugins[(strip, false)]);
+        Assert.Equal(new[] { 60f, 64f }, _engine.NotesOf(strip).OrderBy(n => n.Start).Select(n => n.Pitch));
+        // Written a major sixth higher, as an alto reads them, and named for what it is.
+        Keys(ui, "ctrl+home");
+        ui.Expect("eigh 4 quarter");
+        ui.Press("tab");
+        ui.Expect("Tracks list Alto Saxophone alt t");
+        ui.Press("ctrl+s");
+        Assert.Contains("<fifths>3</fifths>", File.ReadAllText(path));
+        // Another sound is put on in place of the one it had.
+        Keys(ui, "ctrl+i", "s");
+        ui.Expect("Synth, loads your own CalmSynth initialize preset and makes no further changes");
+        ui.Press("enter");
+        ui.Wait(10);
+        Assert.Equal(new byte[] { 1, 2, 3 }, _engine.Plugins[(strip, false)].State);
+        ui.Press("ctrl+z");
+        ui.Wait(10);
+        Assert.Equal(before, _engine.Plugins[(strip, false)]);
+        // The master has none.
+        Keys(ui, "alt+t", "end");
+        ui.Press("ctrl+i");
+        ui.Expect("Only a track has an instrument");
+    }
+
+    /// <summary>A new project asks what its first track is; Escape
+    /// leaves the keyboard, and nothing to save either way.</summary>
+    [Fact]
+    public void ANewProjectAsksWhatItsFirstTrackIs()
+    {
+        using var ui = new ShellTestUi(MusicEditorProgram.Create(_engine.For));
+        var plugin = Path.Combine(_folder, "CalmSynth.clap");
+        File.WriteAllText(plugin, "");
+        ui.Shell.Settings.Get("musiceditor", MusicEditorJsonContext.Default.MusicEditorSettings).PluginPath = plugin;
+        ui.Spawn(MusicEditorProgram.ProgramName);
+        var heard = ui.Spoken().ToList();
+        ui.Wait(10);
+        Assert.Contains("Instrument list " + KeyboardLine, heard.Concat(ui.Spoken()));
+        ui.Press("escape");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
+        ui.Press("tab");
+        ui.Expect("Tracks list Track 1 alt t");
+        // New asks again, and what is chosen is the project as it starts.
+        ui.Press("ctrl+n");
+        ui.Wait(10);
+        ui.Spoken();
+        Keys(ui, "m");
+        ui.Expect("Monosynth, loads your own CalmSynth initialize preset and sets polyphony to mono with glide");
+        ui.Press("enter");
+        ui.Wait(10);
+        ui.Spoken();
+        ui.Press("alt+l");
+        ui.Press("alt+t");
+        ui.Expect("Tracks list Monosynth alt t");
+        Assert.Equal(new byte[] { 1, 2, 3 }, _engine.Plugins[(_engine.Strips.Keys.Single(), false)].State);
+        // Nothing to discard: New again does not ask whether to.
+        ui.Press("ctrl+n");
+        heard = ui.Spoken().ToList();
+        ui.Wait(10);
+        Assert.Contains("Instrument list " + KeyboardLine, heard.Concat(ui.Spoken()));
+    }
+
     [Fact]
     public void QBringsNotesToTheGrid()
     {
@@ -1336,11 +1514,11 @@ public sealed class DawTests : IDisposable
         ui.Expect("Undid volume of Track 1");
         Assert.Equal($"gain {strip} 1", _engine.Asked.Last(a => a.StartsWith("gain")));
         ui.Press("alt+shift+i");
-        ui.Expect("Track 1: 0 dB, centre, Acoustic Grand Piano");
+        ui.Expect("Track 1: 0 dB, centre, Keyboard");
         ui.Press("ctrl+y");
         ui.Expect("Redid volume of Track 1");
         ui.Press("alt+shift+i");
-        ui.Expect("Track 1: minus 3 dB, centre, Acoustic Grand Piano");
+        ui.Expect("Track 1: minus 3 dB, centre, Keyboard");
         // The note typed before any of it is still a step further back.
         Keys(ui, "ctrl+z");
         ui.Press("ctrl+z");
@@ -1829,7 +2007,7 @@ public sealed class DawTests : IDisposable
         if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "calmdaw.dll"))
             || !File.Exists(Path.Combine(AppContext.BaseDirectory, "clap", "CalmSynth.clap")))
             return;
-        using var ui = new ShellTestUi(MusicEditorProgram.Create(_ => new CalmDawEngine(48000.0)));
+        using var ui = new ShellTestUi(MusicEditorProgram.Create(_ => new CalmDawEngine(48000.0), asks: false));
         ui.Spawn(MusicEditorProgram.ProgramName);
         // The plugin connects from a thread of its own, in its own time.
         void LetItConnect()

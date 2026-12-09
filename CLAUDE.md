@@ -453,10 +453,72 @@ Every track's instrument is a CalmSynth. It starts with the patch
 built into the program, `MusicEditor\saw.calmsynth` (a saw through a
 low pass that opens with each note and with how hard it is struck;
 made and changed with CalmSynth's command line), wrapped as a
-plugin's saved state (`Mixer.DefaultState`). The Instrument command
-is which instrument the track is, its name in the score and in print,
-from the General MIDI list; every one of them plays that patch for
-now, and the patch is the track's own to change in its tree. An
+plugin's saved state (`Mixer.DefaultState`); the patch is the track's
+own to change in its tree.
+
+The instrument dialog (Rory, 10 December 2026; `AskInstrument`) is
+what a new track is made in (New Track, Control+T), what a new
+project's first track is asked in (at a start with no file, and
+after New; Escape leaves the keyboard, and the project starts with
+nothing to save either way), and with Instrument, Control+I, what
+the current track becomes. Its tab stops are the instrument, the
+name, and the appearance, then OK and Cancel.
+
+- The instrument is a list of presets (`Presets`), each read as its
+  name, a comma, and what it does, in Rory's words. Keyboard is the
+  patch above. Synth is CalmSynth as it starts, the player's own init
+  patch: no state is given the plugin (`Mixer.OwnStart`). Monosynth
+  is that with its polyphony set to mono with glide. Drum and Sample
+  note are samplers, from the patches `drum.calmsynth` and
+  `sample.calmsynth` built in beside the saw: velocity to level, and
+  an envelope whose release is what the sample has left (drum: mono
+  retriggering, key tracking 0, so a hit plays whole whatever its
+  note's length) or a quarter of a second (sample note: 16 voices,
+  key tracking 1). Both then open the sampler's own file dialog, in
+  the folder a sample was last opened from in this program, which
+  previews the file under its cursor; Sample note has the root key
+  looked for where the file does not say it. What is asked of the
+  instrument once it is made (`Preset.Then`: `MakeMono`,
+  `ChooseSample` on CalmSynth's `EmbeddedController`) waits for its
+  instance to connect and for no dialog to be open (`AfterLoads`),
+  fifteen seconds at most, and where the track had an instrument
+  already, for that one to have gone.
+- For a track that is there, the first of the list is "Current
+  sound, keeps this track's instrument as it is", so that a name or
+  an appearance is changed and the patch kept. Another chosen is put
+  on in its place (`Mixer.SetInstrument`), and is one step of undo
+  with the rest.
+- The appearance is what the part is written as (`Appearances`, in
+  place of General MIDI's 128, which is a list of sounds): its name
+  and abbreviation for print, its clef, a second staff where it is
+  written on two (a piano, a harp: a new track is then two tracks of
+  one part; a track that is there keeps its staves), and its
+  transposition. It follows the instrument until one is chosen. The
+  file keeps it as the part's `instrument-sound`, in MusicXML's names
+  where it has them, with the nearest General MIDI program beside it;
+  a file that says only a program is named by that.
+- The name follows the instrument, or the appearance once one is
+  chosen, numbered where another track has it, until it is typed
+  over. A track's own name from another time is left alone: only a
+  name the program gave (a preset's, an appearance's, "Track 2") is
+  changed for it.
+
+A transposing instrument's track holds its notes as they are written
+(`Track.Chromatic`, `Track.Diatonic`: how far from written it sounds,
+in semitones and in letter names, -2 and -1 for a clarinet in B
+flat). So: playing and the note heard as it is typed add
+`Chromatic`; a key played on the MIDI keyboard, which is what
+sounds, is written that much the other way (`Recorder.Write`,
+`TimelineView.EnterKey`); the key a track is written in is the
+piece's moved round by `Track.KeyShift` fifths (`Score.KeyFor`: two
+sharps for the clarinet where the piece is in C, the key's other
+name past seven), which is the key letters are typed in, notes are
+named by, and the part's `key` in the file, beside its `transpose`;
+and a file's key is brought back to the piece's by its first part's
+transposition. Giving a part another transposition writes its notes
+again so that they sound as they did (`Appearances.Apply`,
+`Pitch.Transposed`), in every section too. There is no concert-pitch
+view. An
 instrument nobody has changed is not written down: `StripSetting.
 Instrument` is null, the file keeps nothing of it, and a plain
 MusicXML file loses nothing by it. It is written down the first time

@@ -165,7 +165,8 @@ public sealed class MusicXmlTests
         Assert.Contains("<dynamics><mf /></dynamics>", written.Replace("\r", "").Replace("\n", "").Replace("  ", ""));
         Assert.Contains("<root-step>F</root-step>", written);
         Assert.Contains("light-heavy", written);
-        Assert.Contains("<transpose>", written);
+        // A transposition is modelled, and one of nothing is not written.
+        Assert.DoesNotContain("<transpose>", written);
         Assert.Contains("implicit=\"yes\"", written);
         // And it reads back as it was.
         Assert.Equal(Shape(score), Shape(MusicXml.Read(written)));

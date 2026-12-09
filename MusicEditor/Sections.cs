@@ -135,8 +135,12 @@ public sealed partial class Score
             score.Tracks = authority.Tracks.Select(model =>
             {
                 var track = had.TryGetValue(model.Id, out var kept) ? kept : new Track { Id = model.Id };
-                (track.Name, track.PartName, track.Part, track.Staff, track.Voice, track.Clef, track.Program) =
-                    (model.Name, model.PartName, model.Part, model.Staff, model.Voice, model.Clef, model.Program);
+                (track.Name, track.Staff, track.Voice, track.Clef) = (model.Name, model.Staff, model.Voice, model.Clef);
+                // A part given another transposition in one of them is written again in each.
+                if ((track.Diatonic, track.Chromatic) != (model.Diatonic, model.Chromatic))
+                    foreach (var note in track.Measures.SelectMany(m => m).SelectMany(e => e.Notes))
+                        note.Pitch = note.Pitch.Transposed(track.Diatonic - model.Diatonic, track.Chromatic - model.Chromatic);
+                track.Share(model);
                 return track;
             }).ToList();
             score.EnsureBars(Math.Max(1, score.Bars.Count));
@@ -481,6 +485,7 @@ public static class SectionFiles
                     {
                         Id = next++, Name = track.Name, PartName = track.PartName, Part = track.Part, Staff = track.Staff,
                         Voice = track.Voice, Clef = track.Clef, Program = track.Program,
+                        Instrument = track.Instrument, Chromatic = track.Chromatic, Diatonic = track.Diatonic,
                     };
                     var after = piece.Tracks.FindLastIndex(t => t.Part == track.Part);
                     piece.Tracks.Insert(after < 0 ? piece.Tracks.Count : after + 1, same);

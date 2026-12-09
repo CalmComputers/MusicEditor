@@ -246,7 +246,7 @@ public sealed class Playback
                             : (marks & Marks.Accent) != 0 ? 104 / 127f : Velocity;
                         performance.Notes.Add(new PlayedNote(track.Part,
                             struck, sounding,
-                            Math.Clamp(note.Pitch.Midi, 0, 127), velocity));
+                            Math.Clamp(note.Pitch.Midi + track.Chromatic, 0, 127), velocity));
                     }
                 }
             }
@@ -482,14 +482,16 @@ public sealed class Playback
 
     /// <summary>Sounds pitches briefly, now, on a strip: what a note
     /// sounds like as it is typed or landed on.</summary>
-    public void Audition(IEnumerable<Pitch> pitches, int strip, double milliseconds = 350)
+    /// <param name="chromatic">How many semitones higher the track
+    /// sounds than it is written.</param>
+    public void Audition(IEnumerable<Pitch> pitches, int strip, double milliseconds = 350, int chromatic = 0)
     {
         if (Playing)
             return;
         ReleaseAuditions();
         foreach (var pitch in pitches)
         {
-            var midi = Math.Clamp(pitch.Midi, 0, 127);
+            var midi = Math.Clamp(pitch.Midi + chromatic, 0, 127);
             var id = 0x1000_0000 | (_auditioned++ & 0xFFFF);
             _engine.NoteOn(strip, id, midi, Velocity);
             _auditionOffs.Add((_now() + milliseconds, strip, id, midi));

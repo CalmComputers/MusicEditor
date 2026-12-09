@@ -55,13 +55,22 @@ public static class MusicXml
         {
             var first = parts[p].First();
             var id = $"P{p + 1}";
-            list.Add(new XElement("score-part", new XAttribute("id", id),
-                new XElement("part-name", first.PartName.Length > 0 ? first.PartName : first.Name),
-                new XElement("score-instrument", new XAttribute("id", id + "-I1"),
-                    new XElement("instrument-name", Instruments.Names[Math.Clamp(first.Program, 0, 127)])),
+            var appearance = Appearances.Find(first.Instrument);
+            var scorePart = new XElement("score-part", new XAttribute("id", id),
+                new XElement("part-name", first.PartName.Length > 0 ? first.PartName : first.Name));
+            if (appearance is not null)
+                scorePart.Add(new XElement("part-abbreviation", appearance.Short));
+            var instrument = new XElement("score-instrument", new XAttribute("id", id + "-I1"),
+                new XElement("instrument-name", Appearances.NameOf(first)));
+            // What it appears as, where the format has a place for a name of its kind.
+            if (appearance is not null)
+                instrument.Add(new XElement("instrument-sound", appearance.Id));
+            scorePart.Add(instrument);
+            list.Add(scorePart);
+            scorePart.Add(
                 new XElement("midi-instrument", new XAttribute("id", id + "-I1"),
                     new XElement("midi-channel", Playback.ChannelFor(p) + 1),
-                    new XElement("midi-program", first.Program + 1))));
+                    new XElement("midi-program", first.Program + 1)));
         }
 
         for (var p = 0; p < parts.Count; p++)
@@ -85,7 +94,8 @@ public static class MusicXml
                         attributes.Add(new XElement("divisions", divisions));
                     if (b == 0 || bar.Key is not null)
                     {
-                        var key = score.KeyAt(b);
+                        // The key the part is written in: a transposing instrument's own.
+                        var key = score.KeyFor(tracks[0], b);
                         var keyXml = new XElement("key", new XElement("fifths", key.Fifths));
                         // A key set as the pair it is has no mode to state.
                         if (!key.Paired)
@@ -108,6 +118,7 @@ public static class MusicXml
                             var clef = tracks.FirstOrDefault(t => t.Staff == staff)?.Clef ?? Clef.Treble;
                             var (sign, line) = clef switch
                             {
+                                Clef.Percussion => ("percussion", 2),
                                 Clef.Bass => ("F", 4),
                                 Clef.Alto => ("C", 3),
                                 Clef.Tenor => ("C", 4),
@@ -118,6 +129,11 @@ public static class MusicXml
                                 element.Add(new XAttribute("number", staff));
                             attributes.Add(element);
                         }
+                        // The notes are as they are written; this is how far from that they sound.
+                        if ((tracks[0].Diatonic, tracks[0].Chromatic) != (0, 0))
+                            attributes.Add(new XElement("transpose",
+                                new XElement("diatonic", tracks[0].Diatonic),
+                                new XElement("chromatic", tracks[0].Chromatic)));
                     }
                     measure.Add(attributes);
                 }
@@ -616,6 +632,13 @@ public static class MusicXml
             if (partName.Length == 0)
                 partName = $"Part {partIndex + 1}";
             var program = Math.Clamp((ParseInt(info?.Descendants("midi-program").FirstOrDefault()?.Value) ?? 1) - 1, 0, 127);
+            var instrument = info?.Descendants("instrument-sound").FirstOrDefault()?.Value.Trim() ?? "";
+            // How far from written the part sounds: said with its first attributes.
+            var transpose = part.Elements("measure").FirstOrDefault()?.Elements("attributes").Elements("transpose").FirstOrDefault();
+            var octaves = ParseInt(transpose?.Element("octave-change")?.Value) ?? 0;
+            var diatonic = (ParseInt(transpose?.Element("diatonic")?.Value) ?? 0) + 7 * octaves;
+            var chromatic = (ParseInt(transpose?.Element("chromatic")?.Value) ?? 0) + 12 * octaves;
+            var keyShift = 12 * diatonic - 7 * chromatic;
 
             var lanes = new SortedDictionary<(int Staff, int Voice), Track>();
             var clefs = new Dictionary<int, Clef>();
@@ -627,7 +650,11 @@ public static class MusicXml
             {
                 if (!lanes.TryGetValue((staff, voice), out var track))
                 {
-                    track = new Track { PartName = partName, Part = partIndex, Staff = staff, Voice = voice, Program = program };
+                    track = new Track
+                    {
+                        PartName = partName, Part = partIndex, Staff = staff, Voice = voice, Program = program,
+                        Instrument = instrument, Diatonic = diatonic, Chromatic = chromatic,
+                    };
                     lanes[(staff, voice)] = track;
                 }
                 while (track.Measures.Count < score.Bars.Count)
@@ -664,6 +691,13 @@ public static class MusicXml
                                 if (partIndex == 0 && child.Element("key") is { } key
                                     && ParseInt(key.Element("fifths")?.Value) is { } fifths)
                                 {
+                                    // The piece's key is the one that sounds: a first part that
+                                    // transposes is written in another.
+                                    fifths -= keyShift;
+                                    while (fifths > 7)
+                                        fifths -= 12;
+                                    while (fifths < -7)
+                                        fifths += 12;
                                     var sig = new KeySig(Math.Clamp(fifths, -7, 7), key.Element("mode")?.Value == "minor",
                                         Paired: key.Element("mode") is null);
                                     if (barIndex == 0 || score.KeyAt(barIndex) != sig)
@@ -685,6 +719,7 @@ public static class MusicXml
                                     var line = ParseInt(clef.Element("line")?.Value);
                                     clefs[staff] = clef.Element("sign")?.Value switch
                                     {
+                                        "percussion" => Clef.Percussion,
                                         "F" => Clef.Bass,
                                         "C" => line == 4 ? Clef.Tenor : Clef.Alto,
                                         _ => Clef.Treble,
@@ -692,7 +727,7 @@ public static class MusicXml
                                 }
                                 // What is in it that is not modelled rides along.
                                 var rest = new XElement("attributes", child.Elements().Where(e =>
-                                    e.Name.LocalName is not ("divisions" or "key" or "time" or "clef" or "staves")));
+                                    e.Name.LocalName is not ("divisions" or "key" or "time" or "clef" or "staves" or "transpose")));
                                 if (rest.HasElements)
                                     Keep(rest);
                                 break;
@@ -843,7 +878,11 @@ public static class MusicXml
                 score.Tracks.Add(track);
             }
             if (lanes.Count == 0)
-                score.Tracks.Add(new Track { Name = partName, PartName = partName, Part = partIndex, Program = program });
+                score.Tracks.Add(new Track
+                {
+                    Name = partName, PartName = partName, Part = partIndex, Program = program,
+                    Instrument = instrument, Diatonic = diatonic, Chromatic = chromatic,
+                });
             partIndex++;
         }
 

@@ -53,6 +53,8 @@
        assembly so that it ships inside what is signed. -->
   <ItemGroup>
     <EmbeddedResource Include="saw.calmsynth" LogicalName="saw.calmsynth" />
+    <EmbeddedResource Include="drum.calmsynth" LogicalName="drum.calmsynth" />
+    <EmbeddedResource Include="sample.calmsynth" LogicalName="sample.calmsynth" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -244,6 +244,7 @@ public static class Words
         Clef.Bass => "bass clef",
         Clef.Alto => "alto clef",
         Clef.Tenor => "tenor clef",
+        Clef.Percussion => "percussion clef",
         _ => "treble clef",
     };
 

@@ -472,7 +472,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         // The place after the last bar is said as a place like any other:
         // the bar it would be, were it written.
         var where = Words.Position(pos.Bar, pos.Offset, time);
-        return $"{where}. {Words.Key(Score.KeyAt(pos.Bar))}, {Words.Time(time)}, {Words.Tempo(Score.TempoAt(pos.Bar))}";
+        return $"{where}. {Words.Key(Score.KeyFor(Track, pos.Bar))}, {Words.Time(time)}, {Words.Tempo(Score.TempoAt(pos.Bar))}";
     }
 
     // -- Commands --
@@ -1276,7 +1276,7 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// the current duration as a letter does, and with Shift held joins
     /// the chord. The key says its own octave, and is named as the key
     /// signature names it. It is not sounded here: the keyboard has.</summary>
-    public void EnterKey(int midi) => TypeNote(0, _shiftDown, Math.Clamp(midi, 0, 127));
+    public void EnterKey(int midi) => TypeNote(0, _shiftDown, Math.Clamp(midi - Track.Chromatic, 0, 127));
 
     private void TypeNote(int step, bool shifted, int? midi = null)
     {
@@ -1293,7 +1293,7 @@ public sealed class TimelineView : Widget, ICommandOwner
                 _pending = false;
             }
         }
-        var fifths = Score.KeyAt(pos.Bar).Fifths;
+        var fifths = Score.KeyFor(Track, pos.Bar).Fifths;
         var pitch = midi is { } key ? Spelling.FromKey(key, fifths) : Spelling.FromLetter(step, fifths, Reference());
         if (midi is null && Score.Lookup(Track, pos) is At.On { Element: { IsRest: false } chord })
             pitch = FreeOctave(pitch, chord);
@@ -1594,7 +1594,7 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     private void Semitone(int direction)
     {
-        var fifths = Score.KeyAt(_session.Pos.Bar).Fifths;
+        var fifths = Score.KeyFor(Track, _session.Pos.Bar).Fifths;
         ChangePitch(p => Spelling.Semitone(p, direction, fifths), "semitone");
     }
 
@@ -1608,7 +1608,7 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     private void Ring(int direction)
     {
-        var fifths = Score.KeyAt(_session.Pos.Bar).Fifths;
+        var fifths = Score.KeyFor(Track, _session.Pos.Bar).Fifths;
         switch (_ring)
         {
             case 0:

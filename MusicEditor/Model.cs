@@ -14,6 +14,24 @@ public readonly record struct Pitch(int Step, int Alter, int Octave)
     /// <summary>The staff position: letters counted from C0, so one more
     /// is one line or space higher.</summary>
     public int Diatonic => Octave * 7 + Step;
+
+    /// <summary>The pitch an interval away: so many letter names and so
+    /// many semitones, up or down, as a transposing instrument's part is
+    /// from how it sounds. A major second up is 1 and 2: D from C, and
+    /// G sharp from F sharp. Where that would take more than a double
+    /// sharp or flat, the nearest name that needs none.</summary>
+    public Pitch Transposed(int diatonic, int chromatic)
+    {
+        var place = Diatonic + diatonic;
+        var (step, octave) = (((place % 7) + 7) % 7, (int)Math.Floor(place / 7.0));
+        var alter = Midi + chromatic - ((octave + 1) * 12 + Semitones[step]);
+        if (alter is >= -2 and <= 2)
+            return new Pitch(step, alter, octave);
+        var midi = Midi + chromatic;
+        var pc = ((midi % 12) + 12) % 12;
+        var plain = Array.IndexOf(Semitones, pc);
+        return plain >= 0 ? new Pitch(plain, 0, midi / 12 - 1) : new Pitch(Array.IndexOf(Semitones, pc - 1), 1, midi / 12 - 1);
+    }
 }
 
 /// <summary>One note of a chord. <see cref="Tied"/> ties it to the note of
@@ -169,6 +187,9 @@ public enum Clef
     Bass,
     Alto,
     Tenor,
+
+    /// <summary>For what has no pitch: drums.</summary>
+    Percussion,
 }
 
 /// <summary>One lane: one voice of one staff of one instrument. Tracks
@@ -190,8 +211,30 @@ public sealed class Track
     public int Voice = 1;
     public Clef Clef = Clef.Treble;
 
-    /// <summary>The General MIDI instrument, 0 to 127.</summary>
+    /// <summary>The General MIDI instrument, 0 to 127: what the file
+    /// says for a program that has no CalmSynth.</summary>
     public int Program;
+
+    /// <summary>What the part appears as, an <see cref="Appearance"/>'s
+    /// id; nothing for a file that does not say.</summary>
+    public string Instrument = "";
+
+    /// <summary>How many semitones higher the part sounds than it is
+    /// written, and the same in letter names: a transposing instrument's
+    /// (<see cref="Appearance"/>). The notes of the track are as they
+    /// are written.</summary>
+    public int Chromatic, Diatonic;
+
+    /// <summary>How many fifths further round the key a part so
+    /// transposed is written in than the piece sounds in: two for a
+    /// clarinet in B flat, which reads D major where the piece is in C.</summary>
+    public int KeyShift => 12 * Diatonic - 7 * Chromatic;
+
+    /// <summary>Makes this a track of the same part as another: its
+    /// names, staff apart, and what it appears as.</summary>
+    public void Share(Track other) =>
+        (PartName, Part, Program, Instrument, Chromatic, Diatonic) =
+            (other.PartName, other.Part, other.Program, other.Instrument, other.Chromatic, other.Diatonic);
 
     public List<List<Element>> Measures = new();
 
@@ -205,6 +248,9 @@ public sealed class Track
         Voice = Voice,
         Clef = Clef,
         Program = Program,
+        Instrument = Instrument,
+        Chromatic = Chromatic,
+        Diatonic = Diatonic,
         Measures = Measures.Select(m => m.Select(e => e.Clone()).ToList()).ToList(),
     };
 }
@@ -251,7 +297,7 @@ public sealed partial class Score
     {
         var score = new Score();
         score.Bars.Add(new Bar { Time = new TimeSig(4, 4), Key = new KeySig(0, false, Paired: true), Tempo = 120 });
-        score.Tracks.Add(new Track { Name = "Track 1", PartName = "Track 1", Measures = { new List<Element>() } });
+        score.Tracks.Add(new Track { Name = "Track 1", PartName = "Track 1", Instrument = "keyboard", Measures = { new List<Element>() } });
         return score;
     }
 
@@ -284,6 +330,22 @@ public sealed partial class Score
             if (Bars[i].Key is { } key)
                 return key;
         return new KeySig(0, false, Paired: true);
+    }
+
+    /// <summary>The key a track is written in at a bar: the piece's,
+    /// or for a transposing instrument the key that sounds as it. Past
+    /// seven sharps or flats it is the same key by its other name.</summary>
+    public KeySig KeyFor(Track track, int bar)
+    {
+        var key = KeyAt(bar);
+        if (track.KeyShift == 0)
+            return key;
+        var fifths = key.Fifths + track.KeyShift;
+        while (fifths > 7)
+            fifths -= 12;
+        while (fifths < -7)
+            fifths += 12;
+        return key with { Fifths = fifths };
     }
 
     public double TempoAt(int bar)

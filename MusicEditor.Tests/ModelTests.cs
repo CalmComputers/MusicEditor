@@ -332,4 +332,45 @@ public sealed class ModelTests
         Assert.Equal((1, 2), score.RepeatAt(1));
         Assert.Equal(4, score.Bars.Count);
     }
+
+    /// <summary>A transposing instrument's part is an interval from how
+    /// it sounds, in letter names and semitones both, and is written in
+    /// the key that sounds as the piece's (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void APartIsTransposedByAnIntervalAndItsKeyWithIt()
+    {
+        // A major second up: D from C, G sharp from F sharp, C from B flat.
+        Assert.Equal(new Pitch(1, 0, 4), new Pitch(0, 0, 4).Transposed(1, 2));
+        Assert.Equal(new Pitch(4, 1, 4), new Pitch(3, 1, 4).Transposed(1, 2));
+        Assert.Equal(new Pitch(0, 0, 5), new Pitch(6, -1, 4).Transposed(1, 2));
+        // A major sixth down, over the octave; and back.
+        Assert.Equal(new Pitch(2, -1, 3), new Pitch(0, 0, 4).Transposed(-5, -9));
+        Assert.Equal(new Pitch(0, 0, 4), new Pitch(2, -1, 3).Transposed(5, 9));
+        // What would be a triple sharp takes a plain name.
+        Assert.Equal(new Pitch(6, 0, 4).Midi + 2, new Pitch(6, 2, 4).Transposed(1, 2).Midi - 2);
+        Assert.InRange(new Pitch(6, 2, 4).Transposed(0, 1).Alter, -2, 2);
+
+        var score = Score.New();
+        score.Bars[0].Key = new KeySig(-1, false);
+        var track = score.Tracks[0];
+        score.Place(track, new Pos(0, Fraction.Zero), new Fraction(1, 4), new[] { new Pitch(3, 0, 4), new Pitch(6, -1, 4) });
+        // F major for flute is G major for a clarinet in B flat, D major for an alto, C major for a horn in F.
+        foreach (var (id, fifths) in new[] { ("wind.reed.clarinet.bflat", 1), ("wind.reed.saxophone.alto", 2), ("brass.french-horn", 0), ("pluck.guitar", -1) })
+        {
+            Appearances.Apply(score, 0, Appearances.Find(id)!);
+            Assert.Equal(fifths, score.KeyFor(track, 0).Fifths);
+            // Written where it must be to sound the F and B flat it did.
+            Assert.Equal(new[] { 65, 70 }, track.Measures[0].Single(e => !e.IsRest).Notes.Select(n => n.Pitch.Midi + track.Chromatic));
+        }
+        // A guitar reads an octave above where it sounds, in the same key and by the same names.
+        Assert.Equal(new[] { new Pitch(3, 0, 5), new Pitch(6, -1, 5) }, track.Measures[0].Single(e => !e.IsRest).Notes.Select(n => n.Pitch));
+        // Past seven sharps the key takes its other name: F sharp major for a clarinet in B flat is A flat.
+        score.Bars[0].Key = new KeySig(6, false);
+        Appearances.Apply(score, 0, Appearances.Find("wind.reed.clarinet.bflat")!);
+        Assert.Equal(-4, score.KeyFor(track, 0).Fifths);
+        // Every appearance is found by its own name, and each transposition is one interval.
+        Assert.Equal(Appearances.All.Count, Appearances.All.Select(a => a.Id).Distinct().Count());
+        Assert.Equal(Appearances.All.Count, Appearances.All.Select(a => a.Name).Distinct().Count());
+        Assert.All(Appearances.All, a => Assert.InRange(12 * a.Diatonic - 7 * a.Chromatic, -7, 7));
+    }
 }

@@ -12,7 +12,7 @@ public sealed class MusicEditorTests
 
     private ShellTestUi Start(string? argument = null)
     {
-        var ui = new ShellTestUi(MusicEditorProgram.Create(_midi.For));
+        var ui = new ShellTestUi(MusicEditorProgram.Create(_midi.For, asks: false));
         ui.Spawn(MusicEditorProgram.ProgramName, argument);
         return ui;
     }
@@ -582,10 +582,10 @@ public sealed class MusicEditorTests
         Keys(ui, "c", "d");
         // A new track is named as it is made; Escape makes none.
         ui.Press("ctrl+t");
-        ui.Expect("edit selected Track 2");
+        Assert.StartsWith("Instrument list Keyboard, ", ui.Spoken().Single());
         ui.Press("escape");
         ui.Spoken();
-        ui.Press("ctrl+t");
+        Keys(ui, "ctrl+t", "tab");
         ui.Type("Bass");
         ui.Spoken();
         ui.Press("enter");

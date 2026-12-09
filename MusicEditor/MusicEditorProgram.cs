@@ -33,8 +33,10 @@ public static class MusicEditorProgram
     /// browse; without it there is no Open or Save As.</param>
     /// <param name="render">Turns a MusicXML file into the file named,
     /// returning null or why it could not; MuseScore when null.</param>
+    /// <param name="asks">Whether a new project asks what its first
+    /// track is; a test that is about something else says no.</param>
     public static ProgramDefinition Create(Func<SruiApp, IEngine>? engine = null, FileIndexService? index = null,
-        Func<string, string, string, string?>? render = null) => new()
+        Func<string, string, string, string?>? render = null, bool asks = true) => new()
     {
         Name = ProgramName,
         Tagline = "Write music in notation by ear",
@@ -44,7 +46,7 @@ public static class MusicEditorProgram
             new Capability.OpensFiles(Extension, PlainExtension),
             new Capability.DeclaresSettings(DeclareSettings),
         },
-        Build = context => _ = new Instance(context, engine ?? StartEngine, index, render ?? MuseScore.Render),
+        Build = context => _ = new Instance(context, engine ?? StartEngine, index, render ?? MuseScore.Render, asks),
     };
 
     /// <summary>CalmDAW, or silence with the reason kept to be said.</summary>
@@ -168,9 +170,12 @@ public static class MusicEditorProgram
         private Task<string?>? _rendering;
         private string _renderingName = "";
 
+        private readonly bool _asks;
+
         public Instance(ProgramContext context, Func<SruiApp, IEngine> engine, FileIndexService? index,
-            Func<string, string, string, string?> render)
+            Func<string, string, string, string?> render, bool asks = true)
         {
+            _asks = asks;
             _context = context;
             _app = context.App;
             _engine = engine(_app);
@@ -283,6 +288,8 @@ public static class MusicEditorProgram
             BuildCommands();
             if (context.Argument is { Length: > 0 } path)
                 Load(path);
+            else if (_asks)
+                _app.Post(() => AskInstrument(InstrumentFor.NewProject));
             UpdateTaskName();
         }
 
@@ -555,6 +562,7 @@ public static class MusicEditorProgram
                 || (_mixer.StripOfPart(_session.Track.Part) ?? -1) != _liveStrip)
                 Sync();
             _playback.Follow(_session.Score, _session.Pos);
+            AfterLoads();
             PlaceTrees();
             _envelope?.Refresh();
             var wasPlaying = _playback.Playing;
@@ -837,7 +845,7 @@ public static class MusicEditorProgram
             // The lanes are where the cursor is before the note sounds.
             _playback.Follow(_session.Score, _session.Pos);
             if (_mixer.StripOfPart(_session.Track.Part) is { } strip)
-                _playback.Audition(pitches, strip);
+                _playback.Audition(pitches, strip, chromatic: _session.Track.Chromatic);
         }
 
         private void TogglePlay(bool fromStart)
@@ -1177,6 +1185,9 @@ public static class MusicEditorProgram
                 SyncTracks();
                 _timeline.Reset();
                 UpdateTaskName();
+                // What its first track is, is asked as a new track's is; Escape leaves the keyboard.
+                if (_asks)
+                    _app.Post(() => AskInstrument(InstrumentFor.NewProject));
             }
             if (Dirty)
                 _app.Confirm($"Discard unsaved changes to {DocumentName}?", Make);
@@ -1561,19 +1572,7 @@ public static class MusicEditorProgram
             var score = _session.Score;
             // Its name is asked for as it is made, with the next number's
             // there to take; Escape makes no track.
-            Ask($"Track {score.Tracks.Select(t => t.Part).Distinct().Count() + 1}", name =>
-            {
-                if (name.Length == 0)
-                    return "Type a name";
-                var now = _session.Score;
-                Change("new track", name, () => AddTrack(new Track
-                {
-                    Name = name,
-                    PartName = name,
-                    Part = now.Tracks.Max(t => t.Part) + 1,
-                }, now.Tracks.Count));
-                return null;
-            });
+            AskInstrument(InstrumentFor.NewTrack);
         }
 
         private void NewVoice()
@@ -2071,7 +2070,7 @@ public static class MusicEditorProgram
             if (setting.Solo)
                 said.Add("soloed");
             if (strip.IsPart)
-                said.Add(Instruments.Names[Math.Clamp(_session.Score.Tracks.First(t => t.Part == strip.Id).Program, 0, 127)]);
+                said.Add(Appearances.NameOf(_session.Score.Tracks.First(t => t.Part == strip.Id)));
             if (setting.Effect is not null)
                 said.Add(setting.Bypass ? "effect bypassed" : "effect");
             if (!strip.IsMaster && setting.Output != -1)
@@ -2104,23 +2103,220 @@ public static class MusicEditorProgram
         /// and in print. Every one of them plays the same patch for now,
         /// a CalmSynth with a filtered saw, which is the track's own to
         /// change in its tree.</summary>
-        private void AskInstrument()
+        // -- Instruments --
+
+        /// <summary>What a track can be made as: a sound to start from,
+        /// what it appears as unless another is chosen, and what is
+        /// asked of its CalmSynth once that has connected (Rory, 10
+        /// December 2026). Each is listed by its name, a comma, and what
+        /// it does.</summary>
+        private sealed record Preset(string Name, string Description, string Appearance, Func<byte[]?> State,
+            Func<EmbeddedController, string, bool>? Then = null);
+
+        private static readonly Preset[] Presets =
         {
-            var track = _session.Track;
+            // No state of its own: the instrument every track has started with.
+            new("Keyboard", "starts with a basic but tasteful polyphonic velocity-sensitive synthesizer sound, "
+                + "useful for composing but not a good start for raw sound design", "keyboard", () => null),
+            new("Synth", "loads your own CalmSynth initialize preset and makes no further changes", "synth",
+                () => Mixer.OwnStart),
+            new("Monosynth", "loads your own CalmSynth initialize preset and sets polyphony to mono with glide", "synth",
+                () => Mixer.OwnStart, (controller, tag) => controller.MakeMono(tag)),
+            new("Drum", "creates a monophonic, velocity-sensitive sampler and takes you to its preview-automatic browse "
+                + "dialog. Key tracking will be disabled, so every note plays the sample at its original pitch",
+                "drum.group.set", () => Mixer.StateOf("drum.calmsynth"),
+                (controller, tag) => controller.ChooseSample(tag, findRoot: false)),
+            new("Sample note", "creates a polyphonic, velocity-sensitive sampler and takes you to its preview-automatic "
+                + "browse dialog. Key tracking will be enabled and we will attempt to detect the root key automatically",
+                "keyboard", () => Mixer.StateOf("sample.calmsynth"),
+                (controller, tag) => controller.ChooseSample(tag, findRoot: true)),
+        };
+
+        private const string KeepSound = "Current sound, keeps this track's instrument as it is";
+
+        /// <summary>What is still to be asked of an instrument's
+        /// CalmSynth, which connects a moment after it is made: by its
+        /// tag, since when, and whether the tag has been seen with no
+        /// instance, so that what answers is not the instrument that
+        /// was there before.</summary>
+        private readonly List<(string Tag, Func<EmbeddedController, string, bool> Then, double Since, bool Gone)> _afterLoad = new();
+
+        /// <summary>Asks each instrument made what its preset asks of it,
+        /// once it has connected and no dialog is in the way; one that
+        /// has not answered in fifteen seconds is not coming.</summary>
+        private void AfterLoads()
+        {
+            if (_afterLoad.Count == 0)
+                return;
+            if (_controller is null)
+            {
+                _afterLoad.Clear();
+                return;
+            }
+            var now = _app.PreciseNow.TotalMilliseconds;
+            for (var i = _afterLoad.Count - 1; i >= 0; i--)
+            {
+                var (tag, then, since, gone) = _afterLoad[i];
+                var late = now - since > 15_000;
+                if (!_controller.Has(tag))
+                    _afterLoad[i] = (tag, then, since, true);
+                else if ((gone || now - since > 1500) && !_app.HasOpenDialog && then(_controller, tag))
+                    late = true;
+                if (late)
+                    _afterLoad.RemoveAt(i);
+            }
+        }
+
+        private enum InstrumentFor { NewTrack, NewProject, Track }
+
+        /// <summary>The instrument dialog (Rory, 10 December 2026): what a
+        /// new track is made as, or a new project's first track, or with
+        /// Control+I what the current track becomes. Its tab stops are
+        /// the instrument, the name, and the appearance. For a track
+        /// that is there already the first instrument is the one it
+        /// has, so that a name or an appearance is changed without the
+        /// sound being lost. The appearance follows the instrument until
+        /// one is chosen, and the name follows both until it is typed
+        /// over; a track's own name, typed some other time, is left.</summary>
+        private void AskInstrument(InstrumentFor what)
+        {
+            if (what == InstrumentFor.Track && Target() is { IsPart: false })
+            {
+                _app.Announce("Only a track has an instrument");
+                return;
+            }
+            var score = _session.Score;
+            var existing = what == InstrumentFor.NewTrack ? null : _session.Track;
+            var keeps = what == InstrumentFor.Track;
+            var others = score.Tracks.Where(t => existing is null || t.Part != existing.Part)
+                .Select(t => t.PartName.Length > 0 ? t.PartName : t.Name).ToHashSet();
+            string Numbered(string name)
+            {
+                if (!others.Contains(name))
+                    return name;
+                var number = 2;
+                while (others.Contains($"{name} {number}"))
+                    number++;
+                return $"{name} {number}";
+            }
+            var was = existing is null ? "" : existing.PartName.Length > 0 ? existing.PartName : existing.Name;
+            // A name the program gave is one it may change: a preset's, an
+            // appearance's, or Track and a number, numbered or not.
+            bool Given(string name)
+            {
+                var bare = name.TrimEnd("0123456789".ToCharArray()).TrimEnd();
+                return bare == "Track" || Presets.Any(p => p.Name == bare || p.Name == name)
+                    || Appearances.All.Any(a => a.Name == bare || a.Name == name);
+            }
+
             var dialog = _app.OpenDialog();
-            var list = new FilterListBox(dialog, "Instrument", Instruments.Names);
+            var list = new ListBox(dialog, "Instrument",
+                (keeps ? new[] { KeepSound } : Array.Empty<string>()).Concat(Presets.Select(p => $"{p.Name}, {p.Description}")).ToList());
+            var box = new EditBox(dialog, "Name");
+            var appearances = new ListBox(dialog, "Appearance", Appearances.All.Select(a => a.Name).ToList());
             var ok = new Button(dialog, "OK");
+            var cancel = new Button(dialog, "Cancel");
+
+            Preset? Chosen() => list.SelectedIndex - (keeps ? 1 : 0) is var index and >= 0 ? Presets[index] : null;
+            int Usual() =>
+                Chosen() is { } preset ? Math.Max(0, Appearances.All.ToList().FindIndex(a => a.Id == preset.Appearance))
+                    : Math.Max(0, Appearances.All.ToList().FindIndex(a => a.Id == existing?.Instrument));
+            var picked = false;
+            var syncing = true;
+            appearances.SelectedIndex = Usual();
+            syncing = false;
+            string Auto() => picked ? Numbered(Appearances.All[Math.Max(0, appearances.SelectedIndex)].Name)
+                : Chosen() is { } preset ? Numbered(preset.Name) : was;
+            var named = what == InstrumentFor.NewTrack || Given(was);
+            var auto = what == InstrumentFor.Track ? was : Auto();
+            box.Text = auto;
+            void Rename()
+            {
+                if (!named || box.Text.Trim() != auto)
+                    return;
+                box.Text = auto = Auto();
+            }
+            list.Changed += () =>
+            {
+                if (!picked)
+                {
+                    syncing = true;
+                    appearances.SelectedIndex = Usual();
+                    syncing = false;
+                }
+                Rename();
+            };
+            appearances.Changed += () =>
+            {
+                if (syncing)
+                    return;
+                picked = true;
+                Rename();
+            };
             ok.Activated += () =>
             {
-                if (list.SelectedItem?.Value is { } name && Array.IndexOf(Instruments.Names, name) is var program and >= 0)
-                    FromDialog(() => Change("instrument", name, () =>
-                    {
-                        foreach (var other in _session.Score.Tracks.Where(t => t.Part == track.Part))
-                            other.Program = program;
-                    }));
+                var name = box.Text.Trim();
+                if (name.Length == 0)
+                {
+                    _app.Announce("Type a name");
+                    return;
+                }
+                var preset = Chosen();
+                var appearance = Appearances.All[Math.Max(0, appearances.SelectedIndex)];
                 dialog.Close();
+                FromDialog(() => Change(what == InstrumentFor.NewTrack ? "new track" : "instrument", name, () =>
+                {
+                    var now = _session.Score;
+                    int part;
+                    if (existing is null)
+                    {
+                        part = now.Tracks.Max(t => t.Part) + 1;
+                        var two = appearance.Second is not null;
+                        var first = AddTrack(new Track { Name = two ? $"{name}, staff 1" : name, PartName = name, Part = part },
+                            now.Tracks.Count);
+                        if (two)
+                            AddTrack(new Track { Name = $"{name}, staff 2", PartName = name, Part = part, Staff = 2 }, now.Tracks.Count);
+                        _session.TrackIndex = now.Tracks.IndexOf(first);
+                    }
+                    else
+                    {
+                        part = existing.Part;
+                        var tracks = now.Tracks.Where(t => t.Part == part).ToList();
+                        // A track of the part is named for it and for its staff or voice.
+                        foreach (var track in tracks)
+                        {
+                            track.Name = track.Name == was ? name
+                                : track.Name.StartsWith(was + ",", StringComparison.Ordinal) ? name + track.Name[was.Length..] : track.Name;
+                            track.PartName = name;
+                        }
+                        // A new project's first track is of two staves where its appearance is.
+                        if (what == InstrumentFor.NewProject && appearance.Second is not null && tracks.Count == 1)
+                        {
+                            tracks[0].Name = $"{name}, staff 1";
+                            var at = _session.TrackIndex;
+                            AddTrack(new Track { Name = $"{name}, staff 2", PartName = name, Part = part, Staff = 2 }, now.Tracks.Count);
+                            _session.TrackIndex = at;
+                        }
+                    }
+                    Appearances.Apply(now, part, appearance);
+                    if (preset is null)
+                        return;
+                    _mixer.SetInstrument(StripRef.Part(part), preset.State());
+                    if (preset.Then is { } then)
+                        _afterLoad.Add((Tag(StripRef.Part(part), false), then, _app.PreciseNow.TotalMilliseconds, false));
+                }));
+                // A new project starts as it is made: nothing to save yet.
+                if (what == InstrumentFor.NewProject)
+                {
+                    Sync();
+                    _savedVersion = _session.Version;
+                    _savedMix = _mixer.Version;
+                    UpdateTaskName();
+                }
             };
+            cancel.Activated += dialog.Close;
             _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
             list.Focus();
             dialog.AnnounceOpened();
         }
@@ -2415,7 +2611,7 @@ public static class MusicEditorProgram
                 "Another voice of this track's instrument, on the same staff: for notes of different lengths at once");
             Add("Rename Track", "Tracks", KeyCombo.Plain(Key.F(2)), RenameTrack);
             Add("Delete Track", "Tracks", null, DeleteTrack);
-            Add("Instrument", "Tracks", KeyCombo.WithCtrl(Key.Char('i')), AskInstrument,
+            Add("Instrument", "Tracks", KeyCombo.WithCtrl(Key.Char('i')), () => AskInstrument(InstrumentFor.Track),
                 "Which instrument this track is");
             Add("Effect", "Mixer", KeyCombo.CtrlShift(Key.Char('e')), ToggleEffect,
                 "Puts a CalmSynth effect on this track, bus, or the master, or takes it off");
@@ -2462,7 +2658,7 @@ public static class MusicEditorProgram
                 Add($"Time {beats} {unit}", "Time", null, () => SetTime(new TimeSig(beats, unit)));
             Add("Time Signature", "Time", null, AskTime, "Any time signature, typed");
             Add("Tempo", "Time", null, AskTempo, "Quarter notes a minute, from this bar");
-            foreach (var clef in new[] { Clef.Treble, Clef.Bass, Clef.Alto, Clef.Tenor })
+            foreach (var clef in new[] { Clef.Treble, Clef.Bass, Clef.Alto, Clef.Tenor, Clef.Percussion })
                 Add($"Clef {clef}", "Tracks", null, () => SetClef(clef), "Which clef this track is printed in");
         }
     }
