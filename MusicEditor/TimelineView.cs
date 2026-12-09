@@ -583,12 +583,17 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// either end of the piece.</summary>
     private Pos? StopAway(int direction)
     {
-        // Notes and rests are the stops; empty space is passed over, as
-        // far as the next thing or the double barline. Home, End, the
-        // page keys, and Jump are the ways into empty space.
-        // The one exception is the space after the last thing in the
-        // track: that is where the piece carries on, so it is a stop.
+        // Notes and rests are stops, and so is each stretch of empty space
+        // in a bar that has something in it: a gap between two notes, or
+        // before the first or after the last, is somewhere to put a note,
+        // however short it is. A bar with nothing in it is passed over,
+        // as far as the next thing or the double barline; Home, End, the
+        // page keys, and Jump are the ways into one. The space after the
+        // last thing in the track is a stop even at the start of an empty
+        // bar: that is where the piece carries on.
         var pos = _session.Pos;
+        List<Fraction> StopsIn(int bar) =>
+            Track.Measures[bar].Count == 0 ? new List<Fraction>() : Score.Stops(Track, bar);
         var bars = Score.Bars.Count;
         var end = EndOfTrack();
         var before = pos.Bar < end.Bar || (pos.Bar == end.Bar && pos.Offset < end.Offset);
@@ -597,9 +602,9 @@ public sealed class TimelineView : Widget, ICommandOwner
         {
             for (var bar = pos.Bar; bar < bars; bar++)
             {
-                var next = Track.Measures[bar].FirstOrDefault(e => bar > pos.Bar || e.Offset > pos.Offset);
-                if (next is not null)
-                    return new Pos(bar, next.Offset);
+                var stops = StopsIn(bar).Where(o => bar > pos.Bar || o > pos.Offset).ToList();
+                if (stops.Count > 0)
+                    return new Pos(bar, stops[0]);
             }
             if (before && end.Bar < bars)
                 return end;
@@ -609,9 +614,9 @@ public sealed class TimelineView : Widget, ICommandOwner
             return end;
         for (var bar = Math.Min(pos.Bar, bars - 1); bar >= 0; bar--)
         {
-            var previous = Track.Measures[bar].LastOrDefault(e => bar < pos.Bar || e.Offset < pos.Offset);
-            if (previous is not null)
-                return new Pos(bar, previous.Offset);
+            var stops = StopsIn(bar).Where(o => bar < pos.Bar || o < pos.Offset).ToList();
+            if (stops.Count > 0)
+                return new Pos(bar, stops[^1]);
         }
         return null;
     }

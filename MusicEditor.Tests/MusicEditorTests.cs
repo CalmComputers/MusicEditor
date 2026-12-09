@@ -424,6 +424,52 @@ public sealed class MusicEditorTests
     }
 
     [Fact]
+    public void AGapInABarThatHasNotesIsAStopHoweverShort()
+    {
+        using var ui = Start();
+        // Three quarters and a sixteenth, then the second quarter and the sixteenth's neighbour go.
+        Keys(ui, "c", "d", "e", "6", "f", "g", "ctrl+home", "right");
+        ui.Expect("D 4 quarter");
+        ui.Press("delete");
+        Keys(ui, "ctrl+home");
+        ui.Press("right");
+        ui.Expect("empty, 1 beat");
+        ui.Press("right");
+        ui.Expect("E 4 quarter");
+        ui.Press("right");
+        ui.Expect("F 4 16th");
+        ui.Press("delete");
+        ui.Press("right");
+        ui.Expect("G 4 16th");
+        ui.Press("left");
+        ui.Expect("empty, a quarter of a beat");
+        ui.Press("left");
+        ui.Expect("E 4 quarter");
+        ui.Press("left");
+        ui.Expect("empty, 1 beat");
+        ui.Press("left");
+        ui.Expect("C 4 quarter");
+        // A note typed in the gap goes there.
+        ui.Press("right");
+        Keys(ui, "4");
+        ui.Press("a");
+        ui.Expect("eigh 3");
+    }
+
+    [Fact]
+    public void ABarWithNothingInItIsPassedOver()
+    {
+        using var ui = Start();
+        Keys(ui, "1", "c", "c", "c", "ctrl+home", "right");
+        ui.Press("delete");
+        Keys(ui, "ctrl+home");
+        ui.Press("right");
+        ui.Expect("bar 3, C 4 whole");
+        ui.Press("left");
+        ui.Expect("bar 1, C 4 whole");
+    }
+
+    [Fact]
     public void PageKeysMoveAMeasureAndKeepTheBeat()
     {
         using var ui = Start();
