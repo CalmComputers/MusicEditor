@@ -587,16 +587,18 @@ public sealed class DawTests : IDisposable
         Assert.Equal("", Heard(_engine, strip));
     }
 
+    /// <summary>Alt+I is the Instrument tree's own shortcut: with no
+    /// tree to go to it does nothing.</summary>
     [Fact]
-    public void AltIGoesToTheInstrument()
+    public void AltIWithNoInstrumentTreeDoesNothing()
     {
         using var ui = Start();
-        // Here there is no CalmSynth, so no tree to go to; on a bus there is no instrument.
+        // Here there is no CalmSynth, so no tree; on a bus there is no instrument.
         ui.Press("alt+i");
-        ui.Expect("The instrument is not there yet");
+        ui.ExpectNoSpeech();
         Keys(ui, "ctrl+b", "enter", "tab", "down");
         ui.Press("alt+i");
-        ui.Expect("Only a track has an instrument");
+        ui.ExpectNoSpeech();
     }
 
     [Fact]
@@ -1709,18 +1711,23 @@ public sealed class DawTests : IDisposable
         // On a line that cannot be automated there is nothing after the tree.
         ui.Press("tab");
         ui.Expect("timeline bar 1, empty, 4 beats alt l");
+        // Alt+I is the tree's shortcut from anywhere in the window, and is read with it.
+        ui.Press("alt+i");
+        ui.Expect($"Instrument tree view {line} alt i");
+        ui.Press("alt+l");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         // The mixer has the tree too, after its controls, on the line it was left on.
         ui.Press("alt+p");
         ui.Expect("Volume slider 0 dB");
         Keys(ui, "tab", "tab", "tab", "tab", "tab", "tab", "tab");
-        ui.Expect($"Instrument tree view {line}");
+        ui.Expect($"Instrument tree view {line} alt i");
         ui.Press("tab");
         ui.Expect("Close button");
         // And it is back in the window once the dialog has gone.
         ui.Press("escape");
         ui.Wait(10);
         Keys(ui, "tab", "tab");
-        ui.Expect($"Instrument tree view {line}");
+        ui.Expect($"Instrument tree view {line} alt i");
         // An effect is a second tree after it.
         ui.Press("ctrl+shift+e");
         ui.Expect("Effect on Track 1");
