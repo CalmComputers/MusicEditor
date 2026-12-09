@@ -76,8 +76,8 @@
         "decay halfway": 0.5,
         "gate": 1.0,
         "hold": 0.0,
-        "release": 0.0,
-        "release halfway": 0.949999988079071,
+        "release": 0.029999999329447746,
+        "release halfway": 0.5,
         "sustain": 1.0
       }
     },
@@ -138,19 +138,6 @@
       "rests": {
         "maximum": 1.0,
         "minimum": 0.10000000149011612
-      }
-    },
-    {
-      "kind": "modulation",
-      "name": "mod3",
-      "voicing": "follow",
-      "settings": {
-        "highest": 600.0,
-        "lowest": 0.0
-      },
-      "rests": {
-        "maximum": 600.0,
-        "minimum": 0.0
       }
     }
   ],
@@ -226,30 +213,6 @@
       ],
       "delayed": false,
       "combines": "multiplies"
-    },
-    {
-      "from": [
-        "sampler",
-        "remaining"
-      ],
-      "to": [
-        "mod3",
-        "signal"
-      ],
-      "delayed": false,
-      "combines": "adds"
-    },
-    {
-      "from": [
-        "mod3",
-        "modulation"
-      ],
-      "to": [
-        "amp",
-        "release"
-      ],
-      "delayed": false,
-      "combines": "adds"
     }
   ],
   "tables": []

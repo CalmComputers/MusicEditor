@@ -225,6 +225,15 @@ public sealed class Track
     /// are written.</summary>
     public int Chromatic, Diatonic;
 
+    /// <summary>A track of drums: one in the percussion clef. Its notes
+    /// have no pitch to speak of, and their names are not said (Rory, 10
+    /// December 2026).</summary>
+    public bool Unpitched => Clef == Clef.Percussion;
+
+    /// <summary>Where every note of a drum that plays one sound at a time
+    /// is written: the middle line.</summary>
+    public static readonly Pitch DrumLine = new(6, 0, 4);
+
     /// <summary>How many fifths further round the key a part so
     /// transposed is written in than the piece sounds in: two for a
     /// clarinet in B flat, which reads D major where the piece is in C.</summary>
@@ -563,7 +572,7 @@ public sealed partial class Score
                 break;
             foreach (var element in track.Measures[b])
                 if (!element.IsRest && element.Offset < start + length && element.End > start)
-                    return $"No room: {Words.Element(element, Names)} is in the way";
+                    return $"No room: {Words.Element(element, Names, track.Unpitched)} is in the way";
         }
         EnsureBars(segments[^1].Bar + 1);
         for (var i = 0; i < segments.Count; i++)

@@ -284,7 +284,10 @@ public static class Recorder
     /// a new voice will not take is dropped. When they are all in, each
     /// that was played is given when it is let go, against what it is
     /// then written beside (<see cref="Note.Release"/>).</summary>
-    public static Outcome Write(Score score, Track target, IReadOnlyList<Written> notes)
+    /// <param name="only">For a drum that plays one sound at a time:
+    /// where every note is written, whatever key played it, and a note
+    /// struck where one already starts is that one.</param>
+    public static Outcome Write(Score score, Track target, IReadOnlyList<Written> notes, Pitch? only = null)
     {
         int placed = 0, voices = 0, dropped = 0;
         var played = new List<(Track Track, int Bar, Element Element, Note Note, double Sounds)>();
@@ -293,8 +296,11 @@ public static class Recorder
             var end = score.Locate(score.Absolute(note.Start) + note.Length);
             score.EnsureBars(Math.Max(note.Start.Bar, end.Offset == Fraction.Zero ? end.Bar - 1 : end.Bar) + 1);
             // A key played is what sounds: a transposing instrument's part is written from it.
-            var pitch = note.Spelled
+            var pitch = only ?? note.Spelled
                 ?? Spelling.FromKey(note.Key - target.Chromatic, score.KeyFor(target, note.Start.Bar).Fifths);
+            if (only is not null && score.Tracks.Any(t => t.Part == target.Part && t.Staff == target.Staff
+                    && score.Lookup(t, note.Start) is At.On { Element.IsRest: false }))
+                continue;
             var lanes = score.Tracks.Where(t => t.Part == target.Part && t.Staff == target.Staff)
                 .OrderBy(t => t == target ? 0 : 1).ThenBy(t => t.Voice).ToList();
             var into = lanes.FirstOrDefault(t => score.PlaceOrJoin(t, note.Start, note.Length, new[] { pitch }) is null);

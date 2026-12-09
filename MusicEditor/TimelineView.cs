@@ -320,13 +320,13 @@ public sealed class TimelineView : Widget, ICommandOwner
                 if (_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count)
                 {
                     var note = element.Notes[_session.ChordNote];
-                    parts.Add(Words.PitchName(note.Pitch) + (note.Tied ? " tied" : ""));
+                    parts.Add((Track.Unpitched ? "note" : Words.PitchName(note.Pitch)) + (note.Tied ? " tied" : ""));
                 }
                 else
-                    parts.Add(Words.Element(element, Names));
+                    parts.Add(Words.Element(element, Names, Track.Unpitched));
                 break;
             case At.Inside { Element: var element }:
-                parts.Add($"inside {Words.Element(element, Names)}, {Words.Beats(pos.Offset - element.Offset, time)} in");
+                parts.Add($"inside {Words.Element(element, Names, Track.Unpitched)}, {Words.Beats(pos.Offset - element.Offset, time)} in");
                 break;
             case At.Gap gap:
                 parts.Add($"empty, {Words.Beats(gap.End - pos.Offset, time)}");
@@ -1009,7 +1009,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         var crossed = Spanned(low, high);
         string what;
         if (crossed.Count == 1)
-            what = Words.Element(crossed[0].Element, Names);
+            what = Words.Element(crossed[0].Element, Names, Track.Unpitched);
         else if (crossed.Count == 0)
             what = "empty, " + Words.Beats(high - low, Score.TimeAt(Math.Min(from.Bar, target.Bar)));
         else
@@ -1295,7 +1295,11 @@ public sealed class TimelineView : Widget, ICommandOwner
         }
         var fifths = Score.KeyFor(Track, pos.Bar).Fifths;
         var pitch = midi is { } key ? Spelling.FromKey(key, fifths) : Spelling.FromLetter(step, fifths, Reference());
-        if (midi is null && Score.Lookup(Track, pos) is At.On { Element: { IsRest: false } chord })
+        // A drum that plays one sound at a time has one note at a place, whatever is
+        // typed: all are written on the one line, and a second there is refused.
+        if (Track.Unpitched && Mono?.Invoke() == true)
+            pitch = Track.DrumLine;
+        else if (midi is null && Score.Lookup(Track, pos) is At.On { Element: { IsRest: false } chord })
             pitch = FreeOctave(pitch, chord);
         _session.Remember("note");
         if (_session.InsertNote(pos, duration, pitch) is { } refusal)
@@ -1318,7 +1322,12 @@ public sealed class TimelineView : Widget, ICommandOwner
         else
             _session.Pos = _session.After(pos, duration);
         Refresh();
-        Say(Words.PitchName(pitch));
+        // A drum's note has no name to say: it is heard, and where the cursor
+        // has gone on to is not read in its place.
+        if (Track.Unpitched)
+            App.Quiet();
+        else
+            Say(Words.PitchName(pitch));
         if (midi is null)
             Sound?.Invoke(new[] { pitch });
         Edited();

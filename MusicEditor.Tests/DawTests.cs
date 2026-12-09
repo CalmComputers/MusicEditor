@@ -1346,6 +1346,44 @@ public sealed class DawTests : IDisposable
         Assert.Equal(Mixer.DefaultState, _engine.Plugins[(_engine.Strips.Keys.Max(), false)].State);
     }
 
+    /// <summary>A drum's notes are not named, and where it plays one
+    /// sound at a time there is one note at a place, on the one line
+    /// (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void ADrumsNotesHaveNoNamesAndOneIsAtAPlace()
+    {
+        var path = Path.Combine(_folder, "drum.musicxml");
+        File.WriteAllText(path, MusicXml.Write(Score.New()));
+        using var ui = Start(path);
+        Keys(ui, "ctrl+t", "d");
+        ui.Press("enter");
+        ui.Wait(10);
+        // Typed, it is heard and not said; come back to, it is its length.
+        ui.Press("c");
+        ui.ExpectNoSpeech();
+        ui.Press("g");
+        ui.Press("left");
+        ui.Expect("quarter");
+        // A second note there, by a letter or with Shift held for a chord, is refused.
+        ui.Press("e");
+        ui.Expect("A note is already there");
+        ui.Press("shift+e");
+        ui.Expect("A note is already there");
+        ui.Press("ctrl+s");
+        var drum = MusicXml.Read(File.ReadAllText(path)).Tracks.Single(t => t.PartName == "Drum");
+        Assert.True(drum.Unpitched);
+        Assert.Equal(new[] { Track.DrumLine, Track.DrumLine },
+            drum.Measures[0].Where(e => !e.IsRest).SelectMany(e => e.Notes).Select(n => n.Pitch));
+        // Keys struck together in a take are one note, on the line.
+        var score = Score.New();
+        var written = Recorder.Quantise(new List<Recorder.Held> { new(0, 0.9, 36, 0.8f), new(0.02, 0.9, 38, 0.8f), new(1, 1.9, 42, 0.8f) },
+            score, Playback.Perform(score), new Fraction(1, 4), mono: true);
+        var outcome = Recorder.Write(score, score.Tracks[0], written, Track.DrumLine);
+        Assert.Equal((2, 0), (outcome.Notes, outcome.Voices));
+        Assert.Equal(new[] { Track.DrumLine, Track.DrumLine },
+            score.Tracks[0].Measures[0].Where(e => !e.IsRest).SelectMany(e => e.Notes).Select(n => n.Pitch));
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

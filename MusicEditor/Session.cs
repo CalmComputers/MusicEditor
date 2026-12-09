@@ -292,7 +292,7 @@ public sealed class Session
                         return $"Can't put a {Words.Duration(duration, Names)} note on a "
                             + $"{Words.Duration(element.Written, Names)} note. Delete it first, or add a voice for it.";
                     if (element.Has(pitch))
-                        return $"{Words.PitchName(pitch)} is already there";
+                        return track.Unpitched ? "A note is already there" : $"{Words.PitchName(pitch)} is already there";
                     foreach (var (_, piece) in chain)
                     {
                         piece.Notes.Add(new Note { Pitch = pitch, Tied = piece.Notes.All(n => n.Tied) });
@@ -301,7 +301,7 @@ public sealed class Session
                     return null;
                 }
             case At.Inside { Element: { IsRest: false } inside }:
-                return $"Can't write inside {Words.Element(inside, Names)}. Delete it first, or add a voice for it.";
+                return $"Can't write inside {Words.Element(inside, Names, track.Unpitched)}. Delete it first, or add a voice for it.";
             default:
                 {
                     var refusal = Score.Place(track, pos, duration, new[] { pitch });

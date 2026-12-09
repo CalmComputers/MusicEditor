@@ -155,14 +155,17 @@ public static class Words
 
     /// <summary>An element as it is read under the cursor: "C 4, E 4,
     /// quarter", "half rest", and "tied" when it is tied to what follows.</summary>
-    public static string Element(Element element, Names names)
+    /// <param name="unpitched">The element is a drum's: its notes are
+    /// not named, and more than one are counted.</param>
+    public static string Element(Element element, Names names, bool unpitched = false)
     {
         var duration = Duration(element.Written, names);
         if (element.IsTuplet)
             duration += Tuplet(element.TupletActual, element.TupletNormal);
         if (element.IsRest)
             return duration + " rest" + MarkNames(element.Marks);
-        var text = string.Join(", ", element.Notes.Select(n => PitchName(n.Pitch))) + " " + duration;
+        var text = !unpitched ? string.Join(", ", element.Notes.Select(n => PitchName(n.Pitch))) + " " + duration
+            : element.Notes.Count == 1 ? duration : $"{element.Notes.Count} notes, {duration}";
         if (element.Notes.All(n => n.Tied))
             text += " tied";
         return text + MarkNames(element.Marks);

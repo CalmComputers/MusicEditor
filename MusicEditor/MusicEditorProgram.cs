@@ -946,7 +946,8 @@ public static class MusicEditorProgram
                 }
             }
             var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration, mono);
-            var outcome = Recorder.Write(score, _session.Track, written);
+            var outcome = Recorder.Write(score, _session.Track, written,
+                mono && _session.Track.Unpitched ? Track.DrumLine : null);
             _recorded = (_recorded.Notes + outcome.Notes, _recorded.Voices + outcome.Voices, _recorded.Dropped + outcome.Dropped);
             // The take goes into the score long after the step of undo it
             // belongs to was begun: the engine is given the score again now.

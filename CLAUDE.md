@@ -474,10 +474,10 @@ name, and the appearance, then OK and Cancel.
   sample at its own level at full velocity for a drum and at a
   quarter of it for a sample note, which is played several at once
   (the voice sum's amplitude, 1 and 0.25; Rory, 10 December 2026), and
-  an envelope whose release is what the sample has left (drum: mono
-  retriggering, key tracking 0, so a hit plays whole whatever its
-  note's length) or a quarter of a second (sample note: 16 voices,
-  key tracking 1). Both then open the sampler's own file dialog, in
+  an envelope let go with the note: over 30 milliseconds for a drum
+  (mono retriggering, key tracking 0; a hit lasts as long as its
+  note, Rory's choice after trying it played whole) and a quarter of
+  a second for a sample note (16 voices, key tracking 1). Both then open the sampler's own file dialog, in
   the folder a sample was last opened from in this program, which
   previews the file under its cursor; Sample note has the root key
   looked for where the file does not say it. What is asked of the
@@ -509,6 +509,15 @@ name, and the appearance, then OK and Cancel.
   over. A track's own name from another time is left alone: only a
   name the program gave (a preset's, an appearance's, "Track 2") is
   changed for it.
+
+A track in the percussion clef is a drum's (`Track.Unpitched`; Rory,
+10 December 2026): its notes are not named, an element reading as
+its length alone, "quarter", or "2 notes, quarter", and a note typed
+is heard and not said. Where its instrument plays one sound at a
+time (`Mixer.Mono`) there is one note at a place: whatever letter or
+key makes it, it is written on the middle line (`Track.DrumLine`), a
+second typed there is refused, "A note is already there", and keys
+struck together in a take are one note (`Recorder.Write`'s `only`).
 
 A transposing instrument's track holds its notes as they are written
 (`Track.Chromatic`, `Track.Diatonic`: how far from written it sounds,
