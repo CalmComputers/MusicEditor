@@ -1255,8 +1255,14 @@ public static class MusicEditorProgram
         /// <summary>The strip's settings as a dialog of sliders, each
         /// heard as it moves: its level, pan, mute and solo, and the level
         /// of each of its sends. A level at the bottom of its slider is off.</summary>
+        private bool _mixerOpen;
+
         private void OpenMixer()
         {
+            // One at a time: the program's commands answer in a dialog too.
+            if (_mixerOpen)
+                return;
+            _mixerOpen = true;
             var strip = Target();
             var setting = _mixer.Setting(strip);
             const double Bottom = -60;
@@ -1363,6 +1369,7 @@ public static class MusicEditorProgram
             close.Activated += () =>
             {
                 setting.Sends.RemoveAll(s => s.Db <= -90);
+                _mixerOpen = false;
                 ReleaseTrees();
                 dialog.Close();
             };

@@ -438,7 +438,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("checked");
         Assert.Contains($"mute {strip} True", _engine.Asked);
         // Where the strip goes is chosen here too, past Solo.
-        Keys(ui, "ctrl+b", "alt+p", "tab", "tab", "tab", "tab", "tab", "tab");
+        Keys(ui, "escape", "ctrl+b", "alt+p", "tab", "tab", "tab", "tab", "tab", "tab");
         ui.Expect("Output list Master");
         _engine.Asked.Clear();
         ui.Press("down");
@@ -447,7 +447,7 @@ public sealed class DawTests : IDisposable
         ui.Press("escape");
         ui.Expect("timeline C 4 quarter");
         ui.Press("alt+i");
-        ui.Expect("Track 1: minus 1 dB, 5% right, muted, Acoustic Grand Piano");
+        ui.Expect("Track 1: minus 1 dB, 5% right, muted, Acoustic Grand Piano, to Bus 1");
     }
 
     [Fact]
