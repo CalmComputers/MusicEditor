@@ -93,6 +93,19 @@ public enum Marks
     /// <summary>Slurred into the note after it in its voice: held until
     /// that one is down, wherever each of the two is struck.</summary>
     Slur = 32,
+
+    /// <summary>A slide (Rory, 10 December 2026): the notes of a chord
+    /// are struck one straight after another, from the lowest up, each
+    /// held until the next is down, so that an instrument that glides
+    /// slides from the first to the last, which is the one that lasts.
+    /// A bass line's slide into a note is this, and not a short note
+    /// slurred into a long one.</summary>
+    SlideUp = 64,
+
+    /// <summary>As <see cref="SlideUp"/>, from the highest down.</summary>
+    SlideDown = 128,
+
+    Slides = SlideUp | SlideDown,
 }
 
 /// <summary>A chord or a rest: where it starts in its measure and how long
@@ -119,6 +132,13 @@ public sealed class Element
     public Fraction Written => Duration * new Fraction(TupletActual, TupletNormal);
 
     public bool Has(Pitch pitch) => Notes.Any(n => n.Pitch == pitch);
+
+    /// <summary>The notes of a slide in the order they are struck; null
+    /// for what is no slide, a chord struck together or one note.</summary>
+    public List<Note>? Slid =>
+        Notes.Count < 2 || (Marks & Marks.Slides) == 0 ? null
+        : (Marks & Marks.SlideUp) != 0 ? Notes.OrderBy(n => n.Pitch.Midi).ToList()
+        : Notes.OrderByDescending(n => n.Pitch.Midi).ToList();
 
     public bool SamePitches(Element other) =>
         Notes.Count == other.Notes.Count && Notes.All(n => other.Has(n.Pitch));

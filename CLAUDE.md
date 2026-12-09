@@ -510,6 +510,31 @@ name, and the appearance, then OK and Cancel.
   name the program gave (a preset's, an appearance's, "Track 2") is
   changed for it.
 
+A slide (Rory, 10 December 2026; `Marks.SlideUp`, `Marks.SlideDown`,
+`Element.Slid`) is a chord whose notes are struck one straight after
+another, from the lowest up or the highest down, each held until the
+next is down and then let go, the last being the note that lasts: on
+an instrument that glides, a slide into that note at the
+instrument's own glide rate and curve, which a short note slurred
+into a long one only comes near. It is read in the order it is
+played, "E 2 slides to C 3 quarter". I on a chord of two notes or
+more turns it to a slide up, a slide down, and a chord again, saying
+"C 4 slides to E 4" or "chord" and sounding it; on one note, "No
+chord here". Played, the notes are `Playback.SlideGap`, 2
+milliseconds, apart, and each but the last is held
+`Playback.SlideHeld`, 10 milliseconds, past the next one's strike
+(`Playback.Perform`); heard as it is landed on they are a tick of
+the program apart, 12 milliseconds. A slide whose notes were played
+in and not yet quantized is played as it was played, its notes'
+own `Late` being the slide. On an instrument of one note at a time,
+notes that a take or Quantize brings to the same place cannot be a
+chord and are a slide, up or down as the last struck is above or
+below the first (`Recorder.MarkSlides`), where before they were a
+chord of notes struck apart that Quantize then struck together; on
+any other instrument they are a chord, and a slide is made by hand.
+The file keeps it as its first note's `<play><other-play
+type="slide">`, up or down; print shows the chord.
+
 A track in the percussion clef is a drum's (`Track.Unpitched`; Rory,
 10 December 2026): its notes are not named, an element reading as
 its length alone, "quarter", or "2 notes, quarter", and a note typed

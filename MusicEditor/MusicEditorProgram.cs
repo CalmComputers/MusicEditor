@@ -215,7 +215,8 @@ public static class MusicEditorProgram
 
             _timeline = new TimelineView(_app, _session, context.Shell.Bindings)
             {
-                Sound = Audition,
+                Sound = pitches => Audition(pitches),
+                SoundSlide = pitches => Audition(pitches, slide: true),
                 SoundsMoves = () => _settings.SoundMoves,
                 TogglePlay = () => TogglePlay(fromStart: false),
                 Playhead = () => _playback.Playhead(_session.Score),
@@ -838,14 +839,14 @@ public static class MusicEditorProgram
             UpdateTaskName();
         }
 
-        private void Audition(IReadOnlyList<Pitch> pitches)
+        private void Audition(IReadOnlyList<Pitch> pitches, bool slide = false)
         {
             if (_session.Version + _session.View != _syncedVersion)
                 Sync();
             // The lanes are where the cursor is before the note sounds.
             _playback.Follow(_session.Score, _session.Pos);
             if (_mixer.StripOfPart(_session.Track.Part) is { } strip)
-                _playback.Audition(pitches, strip, chromatic: _session.Track.Chromatic);
+                _playback.Audition(pitches, strip, chromatic: _session.Track.Chromatic, slide: slide);
         }
 
         private void TogglePlay(bool fromStart)

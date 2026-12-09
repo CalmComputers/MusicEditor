@@ -1384,6 +1384,62 @@ public sealed class DawTests : IDisposable
             score.Tracks[0].Measures[0].Where(e => !e.IsRest).SelectMany(e => e.Notes).Select(n => n.Pitch));
     }
 
+    /// <summary>A chord is turned into a slide and back with I: its notes
+    /// struck one straight after the other, the first let go once the
+    /// next is down, said in the order they are played. On an instrument
+    /// of one note at a time, notes played one after another onto the
+    /// same place are a slide of themselves (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void AChordIsMadeASlideAndAMonoTakesSlidesAreKept()
+    {
+        var path = Path.Combine(_folder, "slide.musicxml");
+        File.WriteAllText(path, MusicXml.Write(Score.New()));
+        using var ui = Start(path);
+        var strip = _engine.Strips.Keys.Single();
+        // One note is no chord: the note just typed is the one meant, as for any mark.
+        ui.Press("c");
+        ui.Press("i");
+        ui.Expect("No chord here");
+        Keys(ui, "ctrl+home", "delete", "shift+c", "shift+e", "ctrl+home");
+        ui.Expect("C 4, E 4 quarter");
+        ui.Press("i");
+        ui.Expect("C 4 slides to E 4");
+        ui.Wait(10);
+        // Two milliseconds apart at 120, and the first held ten more: 0.004 and 0.024 of a beat.
+        string Sound() => string.Join(" ", _engine.NotesOf(strip).OrderBy(n => n.Start)
+            .Select(n => $"{n.Pitch}@{n.Start:0.###}/{n.Length:0.###}"));
+        Assert.Equal("60@0/0.024 64@0.004/0.956", Sound());
+        Keys(ui, "right", "left");
+        ui.Expect("C 4 slides to E 4 quarter");
+        ui.Press("ctrl+s");
+        Assert.Contains("<other-play type=\"slide\">up</other-play>", File.ReadAllText(path));
+        Assert.Equal(new[] { 60, 64 }, MusicXml.Read(File.ReadAllText(path)).Tracks[0].Measures[0][0].Slid!.Select(n => n.Pitch.Midi));
+        ui.Press("i");
+        ui.Expect("E 4 slides to C 4");
+        ui.Wait(10);
+        Assert.Equal("64@0/0.024 60@0.004/0.956", Sound());
+        ui.Press("i");
+        ui.Expect("chord");
+        ui.Wait(10);
+        Assert.Equal("60@0/0.96 64@0/0.96", Sound());
+
+        // Played on a mono instrument: E then C a twentieth of a beat on, both on the first beat.
+        var take = new List<Recorder.Held> { new(0, 0.3, 40, 0.8f), new(0.05, 0.9, 48, 0.8f), new(1, 1.9, 43, 0.8f) };
+        var score = Score.New();
+        Recorder.Write(score, score.Tracks[0], Recorder.Quantise(take, score, Playback.Perform(score), new Fraction(1, 4), mono: true));
+        var slide = score.Tracks[0].Measures[0][0];
+        Assert.Equal("E 2 slides to C 3 quarter", Words.Element(slide, Names.American));
+        // Unquantized it is played as it was; struck together, as a quantized one is, by the slide's own gap.
+        Assert.Equal(new[] { 0.0, 0.05 }, Playback.Perform(score).Notes.Take(2).Select(n => n.Start), (x, y) => Math.Abs(x - y) < 1e-9);
+        foreach (var note in slide.Notes)
+            note.Late = 0;
+        Assert.Equal(new[] { (40f, 0.0), (48f, 0.004) }, Playback.Perform(score).Notes.Take(2).Select(n => (n.Pitch, Math.Round(n.Start, 6))));
+        // On an instrument of many notes they are a chord.
+        var poly = Score.New();
+        Recorder.Write(poly, poly.Tracks[0], Recorder.Quantise(take, poly, Playback.Perform(poly), new Fraction(1, 4)));
+        Assert.Null(poly.Tracks[0].Measures[0][0].Slid);
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

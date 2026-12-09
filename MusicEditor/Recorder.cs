@@ -194,8 +194,31 @@ public static class Recorder
                 notes[i] = notes[i] with { Length = notes[after].Start - notes[i].Start };
         }
         if (mono)
+        {
+            MarkSlides(notes, keys.Select(k => k.On).ToList());
             Cut(notes);
+        }
         return Tidy(notes, score, grid);
+    }
+
+    /// <summary>On an instrument of one note at a time, notes that fall on
+    /// the same place cannot be a chord: struck one after another, they
+    /// are a slide, up or down as the last struck is above or below the
+    /// first (<see cref="Marks.SlideUp"/>). Notes that were struck at the
+    /// same moment, as those of a slide made by hand are, keep what they
+    /// are marked.</summary>
+    /// <param name="struck">When each note was struck, one for one.</param>
+    public static void MarkSlides(List<Loose> notes, IReadOnlyList<double> struck)
+    {
+        foreach (var together in Enumerable.Range(0, notes.Count).GroupBy(i => notes[i].Start))
+        {
+            var order = together.OrderBy(i => struck[i]).ToList();
+            if (order.Count < 2 || struck[order[^1]] - struck[order[0]] < 1e-6 || notes[order[0]].Key == notes[order[^1]].Key)
+                continue;
+            var slide = notes[order[^1]].Key > notes[order[0]].Key ? Marks.SlideUp : Marks.SlideDown;
+            foreach (var i in order)
+                notes[i] = notes[i] with { Marks = (notes[i].Marks & ~Marks.Slides) | slide };
+        }
     }
 
     /// <summary>One note at a time: each note that runs into a later one

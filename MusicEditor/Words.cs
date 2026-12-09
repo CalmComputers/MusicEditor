@@ -164,8 +164,10 @@ public static class Words
             duration += Tuplet(element.TupletActual, element.TupletNormal);
         if (element.IsRest)
             return duration + " rest" + MarkNames(element.Marks);
-        var text = !unpitched ? string.Join(", ", element.Notes.Select(n => PitchName(n.Pitch))) + " " + duration
-            : element.Notes.Count == 1 ? duration : $"{element.Notes.Count} notes, {duration}";
+        var text = unpitched ? element.Notes.Count == 1 ? duration : $"{element.Notes.Count} notes, {duration}"
+            // A slide is said in the order it is played: "E 2 slides to C 3".
+            : element.Slid is { } slid ? string.Join(" slides to ", slid.Select(n => PitchName(n.Pitch))) + " " + duration
+            : string.Join(", ", element.Notes.Select(n => PitchName(n.Pitch))) + " " + duration;
         if (element.Notes.All(n => n.Tied))
             text += " tied";
         return text + MarkNames(element.Marks);

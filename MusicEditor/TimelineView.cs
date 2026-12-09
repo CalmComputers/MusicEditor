@@ -105,6 +105,9 @@ public sealed class TimelineView : Widget, ICommandOwner
     public Action? AskHumanize { get; init; }
     public Action? AskQuantize { get; init; }
 
+    /// <summary>Sounds a slide: its pitches in the order they are struck.</summary>
+    public Action<IReadOnlyList<Pitch>>? SoundSlide { get; init; }
+
     /// <summary>Whether the track's instrument plays one note at a time.</summary>
     public Func<bool>? Mono { get; init; }
 
@@ -385,10 +388,52 @@ public sealed class TimelineView : Widget, ICommandOwner
     private void Landed()
     {
         Refresh(landing: true);
-        if (SoundsMoves?.Invoke() == true && _session.Here is At.On { Element: { IsRest: false } element })
-            Sound?.Invoke(_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count
-                ? new[] { element.Notes[_session.ChordNote].Pitch }
-                : element.Notes.Select(n => n.Pitch).ToList());
+        if (SoundsMoves?.Invoke() != true || _session.Here is not At.On { Element: { IsRest: false } element })
+            return;
+        if (_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count)
+            Sound?.Invoke(new[] { element.Notes[_session.ChordNote].Pitch });
+        else
+            Hear(element);
+    }
+
+    /// <summary>Sounds an element as it is played: a chord together, a
+    /// slide from its first note to its last.</summary>
+    private void Hear(Element element)
+    {
+        if (element.Slid is { } slid && SoundSlide is not null)
+            SoundSlide(slid.Select(n => n.Pitch).ToList());
+        else
+            Sound?.Invoke(element.Notes.Select(n => n.Pitch).ToList());
+    }
+
+    /// <summary>A chord of two notes or more, turned from a chord to a
+    /// slide up, to a slide down, and back (I; Rory, 10 December 2026).
+    /// Its notes are struck together from then, but for the slide's own
+    /// gap: what a take had of when each was struck is given up for it.</summary>
+    private void ToggleSlide()
+    {
+        if (Target(false) is not { } target)
+        {
+            Say("No note here");
+            return;
+        }
+        var head = Score.Chain(Track, target.Bar, target.Element)[0].Element;
+        if (head.Notes.Count < 2)
+        {
+            Say("No chord here");
+            return;
+        }
+        _session.Remember("slide");
+        var next = (head.Marks & Marks.SlideUp) != 0 ? Marks.SlideDown
+            : (head.Marks & Marks.SlideDown) != 0 ? Marks.None : Marks.SlideUp;
+        head.Marks = (head.Marks & ~Marks.Slides) | next;
+        var late = head.Notes.Min(n => n.Late);
+        foreach (var note in head.Notes)
+            note.Late = late;
+        Refresh();
+        Say(head.Slid is { } slid ? string.Join(" slides to ", slid.Select(n => Words.PitchName(n.Pitch))) : "chord");
+        Hear(head);
+        Edited();
     }
 
     // -- For the program --
@@ -554,6 +599,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             "Earlier by the current duration; nothing else moves");
         Add("Tie", "Change", KeyCombo.Plain(Key.Char('t')), Tie,
             "Ties the note to the same note straight after it, or unties it; where another note comes after, or with a selection, slurs it into the next, or takes the slur off");
+        Add("Slide", "Marks", KeyCombo.Plain(Key.Char('i')), ToggleSlide,
+            "Turns a chord into a slide up from its lowest note, then a slide down from its highest, then a chord again");
         Add("Staccato", "Marks", KeyCombo.Plain(Key.Char('s')), () => ToggleMark(Marks.Staccato),
             "Short and detached: played for half its length");
         Add("Tenuto", "Marks", KeyCombo.Plain(Key.Char('u')), () => ToggleMark(Marks.Tenuto),
@@ -1942,9 +1989,13 @@ public sealed class TimelineView : Widget, ICommandOwner
         var slurred = notes.Where(n => n.Slurred).Select(n => n.Was).ToHashSet();
         var loose = notes.Select(n => new Recorder.Loose(n.Start, n.Length, n.Note.Pitch.Midi, n.Note.Velocity,
             n.Note.Pitch, slurred.Contains(n.Was) ? n.Marks | Marks.Slur : n.Marks & ~Marks.Slur, Played: n.Sounds)).ToList();
-        // An instrument of one note at a time has one line: nothing runs past the next.
+        // An instrument of one note at a time has one line: nothing runs past the next,
+        // and notes brought to the same place are a slide, in the order they were struck.
         if (Mono?.Invoke() == true)
+        {
+            Recorder.MarkSlides(loose, notes.Select(n => n.Was.ToDouble() * 4 + n.Late).ToList());
             Recorder.Cut(loose);
+        }
         var outcome = Recorder.Write(Score, Track, Recorder.Tidy(loose, Score, grid));
         _session.Anchor = null;
         Settle();

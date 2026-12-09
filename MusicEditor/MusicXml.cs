@@ -239,7 +239,7 @@ public static class MusicXml
                                 if (staves > 1)
                                     xml.Add(new XElement("staff", track.Staff));
                                 var bracketed = n == 0 && (bracket.Start || bracket.Stop);
-                                var marked = n == 0 && element.Marks != Marks.None;
+                                var marked = n == 0 && (element.Marks & ~Marks.Slides & ~Marks.Slur) != Marks.None;
                                 var slur = n == 0 ? SlurAt(score, track, b, element) : default;
                                 if (stops || note.Tied || bracketed || marked || slur.Start || slur.Stop)
                                 {
@@ -260,8 +260,18 @@ public static class MusicXml
                                 }
                                 // Of a take not yet quantized (Note.Free): the format's
                                 // place for what a program has to say of how a note is played.
-                                if (note.Free)
-                                    xml.Add(new XElement("play", new XElement("other-play", new XAttribute("type", "take"), "free")));
+                                // A slide is the element's, said on its first note.
+                                var slides = n == 0 && element.Slid is not null;
+                                if (note.Free || slides)
+                                {
+                                    var play = new XElement("play");
+                                    if (note.Free)
+                                        play.Add(new XElement("other-play", new XAttribute("type", "take"), "free"));
+                                    if (slides)
+                                        play.Add(new XElement("other-play", new XAttribute("type", "slide"),
+                                            (element.Marks & Marks.SlideUp) != 0 ? "up" : "down"));
+                                    xml.Add(play);
+                                }
                                 measure.Add(xml);
                             }
                         }
@@ -826,6 +836,9 @@ public static class MusicXml
                                                 .Any(p => p.Attribute("type")?.Value == "take") == true,
                                         });
                                     element.Sort();
+                                    if (child.Element("play")?.Elements("other-play")
+                                            .FirstOrDefault(p => p.Attribute("type")?.Value == "slide")?.Value is { } slide)
+                                        element.Marks |= slide == "down" ? Marks.SlideDown : Marks.SlideUp;
                                 }
                                 break;
                             }
