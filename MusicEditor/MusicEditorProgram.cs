@@ -2706,7 +2706,7 @@ public static class MusicEditorProgram
                 if (_pianoKeys is null || _app.FocusedWidget != _pianoKeys)
                     _timeline.ToStart();
             });
-            Add("Insert Emptiness", "Edit", null, AskEmptiness,
+            Add("Insert Emptiness", "Edit", KeyCombo.WithCtrl(Key.Char('e')), AskEmptiness,
                 "Puts bars of empty space in at the cursor, in every track, and moves what is there later");
             Add("Play From Start", "Play", KeyCombo.WithCtrl(Key.Space), () => TogglePlay(fromStart: true));
             Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,

@@ -1641,6 +1641,20 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+z");
         ui.Wait(10);
         Assert.Equal("0:60,1:62,10:64,11:65,12:67", Heard(_engine, strip));
+        // From inside a note, that note goes too: the D, from half a beat into it.
+        Keys(ui, "8", "ctrl+home", "alt+right", "alt+right", "alt+right");
+        ui.Expect("inside D 4 quarter, half a beat in");
+        Keys(ui, "ctrl+e", "enter");
+        ui.Wait(10);
+        Assert.Equal("0:60,5:62,14:64,15:65,16:67", Heard(_engine, strip));
+        // In a section's own timeline it is the section that grows, wherever it is put.
+        Keys(ui, "4", "ctrl+shift+n", "enter", "c", "d", "ctrl+home", "right");
+        ui.Expect("D 4 quarter");
+        Keys(ui, "ctrl+e", "enter");
+        ui.Press("ctrl+end");
+        ui.Expect("bar 2, empty, 2 beats");
+        ui.Press("left");
+        ui.Expect("D 4 quarter");
         // The model: time, key and tempo stay the piece's own at its start, and a later change goes with its bar.
         var score = Score.New();
         score.EnsureBars(2);
@@ -1659,12 +1673,12 @@ public sealed class DawTests : IDisposable
         using var ui = Start();
         Keys(ui, "c", "0", "ctrl+home");
         ui.Press("alt+right");
-        ui.Expect("bar 1, beat 2");
+        ui.Expect("bar 1 beat 2");
         ui.Press("alt+right");
-        ui.Expect("bar 1, beat 3");
+        ui.Expect("bar 1 beat 3");
         Keys(ui, "8");
         ui.Press("alt+right");
-        ui.Expect("bar 1, beat 3 50%");
+        ui.Expect("bar 1 beat 3 50%");
         // Onto a note it is the note.
         Keys(ui, "4", "ctrl+home", "alt+right");
         ui.Press("alt+left");

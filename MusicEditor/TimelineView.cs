@@ -331,7 +331,7 @@ public sealed class TimelineView : Widget, ICommandOwner
             if (!withMeasure)
                 parts.Add($"bar {pos.Bar + 1}");
             parts.Add(Words.Beat(pos.Offset, time));
-            return string.Join(", ", parts);
+            return string.Join(" ", parts);
         }
         switch (_session.Here)
         {

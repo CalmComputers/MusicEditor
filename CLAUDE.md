@@ -567,19 +567,21 @@ where the piece is carried on, and on the double barline; with
 nothing but silence left that way, on the start of the piece.
 
 Moved by the grid (Alt with Left and Right) onto silence, a rest or
-empty space, the cursor says where it is, "bar 1, beat 3 50%", and
+empty space, the cursor says where it is, "bar 1 beat 3 50%", and
 not how much silence there is: the grid goes to places, and that one
 has nothing at it (Rory, 10 December 2026). Onto a note or into one
 it is read as ever, and so is silence come to by the arrows.
 
-Insert Emptiness, in the palette (Rory, 10 December 2026;
+Insert Emptiness, Control+E (Rory, 10 December 2026;
 `Score.InsertEmpty`), asks how many bars and puts that many of empty
 space, with no rests in it, in at the cursor in every track, what is
 there going later: before the bar at the start of one, and from part
-way through one, what starts at the cursor or after it goes that
-many bars on to the same beat, a note already sounding staying. The
-bars that move keep their time, key, tempo and repeat signs. It is
-refused inside a section, which is one thing.
+way through one, what starts at the cursor or after it, and the
+note or rest the cursor is inside, goes that many bars on to the
+same beat. The bars that move keep their time, key, tempo and repeat
+signs. In a section's own timeline it is the section that grows,
+wherever it is put; in the piece it is refused where the cursor is
+inside a section put there, which is one thing.
 
 A note heard as it is landed on, selected, or typed is heard as it
 is played (`Playback.Hearing`, from `Playback.Played`, which is also

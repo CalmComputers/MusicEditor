@@ -199,8 +199,8 @@ public sealed partial class Score
     /// track, and moves what is there later (Rory, 10 December 2026):
     /// empty space, with no rests in it. At the start of a bar the bars
     /// go in before it; part way through one, what starts at the place
-    /// or after it goes that many bars on, to the same beat, and a note
-    /// already sounding there stays. The bars that move keep their
+    /// or after it, and a note or rest that is sounding there, goes that
+    /// many bars on, to the same beat. The bars that move keep their
     /// time, key, tempo and repeat signs; the new ones have those of
     /// the bar before them. Returns why not, or null.</summary>
     public string? InsertEmpty(Pos at, int bars)
@@ -247,7 +247,8 @@ public sealed partial class Score
             var to = at.Bar + bars;
             foreach (var track in Tracks)
             {
-                var moving = track.Measures[at.Bar].Where(e => e.Offset >= at.Offset).ToList();
+                // What the place is inside goes too, whole: it is at the cursor.
+                var moving = track.Measures[at.Bar].Where(e => e.End > at.Offset).ToList();
                 track.Measures[at.Bar].RemoveAll(moving.Contains);
                 track.Measures[to].AddRange(moving);
             }
