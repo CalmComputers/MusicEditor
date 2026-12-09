@@ -482,7 +482,11 @@ name, and the appearance, then OK and Cancel.
   `ChooseSample` on CalmSynth's `EmbeddedController`) waits for its
   instance to connect and for no dialog to be open (`AfterLoads`),
   fifteen seconds at most, and where the track had an instrument
-  already, for that one to have gone.
+  already, for that one to have gone. Where what is asked opens a
+  dialog (`Preset.Opens`), the reading is held from the instrument
+  dialog's closing until that dialog has come, three seconds at
+  most (`_heldSince`), so the timeline in between is not read only
+  to be cut off.
 - For a track that is there, the first of the list is "Current
   sound, keeps this track's instrument as it is", so that a name or
   an appearance is changed and the patch kept. Another chosen is put

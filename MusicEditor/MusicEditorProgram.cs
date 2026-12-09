@@ -2110,8 +2110,9 @@ public static class MusicEditorProgram
         /// asked of its CalmSynth once that has connected (Rory, 10
         /// December 2026). Each is listed by its name, a comma, and what
         /// it does.</summary>
+        /// <param name="Opens">What is asked opens a dialog.</param>
         private sealed record Preset(string Name, string Description, string Appearance, Func<byte[]?> State,
-            Func<EmbeddedController, string, bool>? Then = null);
+            Func<EmbeddedController, string, bool>? Then = null, bool Opens = false);
 
         private static readonly Preset[] Presets =
         {
@@ -2125,11 +2126,11 @@ public static class MusicEditorProgram
             new("Drum", "creates a monophonic, velocity-sensitive sampler and takes you to its preview-automatic browse "
                 + "dialog. Key tracking will be disabled, so every note plays the sample at its original pitch",
                 "drum.group.set", () => Mixer.StateOf("drum.calmsynth"),
-                (controller, tag) => controller.ChooseSample(tag, findRoot: false)),
+                (controller, tag) => controller.ChooseSample(tag, findRoot: false), Opens: true),
             new("Sample note", "creates a polyphonic, velocity-sensitive sampler and takes you to its preview-automatic "
                 + "browse dialog. Key tracking will be enabled and we will attempt to detect the root key automatically",
                 "keyboard", () => Mixer.StateOf("sample.calmsynth"),
-                (controller, tag) => controller.ChooseSample(tag, findRoot: true)),
+                (controller, tag) => controller.ChooseSample(tag, findRoot: true), Opens: true),
         };
 
         private const string KeepSound = "Current sound, keeps this track's instrument as it is";
@@ -2146,14 +2147,18 @@ public static class MusicEditorProgram
         /// has not answered in fifteen seconds is not coming.</summary>
         private void AfterLoads()
         {
-            if (_afterLoad.Count == 0)
-                return;
-            if (_controller is null)
-            {
-                _afterLoad.Clear();
-                return;
-            }
             var now = _app.PreciseNow.TotalMilliseconds;
+            if (_controller is null)
+                _afterLoad.Clear();
+            // The reading held for a dialog that is coming is let go once it
+            // has come, and after three seconds if it has not.
+            if (_heldSince is { } held && (_afterLoad.Count == 0 || now - held > 3000))
+            {
+                _heldSince = null;
+                _app.ReleaseReading();
+            }
+            if (_afterLoad.Count == 0 || _controller is null)
+                return;
             for (var i = _afterLoad.Count - 1; i >= 0; i--)
             {
                 var (tag, then, since, gone) = _afterLoad[i];
@@ -2166,6 +2171,14 @@ public static class MusicEditorProgram
                     _afterLoad.RemoveAt(i);
             }
         }
+
+        /// <summary>Since when the reading has been held: an instrument
+        /// whose preset opens a dialog of its own, a sampler's file
+        /// dialog, a moment after the instrument dialog has closed. The
+        /// timeline between the two is not read, to be cut off by the
+        /// dialog that follows (Rory, 10 December 2026: "you briefly see
+        /// the main window flash before the dialog appears").</summary>
+        private double? _heldSince;
 
         private enum InstrumentFor { NewTrack, NewProject, Track }
 
@@ -2312,6 +2325,12 @@ public static class MusicEditorProgram
                     _savedVersion = _session.Version;
                     _savedMix = _mixer.Version;
                     UpdateTaskName();
+                }
+                // After the dialog has closed, which ends a hold of its own accord.
+                if (preset is { Opens: true } && _afterLoad.Count > 0)
+                {
+                    _app.HoldReading();
+                    _heldSince = _app.PreciseNow.TotalMilliseconds;
                 }
             };
             cancel.Activated += dialog.Close;
