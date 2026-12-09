@@ -301,7 +301,7 @@ public sealed class Session
                     return null;
                 }
             case At.Inside { Element: { IsRest: false } inside }:
-                return $"Inside {Words.Element(inside, Names)}. Delete it first, or add a voice for it.";
+                return $"Can't write inside {Words.Element(inside, Names)}. Delete it first, or add a voice for it.";
             default:
                 {
                     var refusal = Score.Place(track, pos, duration, new[] { pitch });

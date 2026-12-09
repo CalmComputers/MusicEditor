@@ -477,7 +477,7 @@ public sealed partial class Score
         while (left > Fraction.Zero)
         {
             if (bar < Bars.Count && InstanceAt(track, bar) is { } instance)
-                return $"The section {Find(instance.Section)?.Name} is there";
+                return $"No room: the section {Find(instance.Section)?.Name} is in the way";
             var room = BarLength(bar) - offset;
             var length = Fraction.Min(left, room);
             segments.Add((bar, offset, length));

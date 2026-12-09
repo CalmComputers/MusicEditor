@@ -465,7 +465,7 @@ public sealed class SilentEngine : IEngine
     public string? SetSend(int strip, int to, int port, float gain) => null;
     public void SetLive(int strip) { }
     public void SetQuickMonitoring(bool on) { }
-    public string? LoadPlugin(int strip, bool effect, string path, string id, byte[]? state) => "There is no sound engine.";
+    public string? LoadPlugin(int strip, bool effect, string path, string id, byte[]? state) => "No sound engine";
     public void ClearPlugin(int strip, bool effect) { }
     public byte[]? PluginState(int strip, bool effect) => null;
     public void SetStripName(int strip, string name) { }
@@ -487,9 +487,9 @@ public sealed class SilentEngine : IEngine
     public void NoteOn(int strip, uint id, float pitch, float velocity) { }
     public void NoteOff(int strip, uint id, float pitch) { }
     public bool Tick() => false;
-    public string? Bounce(string path, double from, double to, double tail) => "There is no sound engine.";
+    public string? Bounce(string path, double from, double to, double tail) => "No sound engine";
     public IReadOnlyList<string> MidiInputs() => Array.Empty<string>();
-    public string? OpenMidi(string name) => "There is no sound engine.";
+    public string? OpenMidi(string name) => "No sound engine";
     public void CloseMidi() { }
     public IReadOnlyList<KeyEvent> TakeKeys() => Array.Empty<KeyEvent>();
     public void Dispose() { }

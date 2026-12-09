@@ -423,7 +423,7 @@ public sealed class DawTests : IDisposable
         ui.Press("right");
         ui.Expect("bar 2, section Section 1, 1 bar");
         ui.Press("c");
-        ui.Expect("The section Section 1 is there. Delete it first, or add a voice for it.");
+        ui.Expect("No room: the section Section 1 is in the way. Delete it first, or add a voice for it.");
         ui.Press("right");
         ui.Expect("double barline");
         ui.Press("c");
@@ -492,8 +492,8 @@ public sealed class DawTests : IDisposable
         Assert.Null(verse.Body.InsertInstance(null, 0, riff.Id, true));
         verse.Body.Instances[0].Times = 2;
         Assert.Null(piece.InsertInstance(track, 1, verse.Id, true));
-        Assert.Equal("Verse has Riff in it, and cannot go in it", riff.Body.CannotInsert(null, 0, verse.Id));
-        Assert.Equal("A section cannot go in itself", verse.Body.CannotInsert(null, 0, verse.Id));
+        Assert.Equal("Can't put Verse here: it has Riff inside it", riff.Body.CannotInsert(null, 0, verse.Id));
+        Assert.Equal("Can't put a section inside itself", verse.Body.CannotInsert(null, 0, verse.Id));
         // The verse is the riff's two bars and the bar it began with.
         string Notes(Score score) => string.Join(",", Playback.Perform(score.Flatten()).Notes.Select(n => $"{n.Start}:{n.Pitch}"));
         Assert.Equal(3, piece.Instances[0].Bars);
@@ -735,7 +735,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("slur off");
         Keys(ui, "right", "right");
         ui.Press("t");
-        ui.Expect("Nothing to tie or slur to: a note has to come after");
+        ui.Expect("No note after this one to tie or slur to");
     }
 
     [Fact]
@@ -1096,7 +1096,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("Velocity 70%");
         // Control with a bracket is the instrument's next or previous patch, which is CalmSynth's to do.
         ui.Press("ctrl+]");
-        ui.Expect("This track's CalmSynth is not connected");
+        ui.Expect("No instrument connected on this track yet");
         // With no MIDI keyboard it is what Record writes down.
         ui.Press("f9");
         ui.Wait(2500);
@@ -1434,7 +1434,7 @@ public sealed class DawTests : IDisposable
         ui.Press("down");
         ui.Expect("Master");
         ui.Press("delete");
-        ui.Expect("The master cannot be deleted");
+        ui.Expect("Can't delete the master");
     }
 
     [Fact]
@@ -1586,7 +1586,7 @@ public sealed class DawTests : IDisposable
     {
         using var ui = Start();
         ui.Press("f9");
-        ui.Expect("No MIDI keyboard was found");
+        ui.Expect("No MIDI keyboard found");
     }
 
     [Fact]

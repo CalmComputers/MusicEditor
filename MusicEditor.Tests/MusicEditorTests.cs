@@ -413,7 +413,7 @@ public sealed class MusicEditorTests
         ui.Press("ctrl+shift+j");
         ui.Expect("bar 1 beat 2 50%. C major, eigh minor, 4 4 time, tempo 120");
         ui.Press("d");
-        ui.Expect("Inside G 3 half. Delete it first, or add a voice for it.");
+        ui.Expect("Can\'t write inside G 3 half. Delete it first, or add a voice for it.");
         // Left from inside goes to its start.
         ui.Press("left");
         ui.Expect("G 3 half");
@@ -421,7 +421,7 @@ public sealed class MusicEditorTests
         Keys(ui, "ctrl+j");
         ui.Type("2 3");
         ui.Press("enter");
-        ui.Expect("There is no such place");
+        ui.Expect("No such bar or beat");
     }
 
     [Fact]

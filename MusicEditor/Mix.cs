@@ -644,7 +644,7 @@ public sealed class Mixer
     {
         var setting = Setting(which);
         if (StripOf(which) is not { } strip)
-            return "That strip is not there.";
+            return "No such strip";
         if (id is null)
         {
             _engine.ClearPlugin(strip, effect);

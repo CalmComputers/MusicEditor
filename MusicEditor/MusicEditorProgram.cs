@@ -699,7 +699,7 @@ public static class MusicEditorProgram
         {
             if (_sections.SelectedIndex < 1 || _sections.SelectedIndex > _session.Root.Sections.Count)
             {
-                _app.Announce("The song is not a section");
+                _app.Announce("Can't rename the song");
                 return;
             }
             var id = _session.Root.Sections[_sections.SelectedIndex - 1].Id;
@@ -720,7 +720,7 @@ public static class MusicEditorProgram
         {
             if (_sections.SelectedIndex < 1 || _sections.SelectedIndex > _session.Root.Sections.Count)
             {
-                _app.Announce("The song is not a section");
+                _app.Announce("Can't delete the song");
                 return;
             }
             var section = _session.Root.Sections[_sections.SelectedIndex - 1];
@@ -762,8 +762,8 @@ public static class MusicEditorProgram
             var sections = _session.Root.Sections.Where(s => own is null || (s.Id != own.Id && !score.Uses(s.Id, own.Id))).ToList();
             if (sections.Count == 0)
             {
-                _app.Announce(_session.Root.Sections.Count == 0 ? "There is no section. New Section makes one."
-                    : "No section can go in this one");
+                _app.Announce(_session.Root.Sections.Count == 0 ? "No sections in this project yet"
+                    : "No other section can go inside this one");
                 return;
             }
             var dialog = _app.OpenDialog();
@@ -975,7 +975,7 @@ public static class MusicEditorProgram
                 OpenKeyboard();
                 if (!_keyboardOpen)
                 {
-                    _app.Announce("No MIDI keyboard was found");
+                    _app.Announce("No MIDI keyboard found");
                     return;
                 }
             }
@@ -1285,7 +1285,7 @@ public static class MusicEditorProgram
                     return "Type a bar, or a bar and a beat, like 5 or 5.3";
                 var bar = measure - 1;
                 var offset = (beats - Fraction.One) * _session.Score.TimeAt(bar).Beat;
-                return _timeline.JumpTo(bar, offset) ? null : "There is no such place";
+                return _timeline.JumpTo(bar, offset) ? null : "No such bar or beat";
             });
         }
 
@@ -1339,7 +1339,7 @@ public static class MusicEditorProgram
                 var signature = new TimeSig(beats, unit);
                 if (signature != score.TimeAt(0) && score.TimeWouldCut(0, signature))
                 {
-                    _app.Announce($"{Words.Time(signature)} would cut notes off. Shorten or delete what is past its end first.");
+                    _app.Announce($"{Words.Time(signature)} can't be set: notes would be cut off. Shorten or delete what is past its end first.");
                     return;
                 }
                 var fifths = Math.Max(0, key.SelectedIndex) - 7;
@@ -1497,7 +1497,7 @@ public static class MusicEditorProgram
             var bar = _session.Pos.Bar;
             if (_session.Score.TimeWouldCut(bar, time))
             {
-                _app.Announce($"{Words.Time(time)} would cut notes off. Shorten or delete what is past its end first.");
+                _app.Announce($"{Words.Time(time)} can't be set: notes would be cut off. Shorten or delete what is past its end first.");
                 return;
             }
             Change("time signature", Words.Time(time), () =>
@@ -1627,7 +1627,7 @@ public static class MusicEditorProgram
             }
             if (Target().IsMaster)
             {
-                _app.Announce("The master keeps its name");
+                _app.Announce("Can't rename the master");
                 return;
             }
             var track = _session.Track;
@@ -1662,13 +1662,13 @@ public static class MusicEditorProgram
             }
             if (Target().IsMaster)
             {
-                _app.Announce("The master cannot be deleted");
+                _app.Announce("Can't delete the master");
                 return;
             }
             var score = _session.Score;
             if (score.Tracks.Count == 1)
             {
-                _app.Announce("A score keeps one track");
+                _app.Announce("Can't delete the only track");
                 return;
             }
             var track = _session.Track;
@@ -1818,7 +1818,7 @@ public static class MusicEditorProgram
                     // The engine refuses what would have a strip hear itself.
                     if (Now().Output != wanted)
                     {
-                        _app.Announce("A strip cannot hear itself");
+                        _app.Announce("Can't send a strip to itself");
                         output.SelectedIndex = Chosen();
                     }
                 };
@@ -1966,7 +1966,7 @@ public static class MusicEditorProgram
             void StepPatch(int by)
             {
                 if (_controller?.StepPatch(Tag(StripRef.Part(_session.Track.Part), false), by) != true)
-                    _app.Announce("This track's CalmSynth is not connected");
+                    _app.Announce("No instrument connected on this track yet");
             }
             keys.BindKey(KeyCombo.WithCtrl(Key.Char(']')), KeyPhase.Press, () => StepPatch(1));
             keys.BindKey(KeyCombo.WithCtrl(Key.Char('[')), KeyPhase.Press, () => StepPatch(-1));
@@ -2048,7 +2048,7 @@ public static class MusicEditorProgram
             var strip = Target();
             if (!strip.IsPart)
             {
-                _app.Announce("Only a track is soloed");
+                _app.Announce("Can't solo a bus or the master");
                 return;
             }
             var setting = _mixer.Setting(strip);
@@ -2187,7 +2187,7 @@ public static class MusicEditorProgram
             var strip = Target();
             if (strip.IsMaster)
             {
-                _app.Announce("The master goes to the speakers");
+                _app.Announce("Can't change the master's output");
                 return;
             }
             var setting = _mixer.Setting(strip);
@@ -2204,7 +2204,7 @@ public static class MusicEditorProgram
                 // The engine refuses what would have a strip hear itself.
                 // Done, nothing is said. The engine refuses what would have a strip hear itself.
                 if (setting.Output != wanted)
-                    _app.Announce("A strip cannot hear itself");
+                    _app.Announce("Can't send a strip to itself");
                 UpdateTaskName();
             });
         }
@@ -2216,13 +2216,13 @@ public static class MusicEditorProgram
             var strip = Target();
             if (strip.IsMaster)
             {
-                _app.Announce("The master sends nowhere");
+                _app.Announce("Can't send from the master");
                 return;
             }
             var buses = _mixer.Mix.Buses.Where(b => !(strip.IsBus && b.Id == strip.Id)).ToList();
             if (buses.Count == 0)
             {
-                _app.Announce("There is no bus to send to. New Bus makes one.");
+                _app.Announce("No buses in this project yet");
                 return;
             }
             var setting = _mixer.Setting(strip);
@@ -2337,7 +2337,7 @@ public static class MusicEditorProgram
             // What the engine has is the timeline the user is in.
             if (_session.Section is { } inside)
             {
-                _app.Announce($"In {inside.Name}. Leave the section to export the song");
+                _app.Announce($"Can't export from inside {inside.Name}. Leave the section first.");
                 return;
             }
             if (_bouncing is not null)

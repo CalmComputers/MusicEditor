@@ -2019,7 +2019,7 @@ public sealed class TimelineView : Widget, ICommandOwner
             if (Score.Following(Track, end.Bar, end.Element) is { } after && !after.Element.IsRest)
                 ToggleMark(Marks.Slur);
             else
-                Say("Nothing to tie or slur to: a note has to come after");
+                Say("No note after this one to tie or slur to");
             return;
         }
         _session.Remember("tie");

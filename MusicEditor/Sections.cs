@@ -151,17 +151,17 @@ public sealed partial class Score
     public string? CannotInsert(Track? track, int bar, int section)
     {
         if (Find(section) is not { } found)
-            return "There is no such section";
+            return "No such section";
         if (Own is { } own && own.Id == section)
-            return "A section cannot go in itself";
+            return "Can't put a section inside itself";
         if (Own is { } holder && Uses(section, holder.Id))
-            return $"{found.Name} has {holder.Name} in it, and cannot go in it";
+            return $"Can't put {found.Name} here: it has {holder.Name} inside it";
         if (Instances.Any(i => bar > i.Bar && i.Holds(bar) && (track is null || i.Covers(track))))
-            return "Inside a section. Put it before or after";
+            return "Can't put a section inside another here. Put it before or after.";
         if (track is null)
             return null;
         if (Instances.Any(i => i.Track == 0 && i.Bar + i.Bars > bar))
-            return "A section in every track comes later. Put this one in every track too";
+            return "Can't put a section in one track here: a section in every track comes later. Put this one in every track too.";
         var body = found.Body;
         var time = TimeAt(Math.Min(bar, Math.Max(0, Bars.Count - 1)));
         if (bar < Bars.Count && Bars.Skip(bar).Any(b => b.Length is not null || (b.Time is { } other && other != time))
