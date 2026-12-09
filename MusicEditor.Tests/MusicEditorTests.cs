@@ -386,6 +386,21 @@ public sealed class MusicEditorTests
     }
 
     [Fact]
+    public void LeftGoesIntoTheEmptySpaceBeforeTheFirstThing()
+    {
+        using var ui = Start();
+        // A note in the second bar, with an empty bar before it.
+        Keys(ui, "pagedown", "c", "left");
+        ui.Spoken();
+        ui.Press("left");
+        ui.Expect("bar 1, empty, 4 beats");
+        ui.Press("left");
+        ui.Expect("left, bar 1, empty, 4 beats");
+        ui.Press("right");
+        ui.Expect("bar 2, C 4 quarter");
+    }
+
+    [Fact]
     public void AJumpLandsExactlyWhereItWasSent()
     {
         using var ui = Start();

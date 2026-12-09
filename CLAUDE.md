@@ -146,7 +146,9 @@ heard in place of the reading.
   (the measure's first and last places), the page keys, Jump, and
   Control+End. The space after the last thing in the track is a stop
   even where it is the start of an empty bar, between that thing and
-  the double barline: it is where the piece carries on. Empty space
+  the double barline: it is where the piece carries on. The start of
+  the timeline is a stop for Left in the same way, where only empty
+  bars come before the first thing. Empty space
   landed in is one stop that ends at the barline, and is where the
   cursor is left after a note is typed.
   Alt with Left and Right move the cursor a grid unit, to exactly

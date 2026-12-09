@@ -683,7 +683,10 @@ public sealed class TimelineView : Widget, ICommandOwner
             if (stops.Count > 0)
                 return new Pos(bar, stops[^1]);
         }
-        return null;
+        // Nothing before but empty bars: the start of the timeline is a
+        // stop, as the place after the last thing is, so the space
+        // before the first thing can be gone into and written in.
+        return pos.Bar == 0 && pos.Offset.IsZero ? null : new Pos(0, Fraction.Zero);
     }
 
     /// <summary>The same beat a measure on or back; null past either end.</summary>
