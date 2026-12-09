@@ -31,7 +31,7 @@ public sealed class MusicEditorTests
     public void ANewScoreOpensOnItsEmptyFirstMeasure()
     {
         using var ui = Start();
-        ui.Expect("Untitled, Music Editor", "timeline bar 1, empty, 4 beats");
+        ui.Expect("Untitled, Music Editor", "timeline bar 1, empty, 4 beats alt l");
     }
 
     [Fact]
@@ -290,12 +290,12 @@ public sealed class MusicEditorTests
         ui.Expect("edit selected 1/4");
         ui.Type("1 12");
         ui.Press("enter");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         ui.Press("backspace");
         ui.Expect("edit selected 1/12");
         ui.Type("3/16");
         ui.Press("enter");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         ui.Press("backspace");
         ui.Type("1/9");
         ui.Press("enter");
@@ -409,7 +409,7 @@ public sealed class MusicEditorTests
         ui.Expect("edit selected 1.4");
         ui.Type("1 2.5");
         ui.Press("enter");
-        ui.Expect("timeline bar 1, inside G 3 half, half a beat in");
+        ui.Expect("timeline bar 1, inside G 3 half, half a beat in alt l");
         ui.Press("ctrl+shift+j");
         ui.Expect("bar 1 beat 2 50%. C major, eigh minor, 4 4 time, tempo 120");
         ui.Press("d");
@@ -589,21 +589,21 @@ public sealed class MusicEditorTests
         ui.Type("Bass");
         ui.Spoken();
         ui.Press("enter");
-        ui.Expect("timeline empty, 2 beats");
+        ui.Expect("timeline empty, 2 beats alt l");
         ui.Press("e");
         ui.Expect("E 4");
         ui.Press("tab");
-        ui.Expect("Tracks list Bass");
+        ui.Expect("Tracks list Bass alt t");
         ui.Press("up");
         ui.Expect("Track 1");
         // Back on the first track at the same time, which there is empty.
         ui.Press("tab");
-        ui.Expect("timeline bar 1, empty, 1 beat");
+        ui.Expect("timeline bar 1, empty, 1 beat alt l");
         // A voice is another lane of the same instrument.
         ui.Press("ctrl+shift+t");
         ui.Expect("edit selected Track 1, voice 2");
         ui.Press("enter");
-        ui.Expect("timeline empty, 1 beat");
+        ui.Expect("timeline empty, 1 beat alt l");
     }
 
     [Fact]
@@ -632,7 +632,7 @@ public sealed class MusicEditorTests
             var path = Path.Combine(folder.FullName, "tune.musicxml");
             File.WriteAllText(path, MusicXml.Write(score));
             using var ui = Start(path);
-            ui.Expect("tune.musicxml, Music Editor", "timeline bar 1, C 4, E 4 quarter");
+            ui.Expect("tune.musicxml, Music Editor", "timeline bar 1, C 4, E 4 quarter alt l");
             // A change stars the task; saving takes the star off.
             ui.Press("right");
             ui.Press("g");

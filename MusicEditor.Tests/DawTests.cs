@@ -114,7 +114,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("Instrument list Acoustic Grand Piano 1 of 128 no filter");
         ui.Type("violin");
         ui.Press("enter");
-        ui.Expect("timeline empty, 4 beats");
+        ui.Expect("timeline empty, 4 beats alt l");
         Assert.Contains("<instrument-name>Violin</instrument-name>", MusicXml.Write(Score.New() is var score
             && (score.Tracks[0].Program = 40) == 40 ? score : score));
         ui.Press("f7");
@@ -157,30 +157,31 @@ public sealed class DawTests : IDisposable
     }
 
     /// <summary>Alt+T, Alt+S and Alt+L go to the track list, the section
-    /// list and the timeline (Rory, 10 December 2026).</summary>
+    /// list and the timeline, each of which says its key as it is read
+    /// (Rory, 10 December 2026).</summary>
     [Fact]
     public void AltLettersGoToTheListsAndTheTimeline()
     {
         using var ui = Start();
         ui.Press("alt+t");
-        ui.Expect("Tracks list Track 1");
+        ui.Expect("Tracks list Track 1 alt t");
         // The section list is there once there is a section.
         ui.Press("alt+s");
-        ui.Expect("No sections");
+        ui.ExpectNoSpeech();
         ui.Press("alt+l");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         ui.Press("ctrl+shift+n");
         ui.Press("enter");
         ui.Press("alt+s");
-        ui.Expect("Sections list Section 1");
+        ui.Expect("Sections list Section 1 alt s");
         ui.Press("alt+t");
-        ui.Expect("Tracks list Track 1");
+        ui.Expect("Tracks list Track 1 alt t");
         // On a bus, where there is no timeline.
         ui.Press("ctrl+b");
         ui.Press("enter");
         Keys(ui, "alt+t", "down");
         ui.Press("alt+l");
-        ui.Expect("No timeline here");
+        ui.ExpectNoSpeech();
     }
 
     [Fact]
@@ -192,7 +193,7 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+b");
         ui.Expect("edit selected Bus 1");
         ui.Press("enter");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         var bus = _engine.Strips.Single(s => s.Value).Key;
         Command(ui, "Send");
         ui.Expect("Send to list Bus 1");
@@ -201,11 +202,11 @@ public sealed class DawTests : IDisposable
         ui.Press("tab");
         ui.Type("-6");
         ui.Press("enter");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         Assert.Contains($"send {track} {bus} 1 0.501", _engine.Asked);
         // The bus is in the list, after the tracks and before the master.
         ui.Press("tab");
-        ui.Expect("Tracks list Track 1");
+        ui.Expect("Tracks list Track 1 alt t");
         ui.Press("down");
         ui.Expect("Bus 1, bus");
         // There, the mixer's commands are the bus's.
@@ -331,29 +332,29 @@ public sealed class DawTests : IDisposable
         ui.Press("alt+enter");
         ui.Spoken();
         ui.Press("enter");
-        ui.Expect("timeline D 4 quarter");
+        ui.Expect("timeline D 4 quarter alt l");
         // Changed, the same: what was typed is known.
         ui.Press("alt+enter");
         ui.Type("90");
         ui.Spoken();
         ui.Press("enter");
-        ui.Expect("timeline D 4 quarter");
+        ui.Expect("timeline D 4 quarter alt l");
         // A send and an output too.
         Command(ui, "Send");
         Keys(ui, "tab", "tab");
         ui.Type("-6");
         ui.Spoken();
         ui.Press("enter");
-        ui.Expect("timeline D 4 quarter");
+        ui.Expect("timeline D 4 quarter alt l");
         Command(ui, "Output");
         ui.Press("down");
         ui.Spoken();
         ui.Press("enter");
-        ui.Expect("timeline D 4 quarter");
+        ui.Expect("timeline D 4 quarter alt l");
         // The keyboard leaves the user on the timeline, wherever it was opened from.
         Keys(ui, "tab", "alt+b");
         ui.Press("escape");
-        ui.Expect("timeline D 4 quarter");
+        ui.Expect("timeline D 4 quarter alt l");
     }
 
     [Fact]
@@ -364,7 +365,7 @@ public sealed class DawTests : IDisposable
         ui.Press("w");
         ui.Expect("C 4 quarter");
         ui.Press("tab");
-        ui.Expect("timeline C 4 quarter");
+        ui.Expect("timeline C 4 quarter alt l");
         Keys(ui, "ctrl+end", "alt+p");
         ui.Press("w");
         ui.Expect("C 4 quarter");
@@ -376,15 +377,15 @@ public sealed class DawTests : IDisposable
         ui.Press("w");
         ui.ExpectNoSpeech();
         ui.Press("escape");
-        ui.Expect("timeline empty, 2 beats");
+        ui.Expect("timeline empty, 2 beats alt l");
         // In a box of text it is a letter.
         ui.Press("f2");
         ui.Spoken();
         ui.Type("w");
         ui.Press("enter");
-        ui.Expect("timeline empty, 2 beats");
+        ui.Expect("timeline empty, 2 beats alt l");
         ui.Press("tab");
-        ui.Expect("Tracks list w");
+        ui.Expect("Tracks list w alt t");
     }
 
     private static string Heard(RecordingEngine engine, int strip) =>
@@ -401,7 +402,7 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+shift+n");
         ui.Expect("edit selected Section 1");
         ui.Press("enter");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         Keys(ui, "2", "g", "a");
         ui.Wait(10);
         // On its own it is all that is heard, and it goes round.
@@ -413,7 +414,7 @@ public sealed class DawTests : IDisposable
         ui.Press("shift+enter");
         ui.Expect("Section list Section 1");
         ui.Press("enter");
-        ui.Expect("timeline bar 2, section Section 1, 1 bar");
+        ui.Expect("timeline bar 2, section Section 1, 1 bar alt l");
         ui.Wait(10);
         Assert.Equal("0:60,1:62,2:64,3:65,4:67,6:69", Heard(_engine, strip));
         // It is one stop, from either side, and nothing is typed over it.
@@ -442,14 +443,14 @@ public sealed class DawTests : IDisposable
         // The sections list: the song, then each section; F2 names one.
         Keys(ui, "tab");
         ui.Press("tab");
-        ui.Expect("Sections list Song");
+        ui.Expect("Sections list Song alt s");
         ui.Press("down");
         ui.Expect("Section 1");
         ui.Press("f2");
         ui.Type("Chorus");
         ui.Spoken();
         ui.Press("enter");
-        ui.Expect("Sections list Chorus");
+        ui.Expect("Sections list Chorus alt s");
         ui.Press("up");
         ui.Expect("Song");
         Keys(ui, "shift+tab", "shift+tab", "ctrl+home");
@@ -457,7 +458,7 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+shift+enter");
         ui.Spoken();
         ui.Press("enter");
-        ui.Expect("timeline section Chorus, 2 bars");
+        ui.Expect("timeline section Chorus, 2 bars alt l");
         ui.Wait(10);
         Assert.Equal("0:67,2:69,4:71,6:71,8:60,9:62,10:64,11:65,12:67,14:69,16:71,18:71,20:60", Heard(_engine, strip));
         // Expand writes it out as its notes.
@@ -1046,7 +1047,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("Bus 1");
         Assert.Contains(_engine.Asked, a => a.StartsWith($"output {strip} "));
         ui.Press("escape");
-        ui.Expect("timeline C 4 quarter");
+        ui.Expect("timeline C 4 quarter alt l");
         ui.Press("alt+shift+i");
         ui.Expect("Track 1: minus 1 dB, 5% right, muted, Acoustic Grand Piano, to Bus 1");
     }
@@ -1106,7 +1107,7 @@ public sealed class DawTests : IDisposable
         // The note, an E struck on the second beat, is in the score: the
         // cursor is where the take began, a beat of empty space before it.
         ui.Press("escape");
-        ui.Expect("timeline bar 1, empty, 1 beat");
+        ui.Expect("timeline bar 1, empty, 1 beat alt l");
         ui.Press("right");
         ui.Expect("E 4 quarter");
     }
@@ -1124,7 +1125,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("Position and length");
         ui.Press("enter");
         // Done from its dialog it says nothing of itself: where the user is is read.
-        ui.Expect("timeline inside C 4, D 4 quarter, half a beat in");
+        ui.Expect("timeline inside C 4, D 4 quarter, half a beat in alt l");
         ui.Press("ctrl+home");
         ui.Expect("C 4, D 4 quarter");
         ui.Press("q");
@@ -1144,7 +1145,7 @@ public sealed class DawTests : IDisposable
         ui.Press("h");
         ui.Expect("Timing slider 12 milliseconds");
         ui.Press("enter");
-        ui.Expect("timeline empty, 1 beat");
+        ui.Expect("timeline empty, 1 beat alt l");
         ui.Wait(10);
         var played = _engine.NotesOf(strip);
         Assert.Equal(3, played.Count);
@@ -1163,7 +1164,7 @@ public sealed class DawTests : IDisposable
         // Quantize plays them where they are written again, struck as they
         // were: the C, moved a beat on, is now a chord with the D.
         Keys(ui, "q", "enter");
-        ui.Expect("timeline C 4, D 4 quarter");
+        ui.Expect("timeline C 4, D 4 quarter alt l");
         ui.Wait(10);
         Assert.Equal(new[] { 1.0, 1.0, 2.0 }, _engine.NotesOf(strip).Select(p => p.Start));
         Assert.Equal(before, _engine.NotesOf(strip).Select(p => p.Velocity).OrderBy(v => v).ToList());
@@ -1215,7 +1216,7 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+b");
         ui.Expect("edit selected Bus 1");
         ui.Press("enter");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         Assert.Equal(2, _engine.Strips.Count);
         ui.Press("ctrl+z");
         ui.Expect("Undid new bus");
@@ -1232,7 +1233,7 @@ public sealed class DawTests : IDisposable
         ui.Wait(10);
         Assert.Equal(2, _engine.Strips.Count);
         ui.Press("tab");
-        ui.Expect("Tracks list Track 1");
+        ui.Expect("Tracks list Track 1 alt t");
         Keys(ui, "down");
         ui.Expect("Bus 1, bus");
     }
@@ -1289,7 +1290,7 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+v");
         ui.Expect("Pasted 2 points");
         ui.Press("escape");
-        ui.Expect("timeline inside C 4 whole, 1 beat in");
+        ui.Expect("timeline inside C 4 whole, 1 beat in alt l");
         // Every change was a step of undo.
         ui.Press("ctrl+z");
         ui.Expect("Undid automation");
@@ -1383,7 +1384,7 @@ public sealed class DawTests : IDisposable
         ui.Press("down");
         ui.Expect("G Major, E Minor");
         ui.Press("enter");
-        ui.Expect("timeline empty, 3 beats");
+        ui.Expect("timeline empty, 3 beats alt l");
         ui.Press("ctrl+shift+j");
         ui.Expect("bar 1 beat 1 0%. G major, E minor, 3 4 time, tempo 90");
     }
@@ -1543,7 +1544,7 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+z");
         ui.Expect("Undid note");
         ui.Press("escape");
-        ui.Expect("timeline empty, 3 beats");
+        ui.Expect("timeline empty, 3 beats alt l");
         // In the track list.
         ui.Press("tab");
         ui.Press("ctrl+y");
@@ -1554,7 +1555,7 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+z");
         ui.Press("escape");
         ui.Press("tab");
-        ui.Expect("timeline empty, 2 beats");
+        ui.Expect("timeline empty, 2 beats alt l");
     }
 
     [Fact]
@@ -1575,7 +1576,7 @@ public sealed class DawTests : IDisposable
         ui.Press("up");
         ui.Expect("Track 1");
         ui.Press("tab");
-        ui.Expect("timeline empty, 3 beats");
+        ui.Expect("timeline empty, 3 beats alt l");
     }
 
     [Fact]
@@ -1699,7 +1700,7 @@ public sealed class DawTests : IDisposable
         LetItConnect();
         // Past the track list is the instrument's patch.
         ui.Press("tab");
-        ui.Expect("Tracks list Track 1");
+        ui.Expect("Tracks list Track 1 alt t");
         ui.Press("tab");
         Assert.StartsWith("Instrument tree view ", ui.Spoken().Single());
         ui.Press("down");
@@ -1707,7 +1708,7 @@ public sealed class DawTests : IDisposable
         // A Tab on from the trees is the automation of the line the tree is on.
         // On a line that cannot be automated there is nothing after the tree.
         ui.Press("tab");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats alt l");
         // The mixer has the tree too, after its controls, on the line it was left on.
         ui.Press("alt+p");
         ui.Expect("Volume slider 0 dB");

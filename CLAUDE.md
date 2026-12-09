@@ -298,11 +298,11 @@ the timeline, reached with Tab; choosing a track there changes the
 lane and keeps the time.
 
 Alt+T, Alt+S and Alt+L go to the track list, the section list and the
-timeline from anywhere in the window but a dialog (Go To Track List,
-Go To Section List, Go To Timeline; Rory, 10 December 2026). With no
-section yet, "No sections" is said; on a bus or the master, which has
-no timeline, "No timeline here". In a CalmSynth tree the tree's own
-keys come first, so Alt+L there is CalmSynth's safety dialog.
+timeline (Rory, 10 December 2026). They are SRUI's shortcuts, each
+widget's own (`AddShortcut`), not commands, so each is read with its
+widget, "Tracks list Track 1 alt t", and none is in the palette. One
+whose widget is hidden does nothing: the section list before there is
+a section, the timeline on a bus or the master.
 
 Undo and Redo are the program's commands as well as the timeline's,
 so Control+Z and Control+Y answer everywhere in it: in the track
