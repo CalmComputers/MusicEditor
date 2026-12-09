@@ -1775,11 +1775,30 @@ public sealed class TimelineView : Widget, ICommandOwner
         // Within a fiftieth of a beat of the next is into it.
         const double Touching = 0.02;
         var moved = notes.GroupBy(n => n.Was).ToDictionary(g => g.Key, g => g.Min(n => n.Start));
+        var unit = grid.ToDouble() * 4;
         foreach (var note in notes)
         {
+            // A chord that has come apart, its notes having been played one
+            // after another and written together by a coarser grid: the
+            // length they shared is that grid's and no note's own. Each is
+            // written as a take writes it: up to the next note struck, of
+            // its own chord or after it, where its key came up within a
+            // grid unit of that, and otherwise for as long as it was held.
+            // It sounds for as long as it did.
+            if (note.WasSounded is { } held && notes.Any(n => n.Was == note.Was && n.Start != note.Start))
+            {
+                var after = notes.Where(n => (n.Was == note.Was || n.Was == note.Next) && n.Start > note.Start)
+                    .Select(n => (Fraction?)n.Start).Min();
+                var end = note.Was.ToDouble() * 4 + note.Late + held;
+                note.Length = after is { } struck && Math.Abs(struck.ToDouble() * 4 - end) <= unit
+                    ? struck - note.Start
+                    : grid * Math.Max(1, (long)Math.Round(held / unit, MidpointRounding.AwayFromZero));
+                if (!lengths)
+                    note.Sounds = held;
+            }
             // Written up to the note after it, it still is, where that now
             // falls, and is let go as far from its strike as it was.
-            if (note.Next is { } follows && moved.TryGetValue(follows, out var next) && next > note.Start)
+            else if (note.Next is { } follows && moved.TryGetValue(follows, out var next) && next > note.Start)
             {
                 var reach = next - note.Start;
                 var beats = reach.ToDouble() * 4;

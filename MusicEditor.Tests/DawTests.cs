@@ -1145,6 +1145,44 @@ public sealed class DawTests : IDisposable
         Assert.Equal(new Fraction(11, 12), start);
     }
 
+    /// <summary>Rory's take of 10 December 2026: a triplet turn played
+    /// against a quarter grid, which writes it as two chords, and then
+    /// quantized to eighth triplets. The turn comes apart into three
+    /// triplet eighths in the one voice: the last of them is not left as
+    /// long as the chord it was in, over the note that follows it.</summary>
+    [Fact]
+    public void AChordQuantizeTakesApartIsWrittenAsItWasPlayed()
+    {
+        var take = new List<Recorder.Held>
+        {
+            new(0.029, 0.766, 75, 0.8f), new(1.044, 1.265, 75, 0.8f), new(1.363, 1.539, 74, 0.8f),
+            new(1.698, 1.849, 75, 0.8f), new(2.011, 2.811, 70, 0.8f), new(2.984, 3.835, 67, 0.8f),
+        };
+        var score = Score.New();
+        Recorder.Write(score, score.Tracks[0],
+            Recorder.Quantise(take, score, Playback.Perform(score), new Fraction(1, 4)));
+        // On the quarter grid the turn is two chords.
+        Assert.Equal(new[] { 1, 2, 2, 1 }, score.Tracks[0].Measures[0].Where(e => !e.IsRest).Select(e => e.Notes.Count));
+        var path = Path.Combine(_folder, "turn.musicxml");
+        File.WriteAllText(path, MusicXml.Write(score));
+        using var ui = Start(path);
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "8", "shift+=", "shift+=", "ctrl+a", "q", "home");
+        ui.Press("enter");
+        // No voice was added, so nothing is said of the quantize itself.
+        Assert.DoesNotContain(ui.Spoken(), said => said.Contains("voice"));
+        ui.Press("ctrl+s");
+        var after = MusicXml.Read(File.ReadAllText(path));
+        Assert.Single(after.Tracks);
+        Assert.Equal(new[] { "0 1/4 75", "1/4 1/12 75", "1/3 1/12 74", "5/12 1/12 75", "1/2 1/4 70", "3/4 1/4 67" },
+            after.Tracks[0].Measures[0].Where(e => !e.IsRest)
+                .Select(e => $"{e.Offset} {e.Duration} {string.Join("+", e.Notes.Select(n => n.Pitch.Midi))}"));
+        // Each sounds for as long as its key was down.
+        ui.Wait(10);
+        Assert.Equal(new[] { 0.221, 0.175, 0.151 }, _engine.NotesOf(strip).OrderBy(n => n.Start).Skip(1).Take(3).Select(n => n.Length),
+            (a, b) => Math.Abs(a - b) < 0.002);
+    }
+
     [Fact]
     public void QBringsNotesToTheGrid()
     {

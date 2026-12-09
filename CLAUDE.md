@@ -566,7 +566,11 @@ Keyboard Mode (F8) turns between two uses of it:
   grid made of notes played one after another comes apart (Rory, 10
   December 2026; until then it went from where the note was written,
   and a take quantized to a finer grid than it was recorded on stayed
-  where it was and lost how it was played). In the
+  where it was and lost how it was played). A chord that comes
+  apart so loses the length it shared, which was the coarse grid's:
+  each of its notes is written as a take writes it, up to the next
+  note struck where its key came up within a grid unit of that and
+  otherwise for as long as it was held, and sounds as long as it did. In the
   notation, a note is written up to the next one struck where it
   was played up to it: a key still down as the next note is struck,
   and let go within a grid unit of it (or 150 ms, `Recorder.Legato`,
