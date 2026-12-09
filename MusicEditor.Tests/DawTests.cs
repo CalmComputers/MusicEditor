@@ -745,6 +745,52 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void ABusChosenInTheListIsWhatCommandsActOnWhereverTheyAreRunFrom()
+    {
+        using var ui = Start();
+        var track = _engine.Strips.Keys.Single();
+        Keys(ui, "c", "ctrl+b", "ctrl+b");
+        var buses = _engine.Strips.Where(s => s.Value).Select(s => s.Key).OrderBy(k => k).ToList();
+        Keys(ui, "tab", "down");
+        ui.Expect("Bus 1, bus");
+        // Its mixer is its own all the way through: a key pressed inside it is the bus's too.
+        ui.Press("alt+p");
+        _engine.Asked.Clear();
+        ui.Press("f5");
+        ui.Expect("Muted");
+        Assert.Contains($"mute {buses[0]} True", _engine.Asked);
+        Assert.DoesNotContain($"mute {track} True", _engine.Asked);
+        Keys(ui, "f5", "escape");
+        // A command of the score's, run from the palette, leaves the list on the bus.
+        Command(ui, "Time 3 4");
+        ui.Press("down");
+        ui.Expect("Bus 2, bus");
+        ui.Press("up");
+        ui.Expect("Bus 1, bus");
+        // Delete Track from the palette deletes the bus the list is on, and not a track.
+        Command(ui, "Delete Track");
+        ui.Expect("Delete the bus Bus 1? Yes button alt y");
+        ui.Press("enter");
+        ui.Expect("Deleted Bus 1");
+        ui.Wait(10);
+        Assert.Equal(new[] { buses[1] }, _engine.Strips.Where(s => s.Value).Select(s => s.Key));
+        Assert.Single(_engine.Strips, s => !s.Value);
+        // And so does Delete, in the list.
+        ui.Press("down");
+        ui.Expect("Bus 2, bus");
+        ui.Press("delete");
+        ui.Expect("Delete the bus Bus 2? Yes button alt y");
+        ui.Press("enter");
+        ui.Expect("Deleted Bus 2");
+        ui.Wait(10);
+        Assert.DoesNotContain(_engine.Strips, s => s.Value);
+        ui.Press("down");
+        ui.Expect("Master");
+        ui.Press("delete");
+        ui.Expect("The master cannot be deleted");
+    }
+
+    [Fact]
     public void RecordingWithNoKeyboardSaysSo()
     {
         using var ui = Start();

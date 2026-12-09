@@ -426,9 +426,14 @@ dialog has closed, since a widget made in the window while a dialog
 is open belongs to the dialog.
 
 The track list holds the tracks, then the buses ("Reverb, bus"), then
-"Master". The mixer's commands act on the strip chosen there while
-the list is where the user is, and otherwise on the timeline's
-track's:
+"Master". Delete there deletes the track or bus it is on. The
+mixer's commands act on one strip (`Instance.Target`): in the track
+list, the one it is on; in the timeline, its track's; in a dialog
+opened on a strip, that strip's throughout; and anywhere else, as in
+the palette or a patch tree, the one last chosen from the list or the
+timeline, so that Delete Track run from the palette deletes the bus
+the list was on. The list is kept on its bus by which bus it is
+(`_listStrip`), not by its row, as tracks and buses come and go:
 
 - Volume Up and Down (Alt+Equals, Alt+Dash) a dB at a time, and
   Volume, typed; Pan Left and Right (Alt+Comma, Alt+Period) a tenth

@@ -220,14 +220,19 @@ public static class MusicEditorProgram
             _tracks = new ListBox(_app, "Tracks", TrackNames());
             _tracks.Changed += () =>
             {
+                if (_syncingTracks || _tracks.SelectedIndex < 0)
+                    return;
                 // A bus or the master is chosen for the mixer's sake, and
                 // leaves the timeline on its track.
-                if (_tracks.SelectedIndex == _session.TrackIndex || _tracks.SelectedIndex < 0
-                    || _tracks.SelectedIndex >= _session.Score.Tracks.Count)
+                _listStrip = RowStrip(_tracks.SelectedIndex);
+                if (_listStrip is not null || _tracks.SelectedIndex == _session.TrackIndex)
                     return;
                 _session.TrackIndex = _tracks.SelectedIndex;
                 _timeline.Reset();
             };
+            // Delete in the list deletes the track or bus it is on, as the
+            // Delete Track command does.
+            _tracks.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteTrack);
             _timeline.Focus();
 
             _app.StartTicker(5).Tick += Pulse;
@@ -262,7 +267,7 @@ public static class MusicEditorProgram
         /// <summary>The strip whose trees are shown in the window: the one
         /// last chosen from the timeline or the track list, so that going
         /// into a tree does not change whose it is.</summary>
-        private StripRef _treeTarget = StripRef.Master;
+        private StripRef _treeTarget = StripRef.Part(0);
         private IWidgetContainer? _treesIn;
         private readonly List<string> _treesShown = new();
 
@@ -286,9 +291,7 @@ public static class MusicEditorProgram
         {
             if (_controller is null)
                 return;
-            if (_treeStrip is null && (_timeline.IsFocused || _tracks.IsFocused))
-                _treeTarget = Target();
-            var strip = _treeStrip ?? _treeTarget;
+            var strip = Target();
             var home = _treeHome ?? _app;
             var wanted = new List<(string Tag, string Name)>();
             // A strip that has gone, as a bus deleted, has no trees.
@@ -525,11 +528,31 @@ public static class MusicEditorProgram
         /// list, the one chosen there; in the timeline, its track's.</summary>
         private StripRef Target()
         {
+            // A dialog opened on a strip is that strip's throughout.
+            if (_treeStrip is { } held)
+                return held;
+            if (_tracks.IsFocused)
+                return _treeTarget = _listStrip ?? StripRef.Part(_session.Track.Part);
+            if (_timeline.IsFocused)
+                return _treeTarget = StripRef.Part(_session.Track.Part);
+            // Anywhere else, as in the palette, a dialog, or a patch tree, it
+            // is the strip last chosen from the track list or the timeline:
+            // a command run from the palette acts on what the player was on.
+            return _mixer.StripOf(_treeTarget) is not null && !_treeTarget.IsPart
+                ? _treeTarget
+                : _treeTarget = StripRef.Part(_session.Track.Part);
+        }
+
+        /// <summary>The bus, or the master, the track list is on; null
+        /// while it is on a track, which is then the timeline's.</summary>
+        private StripRef? _listStrip;
+
+        private StripRef? RowStrip(int row)
+        {
             var tracks = _session.Score.Tracks.Count;
-            var row = _tracks.SelectedIndex;
-            if (_tracks.IsFocused && row >= tracks)
-                return row - tracks < _mixer.Mix.Buses.Count ? StripRef.Bus(_mixer.Mix.Buses[row - tracks].Id) : StripRef.Master;
-            return StripRef.Part(_session.Track.Part);
+            if (row < tracks)
+                return null;
+            return row - tracks < _mixer.Mix.Buses.Count ? StripRef.Bus(_mixer.Mix.Buses[row - tracks].Id) : StripRef.Master;
         }
 
         private string StripName(StripRef strip) => strip.Kind switch
@@ -544,14 +567,28 @@ public static class MusicEditorProgram
         private void SyncTracks()
         {
             var names = TrackNames();
-            // A bus or the master stays chosen while the list is where the
-            // user is; otherwise the list follows the timeline's track.
-            var onStrip = _tracks.IsFocused && _tracks.SelectedIndex >= _session.Score.Tracks.Count
-                && _tracks.SelectedItem?.Value is { } chosen ? names.ToList().IndexOf(chosen) : -1;
-            _tracks.SetItems(names);
-            _session.TrackIndex = Math.Clamp(_session.TrackIndex, 0, _session.Score.Tracks.Count - 1);
-            _tracks.SelectedIndex = onStrip >= 0 ? onStrip : _session.TrackIndex;
+            var tracks = _session.Score.Tracks.Count;
+            _session.TrackIndex = Math.Clamp(_session.TrackIndex, 0, tracks - 1);
+            // The list stays on the bus or the master it was on, found again
+            // by what it is and not by where it was, since tracks and buses
+            // come and go; on a track, it follows the timeline's.
+            var row = _listStrip switch
+            {
+                { IsBus: true } bus when _mixer.Mix.Buses.FindIndex(b => b.Id == bus.Id) is >= 0 and var at => tracks + at,
+                { IsMaster: true } => names.Count - 1,
+                _ => _session.TrackIndex,
+            };
+            if (row < tracks)
+                _listStrip = null;
+            _syncingTracks = true;
+            if (!names.SequenceEqual(_tracks.Items.Select(i => i.Value ?? "")))
+                _tracks.SetItems(names);
+            if (_tracks.SelectedIndex != row)
+                _tracks.SelectedIndex = row;
+            _syncingTracks = false;
         }
+
+        private bool _syncingTracks;
 
         private void OnScoreChanged()
         {
