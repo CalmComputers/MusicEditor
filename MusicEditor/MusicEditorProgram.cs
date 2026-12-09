@@ -81,6 +81,19 @@ public static class MusicEditorProgram
             {
                 Keywords = new[] { "music", "crotchet", "quaver", "quarter", "names", "british", "american" },
             },
+            new SettingDescriptor.Choice(
+                "What is said of notes",
+                "Whether notes are named one by one, a chord by its name as jazz or classical players say it, or only lengths are said and the notes are heard.",
+                Options: () => new[] { "Note names", "Chord names, jazz", "Chord names, classical", "Lengths only" },
+                Get: () => Math.Clamp(s.ChordNames, 0, 3),
+                Set: i =>
+                {
+                    s.ChordNames = i;
+                    return null;
+                })
+            {
+                Keywords = new[] { "music", "chord", "jazz", "classical", "names", "inversion", "slash" },
+            },
             new SettingDescriptor.Toggle(
                 "Play notes as the cursor moves",
                 "Landing on a note or chord in the timeline sounds it.",
@@ -211,6 +224,7 @@ public static class MusicEditorProgram
             };
             _engine.SetClickGain(Mixer.Gain(_settings.MetronomeDb));
             _session.Names = _settings.BritishNames ? Names.British : Names.American;
+            _session.Chords = (ChordNaming)Math.Clamp(_settings.ChordNames, 0, 3);
             _savedVersion = _session.Version;
 
             _timeline = new TimelineView(_app, _session, context.Shell.Bindings)
@@ -586,6 +600,7 @@ public static class MusicEditorProgram
             // The names follow the setting, which the Settings screen can
             // change while this is open.
             _session.Names = _settings.BritishNames ? Names.British : Names.American;
+            _session.Chords = (ChordNaming)Math.Clamp(_settings.ChordNames, 0, 3);
             if (_rendering is { IsCompleted: true } done)
             {
                 _rendering = null;
@@ -2739,6 +2754,9 @@ public static class MuseScore
 public sealed class MusicEditorSettings
 {
     public bool BritishNames { get; set; }
+
+    /// <summary>What is said of the notes at a place, a <see cref="ChordNaming"/>.</summary>
+    public int ChordNames { get; set; }
     public bool SoundMoves { get; set; } = true;
     public string MuseScorePath { get; set; } = "";
     public string LastFolder { get; set; } = "";

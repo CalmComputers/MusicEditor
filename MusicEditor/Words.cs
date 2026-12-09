@@ -157,7 +157,9 @@ public static class Words
     /// quarter", "half rest", and "tied" when it is tied to what follows.</summary>
     /// <param name="unpitched">The element is a drum's: its notes are
     /// not named, and more than one are counted.</param>
-    public static string Element(Element element, Names names, bool unpitched = false)
+    /// <param name="chord">What its notes are said as in place of their
+    /// names: a chord's name.</param>
+    public static string Element(Element element, Names names, bool unpitched = false, string? chord = null)
     {
         var duration = Duration(element.Written, names);
         if (element.IsTuplet)
@@ -167,6 +169,7 @@ public static class Words
         var text = unpitched ? element.Notes.Count == 1 ? duration : $"{element.Notes.Count} notes, {duration}"
             // A slide is said in the order it is played: "E 2 slides to C 3".
             : element.Slid is { } slid ? string.Join(" slides to ", slid.Select(n => PitchName(n.Pitch))) + " " + duration
+            : chord is not null ? chord + " " + duration
             : string.Join(", ", element.Notes.Select(n => PitchName(n.Pitch))) + " " + duration;
         if (element.Notes.All(n => n.Tied))
             text += " tied";

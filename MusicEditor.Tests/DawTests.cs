@@ -1440,6 +1440,49 @@ public sealed class DawTests : IDisposable
         Assert.Null(poly.Tracks[0].Measures[0][0].Slid);
     }
 
+    /// <summary>With the setting for it a chord is read by its name, or
+    /// nothing is said but lengths; and what is said of while selecting
+    /// is heard, where it is the one note or chord at a place (Rory, 10
+    /// December 2026).</summary>
+    [Fact]
+    public void AChordIsReadByItsNameAndWhatIsSelectedIsHeard()
+    {
+        using var ui = Start();
+        var settings = ui.Shell.Settings.Get("musiceditor", MusicEditorJsonContext.Default.MusicEditorSettings);
+        Keys(ui, "shift+c", "shift+e", "shift+g", "f", "g", "ctrl+home");
+        ui.Expect("C 4, E 4, G 4 quarter");
+        // Selecting one thing sounds it, as landing on it does.
+        _engine.TakeNotesOn();
+        ui.Press("shift+right");
+        ui.Expect("C 4, E 4, G 4 quarter selected");
+        Assert.Equal(new[] { 60, 64, 67 }, _engine.TakeNotesOn().OrderBy(k => k));
+        // A stretch of them is not played through.
+        ui.Press("shift+end");
+        ui.Spoken();
+        Assert.Empty(_engine.TakeNotesOn());
+        settings.ChordNames = (int)ChordNaming.Jazz;
+        ui.Wait(10);
+        Keys(ui, "ctrl+end", "ctrl+home");
+        ui.Expect("C major quarter");
+        ui.Press("right");
+        ui.Expect("F 4 quarter");
+        settings.ChordNames = (int)ChordNaming.Classical;
+        Keys(ui, "ctrl+home", "delete", "shift+e", "shift+g", "shift+c", "ctrl+home");
+        ui.Wait(10);
+        Keys(ui, "ctrl+end", "ctrl+home");
+        ui.Expect("C major, first inversion quarter");
+        // Only lengths: a note typed is heard and not said.
+        settings.ChordNames = (int)ChordNaming.Off;
+        ui.Wait(10);
+        Keys(ui, "ctrl+end", "ctrl+home");
+        ui.Expect("3 notes, quarter");
+        ui.Press("ctrl+end");
+        ui.Press("d");
+        ui.ExpectNoSpeech();
+        ui.Press("left");
+        ui.Expect("quarter");
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

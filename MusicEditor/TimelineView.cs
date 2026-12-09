@@ -323,13 +323,13 @@ public sealed class TimelineView : Widget, ICommandOwner
                 if (_session.ChordNote >= 0 && _session.ChordNote < element.Notes.Count)
                 {
                     var note = element.Notes[_session.ChordNote];
-                    parts.Add((Track.Unpitched ? "note" : Words.PitchName(note.Pitch)) + (note.Tied ? " tied" : ""));
+                    parts.Add((Nameless ? "note" : Words.PitchName(note.Pitch)) + (note.Tied ? " tied" : ""));
                 }
                 else
-                    parts.Add(Words.Element(element, Names, Track.Unpitched));
+                    parts.Add(Named(element, pos.Bar));
                 break;
             case At.Inside { Element: var element }:
-                parts.Add($"inside {Words.Element(element, Names, Track.Unpitched)}, {Words.Beats(pos.Offset - element.Offset, time)} in");
+                parts.Add($"inside {Named(element, pos.Bar)}, {Words.Beats(pos.Offset - element.Offset, time)} in");
                 break;
             case At.Gap gap:
                 parts.Add($"empty, {Words.Beats(gap.End - pos.Offset, time)}");
@@ -395,6 +395,18 @@ public sealed class TimelineView : Widget, ICommandOwner
         else
             Hear(element);
     }
+
+    /// <summary>Whether notes go unnamed here: a drum's, or with the
+    /// setting that has only lengths said.</summary>
+    private bool Nameless => Track.Unpitched || _session.Chords == ChordNaming.Off;
+
+    /// <summary>An element as it is said: its notes by name, or with the
+    /// setting for it the chord they make where they make one, or
+    /// nothing but its length.</summary>
+    private string Named(Element element, int bar) =>
+        Words.Element(element, Names, Nameless,
+            Nameless || element.IsRest ? null
+                : Chords.Name(element.Notes.Select(n => n.Pitch).ToList(), _session.Chords, Score.KeyFor(Track, bar).Fifths));
 
     /// <summary>Sounds an element as it is played: a chord together, a
     /// slide from its first note to its last.</summary>
@@ -1056,13 +1068,17 @@ public sealed class TimelineView : Widget, ICommandOwner
         var crossed = Spanned(low, high);
         string what;
         if (crossed.Count == 1)
-            what = Words.Element(crossed[0].Element, Names, Track.Unpitched);
+            what = Named(crossed[0].Element, crossed[0].Bar);
         else if (crossed.Count == 0)
             what = "empty, " + Words.Beats(high - low, Score.TimeAt(Math.Min(from.Bar, target.Bar)));
         else
             what = Count(crossed.Select(c => c.Element));
         Refresh();
         Say($"{what} {(growing ? "selected" : "unselected")}");
+        // What is said of is heard, as it is when it is landed on: the one note
+        // or chord at a place, and not a stretch of them, each of which is short.
+        if (crossed.Count == 1 && !crossed[0].Element.IsRest && SoundsMoves?.Invoke() == true)
+            Hear(crossed[0].Element);
     }
 
     private static Fraction Distance(Fraction a, Fraction b) => a >= b ? a - b : b - a;
@@ -1371,7 +1387,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         Refresh();
         // A drum's note has no name to say: it is heard, and where the cursor
         // has gone on to is not read in its place.
-        if (Track.Unpitched)
+        if (Nameless)
             App.Quiet();
         else
             Say(Words.PitchName(pitch));

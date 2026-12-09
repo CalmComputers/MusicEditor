@@ -510,6 +510,30 @@ name, and the appearance, then OK and Cancel.
   name the program gave (a preset's, an appearance's, "Track 2") is
   changed for it.
 
+What is said of the notes at a place is a setting ("What is said of
+notes", `ChordNaming`; Rory, 10 December 2026): their names, as
+before; the chord they make, as a jazz player names it or as a
+classical one does; or lengths only, the notes being heard, as a
+drum's are. `Chords.Name` names a chord from its notes (Chords.cs
+says how): three different notes or more, each tried as the root
+against a table of shapes, a shape of four or more allowed without
+its fifth; the best root is the one that leaves nothing out, then
+the one in the bass, then the plainer shape, then one in the key the
+track is written in. The root is named as its note is spelled. A
+chord tone in the bass is an inversion, "C major 7, inversion 2" or
+"C major seventh, second inversion"; a bass that is no note of the
+chord above it is a slash chord, "C major over D", which is also
+chosen over a whole-chord name that leaves its fifth out. A
+classical player has no sixth chords, so C E G A is A minor seventh
+in first inversion. Notes that make no known chord, two notes, one
+note, and a slide are said as notes. The length follows as it always
+has: "C major quarter". Roman numerals are not said.
+
+Whatever is said of a note or chord is heard too, where notes are
+played as the cursor moves: landed on, and, while selecting, the one
+element a move took in; a stretch of several is counted and not
+played, each being short.
+
 A slide (Rory, 10 December 2026; `Marks.SlideUp`, `Marks.SlideDown`,
 `Element.Slid`) is a chord whose notes are struck one straight after
 another, from the lowest up or the highest down, each held until the

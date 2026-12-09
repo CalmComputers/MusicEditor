@@ -184,6 +184,9 @@ public sealed class Session
 
     public Track Track => Score.Tracks[Math.Clamp(TrackIndex, 0, Score.Tracks.Count - 1)];
 
+    /// <summary>What is said of the notes at a place: a setting.</summary>
+    public ChordNaming Chords;
+
     public Names Names
     {
         get => Root.Names;
