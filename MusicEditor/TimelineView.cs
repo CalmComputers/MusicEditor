@@ -286,6 +286,12 @@ public sealed class TimelineView : Widget, ICommandOwner
         Refresh();
     }
 
+    /// <summary>Undo and Redo, for where the timeline is not: the track
+    /// list, while it is on a bus and the timeline is out of reach.</summary>
+    public void Undo() => UndoRedo(undo: true);
+
+    public void Redo() => UndoRedo(undo: false);
+
     /// <summary>The track, or the whole score, is another: read afresh.</summary>
     public void Reset()
     {
@@ -405,8 +411,13 @@ public sealed class TimelineView : Widget, ICommandOwner
             "Short and detached: played for half its length");
         Add("Tenuto", "Marks", KeyCombo.Plain(Key.Char('u')), () => ToggleMark(Marks.Tenuto),
             "Held for its full length");
-        Add("Accent", "Marks", KeyCombo.Plain(Key.Char('v')), () => ToggleMark(Marks.Accent),
+        Add("Accent", "Marks", KeyCombo.Plain(Key.Char('x')), () => ToggleMark(Marks.Accent),
             "Louder than the notes around it");
+        Add("Velocity Up", "Change", KeyCombo.Plain(Key.Char('v')), () => ChangeVelocity(1),
+            "Strikes the note a little harder: its velocity, from 1 to 127");
+        Add("Velocity Down", "Change", KeyCombo.WithShift(Key.Char('v')), () => ChangeVelocity(-1));
+        Add("Velocity Up 10", "Change", KeyCombo.WithAlt(Key.Char('v')), () => ChangeVelocity(10));
+        Add("Velocity Down 10", "Change", KeyCombo.AltShift(Key.Char('v')), () => ChangeVelocity(-10));
         Add("Marcato", "Marks", KeyCombo.Plain(Key.Char('o')), () => ToggleMark(Marks.Marcato),
             "A strong accent");
         Add("Fermata", "Marks", KeyCombo.WithShift(Key.Char('h')), () => ToggleMark(Marks.Fermata),
@@ -831,7 +842,7 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// of what was copied, how long it lasts with its ties joined up, and
     /// its pitches (none is a rest).</summary>
     private sealed record ClipNote(Fraction Start, Fraction Length, Pitch[] Pitches, Marks Marks, int[] Velocities,
-        double[] Lates);
+        double[] Lates, double?[] Releases);
 
     private sealed record Clip(Fraction Span, List<ClipNote> Notes);
 
@@ -885,7 +896,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             }
             notes.Add(new ClipNote(Score.Absolute(new Pos(bar, element.Offset)) - origin, length,
                 element.Notes.Select(n => n.Pitch).ToArray(), element.Marks,
-                element.Notes.Select(n => n.Velocity).ToArray(), element.Notes.Select(n => n.Late).ToArray()));
+                element.Notes.Select(n => n.Velocity).ToArray(), element.Notes.Select(n => n.Late).ToArray(),
+                element.Notes.Select(n => n.Release).ToArray()));
         }
         return new Clip(span, notes);
     }
@@ -1566,7 +1578,7 @@ public sealed class TimelineView : Widget, ICommandOwner
             var length = Score.Length(chain);
             var (start, snapped) = Recorder.Snap(Score, new Pos(first, head.Offset), length, grid);
             changed |= start != Score.Absolute(new Pos(first, head.Offset)) || snapped != length
-                || head.Notes.Any(n => n.Late != 0);
+                || head.Notes.Any(n => n.Late != 0 || n.Release is not null);
             for (var i = 0; i < head.Notes.Count; i++)
                 loose.Add(new Recorder.Loose(start, snapped, head.Notes[i].Pitch.Midi, head.Notes[i].Velocity,
                     head.Notes[i].Pitch, i == 0 ? head.Marks : Marks.None));
@@ -1631,6 +1643,45 @@ public sealed class TimelineView : Widget, ICommandOwner
         Edited();
     }
 
+    /// <summary>How hard a note is struck where nothing has said: by its
+    /// marks, as it is played.</summary>
+    private static int VelocityOf(Element element, Note note) =>
+        note.Velocity > 0 ? note.Velocity
+        : (element.Marks & Marks.Marcato) != 0 ? 118 : (element.Marks & Marks.Accent) != 0 ? 104 : 80;
+
+    /// <summary>Strikes notes harder or softer: the note just typed or
+    /// under the cursor, the one note picked in a chord, or every note
+    /// selected. A note that had no velocity of its own starts from what
+    /// its marks give it. Several presses running are one step of undo.</summary>
+    private void ChangeVelocity(int by)
+    {
+        var notes = new List<(Element Element, Note Note)>();
+        if (_session.HasSelection)
+        {
+            foreach (var (bar, element) in _session.Selected().Where(s => !s.Element.IsRest))
+                foreach (var note in element.Notes)
+                    // A tied note is struck once, where it begins.
+                    if (_session.TiedRun(bar, element, note.Pitch) is { Count: > 0 } run && run[0].Note == note)
+                        notes.Add((element, note));
+        }
+        else if (Target() is var (bar, element, only))
+        {
+            foreach (var pitch in only is { } one ? new List<Pitch> { one } : element.Notes.Select(n => n.Pitch).ToList())
+                if (_session.TiedRun(bar, element, pitch) is { Count: > 0 } run)
+                    notes.Add(run[0]);
+        }
+        if (notes.Count == 0)
+        {
+            Say("No note here");
+            return;
+        }
+        _session.RememberOnce("velocity");
+        foreach (var (element, note) in notes)
+            note.Velocity = Math.Clamp(VelocityOf(element, note) + by, 1, 127);
+        Say($"velocity {notes[0].Note.Velocity}");
+        Edited();
+    }
+
     private void Remark(Pos pos, ClipNote note)
     {
         Remark(pos, note.Marks);
@@ -1638,7 +1689,7 @@ public sealed class TimelineView : Widget, ICommandOwner
             return;
         for (var i = 0; i < note.Pitches.Length; i++)
             if (landed.Notes.FirstOrDefault(n => n.Pitch == note.Pitches[i]) is { } kept)
-                (kept.Velocity, kept.Late) = (note.Velocities[i], note.Lates[i]);
+                (kept.Velocity, kept.Late, kept.Release) = (note.Velocities[i], note.Lates[i], note.Releases[i]);
     }
 
     private void Remark(Pos pos, Marks marks)

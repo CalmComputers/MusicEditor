@@ -192,7 +192,7 @@ heard in place of the reading.
   nothing else; T ties; R respells. A semitone is named as the key
   names it, else a natural, else a sharp going up and a flat going
   down (`Spelling`).
-- Marks (`Marks`, flags on an element): S staccato, U tenuto, V
+- Marks (`Marks`, flags on an element): S staccato, U tenuto, X
   accent, O marcato, Shift+H fermata, each a toggle on the note or on every
   note selected; a fermata goes on a rest too. They are read after
   the note ("C 4 quarter, staccato"), written as MusicXML
@@ -200,6 +200,11 @@ heard in place of the reading.
   resized, or copied. On a tied note they are on its first piece.
   Playback halves a staccato, holds a tenuto, and plays the accents
   louder; a fermata is not played yet.
+- V and Shift+V strike a note a little harder and softer, its
+  velocity up and down by 1, and with Alt by 10; where a note had no
+  velocity of its own it starts from what its marks give it. They act
+  on what the pitch changes act on, and several presses running are
+  one step of undo.
 - W goes to the start of the track, as Control+Home does.
 - Q quantizes and H humanizes, the notes selected or with none the
   whole track. Quantize brings each note to the grid, its start
@@ -434,13 +439,15 @@ dialog has closed, since a widget made in the window while a dialog
 is open belongs to the dialog.
 
 The track list holds the tracks, then the buses ("Reverb, bus"), then
-"Master". Delete there deletes the track or bus it is on. The
-mixer's commands act on one strip (`Instance.Target`): in the track
-list, the one it is on; in the timeline, its track's; in a dialog
-opened on a strip, that strip's throughout; and anywhere else, as in
-the palette or a patch tree, the one last chosen from the list or the
-timeline, so that Delete Track run from the palette deletes the bus
-the list was on. The list is kept on its bus by which bus it is
+"Master". Delete there deletes the track or bus it is on, and
+Control+Z and Y are passed on to the timeline. While the list is on a
+bus or the master there is no timeline, which is a track's: it is
+hidden until the list is on a track again, so nothing of a track is
+in reach from a bus. The
+mixer's commands act on one strip (`Instance.Target`): the bus or
+master the list is on, or with the list on a track the timeline's
+track's; and in a dialog opened on a strip, that strip's throughout.
+So Delete Track run from the palette deletes the bus the list is on. The list is kept on its bus by which bus it is
 (`_listStrip`), not by its row, as tracks and buses come and go:
 
 - Volume Up and Down (Alt+Equals, Alt+Dash) a dB at a time, and
@@ -479,16 +486,22 @@ Keyboard Mode (F8) turns between two uses of it:
 - Live, the default: the keyboard plays. Record (F9) plays from the
   cursor after a bar counted in, and again, or Space, ends the take,
   which is written into the score as one change ("Recorded 12 notes,
-  1 voice added"). `Recorder` makes it notation: starts are rounded
-  to the grid within their bar and lengths to grid units, so the
+  1 voice added"). A take is written on the grid and played as it
+  was played: `Recorder` makes it notation, each note's start rounded
+  to the grid within its bar and its length to grid units, so the
   digit keys choose the resolution and a triplet grid gives triplets;
-  a note that runs up to a grid unit into the next is cut where the
-  next begins; notes struck together and let go within a grid unit of
-  each other are one chord; and whatever still overlaps goes to the
-  next voice of the same staff that will take it, a new voice where
-  none will, up to four. A take goes in beside what is there, by the
-  score's rules, on the cursor's staff. Each note keeps how hard it
-  was struck (`Note.Velocity`), which is how it plays.
+  and each note keeps how far from the grid it was struck
+  (`Note.Late`) and how much longer or shorter than written its key
+  was down (`Note.Release`), which are how it sounds. Quantize is
+  what brings the playing to the grid, by clearing both. In the
+  notation, a note that runs up to a grid unit into the next is cut
+  where the next begins; notes struck together and let go within a
+  grid unit of each other are one chord; and whatever still overlaps
+  goes to the next voice of the same staff that will take it, a new
+  voice where none will, up to four. A take goes in beside what is
+  there, by the score's rules, on the cursor's staff. Each note keeps
+  how hard it was struck (`Note.Velocity`). The file keeps the three
+  as a note's `attack`, `release` and `dynamics`.
 - Step entry: each key is a note typed, for the current duration, as
   a letter is, named as the key signature names it; with Shift held
   the keys join one chord (`TimelineView.EnterKey`).

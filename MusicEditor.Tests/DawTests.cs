@@ -823,6 +823,98 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void ATakeIsWrittenOnTheGridAndPlayedAsItWasPlayed()
+    {
+        _engine.Keyboard = true;
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("f9");
+        ui.Wait(2100);
+        // A C a little early and short, an E a tenth of a beat late and held past the beat.
+        _engine.Keys.Add(new KeyEvent(0.0, 60, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(0.7, 60, 0, true));
+        _engine.Keys.Add(new KeyEvent(1.1, 64, 0.5f, true));
+        _engine.Keys.Add(new KeyEvent(2.3, 64, 0, true));
+        ui.Wait(1500);
+        ui.Press("f9");
+        ui.Expect("Recorded 2 notes");
+        // Written as two quarters on the beat.
+        ui.Press("right");
+        ui.Expect("E 4 quarter");
+        ui.Wait(10);
+        // Played where and for as long as the keys were.
+        var played = _engine.NotesOf(strip);
+        Assert.Equal(new[] { (0.0, 0.7), (1.1, 1.2) }, played.Select(n => (Math.Round(n.Start, 6), Math.Round(n.Length, 6))));
+        // Quantize is what brings the playing to the grid.
+        Keys(ui, "ctrl+a");
+        ui.Press("q");
+        ui.Expect("Quantized 2 notes");
+        ui.Wait(10);
+        Assert.Equal(new[] { 0.0, 1.0 }, _engine.NotesOf(strip).Select(n => n.Start));
+        Assert.All(_engine.NotesOf(strip), n => Assert.InRange(n.Length, 0.9, 1.0));
+        // Both go to the file and come back.
+        var score = Score.New();
+        score.Place(score.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 4), new[] { new Pitch(0, 0, 4) });
+        score.Tracks[0].Measures[0][0].Notes[0].Release = -0.25;
+        var file = MusicXml.Write(score);
+        Assert.Contains("release=\"-0.25\"", file);
+        Assert.Equal(-0.25, MusicXml.Read(file).Tracks[0].Measures[0][0].Notes[0].Release);
+        Assert.Null(MusicXml.Read(MusicXml.Write(Score.New())).Tracks[0].Measures[0].FirstOrDefault()?.Notes[0].Release);
+    }
+
+    [Fact]
+    public void VStrikesANoteHarderAndShiftVSofter()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("c");
+        // Mezzo forte, 80, where nothing has said.
+        ui.Press("v");
+        ui.Expect("velocity 81");
+        ui.Press("alt+v");
+        ui.Expect("velocity 91");
+        ui.Press("shift+v");
+        ui.Expect("velocity 90");
+        ui.Press("alt+shift+v");
+        ui.Expect("velocity 80");
+        Keys(ui, "alt+v", "alt+v", "alt+v", "alt+v", "alt+v");
+        ui.Press("alt+v");
+        ui.Expect("velocity 127");
+        ui.Wait(10);
+        Assert.Equal(1f, _engine.NotesOf(strip).Single().Velocity);
+        // The presses were one step of undo.
+        ui.Press("ctrl+z");
+        ui.Wait(10);
+        Assert.Equal(80 / 127f, _engine.NotesOf(strip).Single().Velocity);
+        // Every note selected, each from where it was.
+        Keys(ui, "d", "ctrl+a");
+        ui.Press("shift+v");
+        ui.Wait(10);
+        Assert.All(_engine.NotesOf(strip), n => Assert.Equal(79 / 127f, n.Velocity));
+    }
+
+    [Fact]
+    public void OnABusThereIsNoTimeline()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "ctrl+b", "tab", "down");
+        ui.Expect("Bus 1, bus");
+        // Tab has nowhere else to go: the timeline is a track's.
+        ui.Press("tab");
+        ui.ExpectNoSpeech();
+        // Undo still answers, from the list.
+        ui.Press("f5");
+        ui.Expect("Muted");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid mute");
+        // Back on a track, the timeline is there again.
+        ui.Press("up");
+        ui.Expect("Track 1");
+        ui.Press("tab");
+        ui.Expect("timeline empty, 3 beats");
+    }
+
+    [Fact]
     public void RecordingWithNoKeyboardSaysSo()
     {
         using var ui = Start();

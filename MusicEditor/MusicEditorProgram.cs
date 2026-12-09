@@ -225,6 +225,8 @@ public static class MusicEditorProgram
                 // A bus or the master is chosen for the mixer's sake, and
                 // leaves the timeline on its track.
                 _listStrip = RowStrip(_tracks.SelectedIndex);
+                // On a bus or the master there is no timeline: it is a track's.
+                _timeline.Hidden = _listStrip is not null;
                 if (_listStrip is not null || _tracks.SelectedIndex == _session.TrackIndex)
                     return;
                 _session.TrackIndex = _tracks.SelectedIndex;
@@ -233,6 +235,10 @@ public static class MusicEditorProgram
             // Delete in the list deletes the track or bus it is on, as the
             // Delete Track command does.
             _tracks.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteTrack);
+            // Undo and Redo are the timeline's; in the list they are passed
+            // on to it, since on a bus the timeline cannot be gone to.
+            _tracks.BindKey(KeyCombo.WithCtrl(Key.Char('z')), KeyPhase.Press, () => _timeline.Undo());
+            _tracks.BindKey(KeyCombo.WithCtrl(Key.Char('y')), KeyPhase.Press, () => _timeline.Redo());
             _timeline.Focus();
 
             _app.StartTicker(5).Tick += Pulse;
@@ -267,7 +273,6 @@ public static class MusicEditorProgram
         /// <summary>The strip whose trees are shown in the window: the one
         /// last chosen from the timeline or the track list, so that going
         /// into a tree does not change whose it is.</summary>
-        private StripRef _treeTarget = StripRef.Part(0);
         private IWidgetContainer? _treesIn;
         private readonly List<string> _treesShown = new();
 
@@ -532,16 +537,12 @@ public static class MusicEditorProgram
             // A dialog opened on a strip is that strip's throughout.
             if (_treeStrip is { } held)
                 return held;
-            if (_tracks.IsFocused)
-                return _treeTarget = _listStrip ?? StripRef.Part(_session.Track.Part);
-            if (_timeline.IsFocused)
-                return _treeTarget = StripRef.Part(_session.Track.Part);
-            // Anywhere else, as in the palette, a dialog, or a patch tree, it
-            // is the strip last chosen from the track list or the timeline:
-            // a command run from the palette acts on what the player was on.
-            return _mixer.StripOf(_treeTarget) is not null && !_treeTarget.IsPart
-                ? _treeTarget
-                : _treeTarget = StripRef.Part(_session.Track.Part);
+            // The list on a bus or the master: that is the strip, wherever
+            // the player is, until the list is on a track again. The
+            // timeline is out of reach meanwhile, so nothing of a track is.
+            if (_listStrip is { } chosen && _mixer.StripOf(chosen) is not null)
+                return chosen;
+            return StripRef.Part(_session.Track.Part);
         }
 
         /// <summary>The bus, or the master, the track list is on; null
@@ -581,6 +582,7 @@ public static class MusicEditorProgram
             };
             if (row < tracks)
                 _listStrip = null;
+            _timeline.Hidden = _listStrip is not null;
             _syncingTracks = true;
             if (!names.SequenceEqual(_tracks.Items.Select(i => i.Value ?? "")))
                 _tracks.SetItems(names);
@@ -711,6 +713,9 @@ public static class MusicEditorProgram
             var written = Recorder.Quantise(held, score, _playback.Performance, _timeline.CurrentDuration);
             var outcome = Recorder.Write(score, _session.Track, written);
             _session.Pos = _recordFrom;
+            // The take went into the score long after the step of undo it
+            // belongs to was begun: the engine is given the score again now.
+            Sync();
             var said = $"Recorded {outcome.Notes} {(outcome.Notes == 1 ? "note" : "notes")}";
             if (outcome.Voices > 0)
                 said += $", {outcome.Voices} {(outcome.Voices == 1 ? "voice" : "voices")} added";

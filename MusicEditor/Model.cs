@@ -34,7 +34,15 @@ public sealed class Note
     /// part of the notation: Humanize sets it and Quantize clears it.</summary>
     public double Late;
 
-    public Note Clone() => new() { Pitch = Pitch, Tied = Tied, Velocity = Velocity, Late = Late };
+    /// <summary>How much longer than written the note is held, in quarter
+    /// notes, shorter when it is less than nothing: where it was played
+    /// in from a keyboard, it sounds for as long as its key was down.
+    /// Null where nothing says, and the note is as long as its marks
+    /// make it. Like <see cref="Late"/> it is how the note is played and
+    /// not how it is written, and Quantize clears it.</summary>
+    public double? Release;
+
+    public Note Clone() => new() { Pitch = Pitch, Tied = Tied, Velocity = Velocity, Late = Late, Release = Release };
 }
 
 /// <summary>What a note is marked with, apart from its pitch and length:
@@ -537,7 +545,7 @@ public sealed class Score
         var pitches = chain[0].Element.Notes.Select(n => n.Pitch).ToList();
         var tiedOut = chain[^1].Element.Notes.Count > 0 && chain[^1].Element.Notes.All(n => n.Tied);
         var marks = chain[0].Element.Marks;
-        var played = chain[0].Element.Notes.Select(n => (n.Pitch, n.Velocity, n.Late)).ToList();
+        var played = chain[0].Element.Notes.Select(n => (n.Pitch, n.Velocity, n.Late, n.Release)).ToList();
         foreach (var (b, e) in chain)
             track.Measures[b].Remove(e);
         var refusal = pitches.Count > 0 && made is null
@@ -550,9 +558,9 @@ public sealed class Score
             if (Lookup(track, start) is At.On { Element: var remade })
             {
                 remade.Marks |= marks;
-                foreach (var (pitch, velocity, late) in played)
+                foreach (var (pitch, velocity, late, release) in played)
                     if (remade.Notes.FirstOrDefault(n => n.Pitch == pitch) is { } note)
-                        (note.Velocity, note.Late) = (velocity, late);
+                        (note.Velocity, note.Late, note.Release) = (velocity, late, release);
             }
             return null;
         }

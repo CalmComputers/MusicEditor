@@ -363,7 +363,7 @@ public sealed class MusicEditorTests
         ui.Expect("staccato");
         ui.Press("w");
         ui.Expect("C 4 quarter");
-        ui.Press("v");
+        ui.Press("x");
         ui.Expect("accent");
         Keys(ui, "right", "left");
         ui.Expect("C 4 quarter, accent");

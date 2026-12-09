@@ -14,14 +14,16 @@ public static class Recorder
     /// <summary>A note ready to be written: where it starts in the
     /// score, how long it is, and which key, how hard.</summary>
     public readonly record struct Written(Pos Start, Fraction Length, int Key, int Velocity, Pitch? Spelled = null,
-        Marks Marks = Marks.None);
+        Marks Marks = Marks.None, double Late = 0, double? Release = null);
 
     /// <summary>A note on its way to the grid: where it starts from the
     /// start of the piece and how long it is, in whole notes; its key
     /// and how hard; and, for a note that was written already, the name
-    /// it had and its marks.</summary>
+    /// it had and its marks. For a note played in, how much later than
+    /// the grid it was struck and how long its key was down go with it,
+    /// in quarter notes: it is written on the grid and played as it was.</summary>
     public readonly record struct Loose(Fraction Start, Fraction Length, int Key, int Velocity, Pitch? Spelled = null,
-        Marks Marks = Marks.None);
+        Marks Marks = Marks.None, double Late = 0, double? Played = null);
 
     /// <summary>What a take came to.</summary>
     public readonly record struct Outcome(int Notes, int Voices, int Dropped);
@@ -88,7 +90,11 @@ public static class Recorder
                 ? score.Absolute(new Pos(bar + 1, Fraction.Zero))
                 : score.Absolute(new Pos(bar, offset));
             var units = Math.Max(1, Units((held.Off - held.On) / 4));
-            notes.Add(new Loose(start, grid * units, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127)));
+            // How far from the grid it was struck, to be played so: the
+            // place it is written at, less the place it was played at.
+            var late = (into - Fraction.Min(offset, length_).ToDouble()) * 4;
+            notes.Add(new Loose(start, grid * units, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127),
+                Late: late, Played: Math.Max(0, held.Off - held.On)));
         }
         return Tidy(notes, score, grid);
     }
@@ -144,7 +150,9 @@ public static class Recorder
                     notes[k] = notes[k] with { Length = shortest };
             i = j;
         }
-        return notes.Select(n => new Written(score.Locate(n.Start), n.Length, n.Key, n.Velocity, n.Spelled, n.Marks)).ToList();
+        // How long each was held, against how long it is now written.
+        return notes.Select(n => new Written(score.Locate(n.Start), n.Length, n.Key, n.Velocity, n.Spelled, n.Marks, n.Late,
+            n.Played is { } played ? played - n.Length.ToDouble() * 4 : null)).ToList();
     }
 
     /// <summary>Writes a take into a track, beside what is there. A note
@@ -194,7 +202,7 @@ public static class Recorder
             {
                 element.Marks |= note.Marks;
                 if (element.Notes.FirstOrDefault(n => n.Pitch == pitch) is { } written)
-                    written.Velocity = note.Velocity;
+                    (written.Velocity, written.Late, written.Release) = (note.Velocity, note.Late, note.Release);
             }
         }
         return new Outcome(placed, voices, dropped);

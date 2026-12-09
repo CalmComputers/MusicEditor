@@ -179,7 +179,9 @@ public sealed class Playback
                         // or a tenth of itself; the accents are louder.
                         var marks = element.Marks;
                         var millisecond = bpm / 60000;
-                        var sounding = (marks & Marks.Staccato) != 0 ? length * 0.5
+                        // A note played in sounds for as long as its key was down.
+                        var sounding = note.Release is { } release ? Math.Max(millisecond, length + release)
+                            : (marks & Marks.Staccato) != 0 ? length * 0.5
                             : (marks & Marks.Tenuto) != 0 ? length - millisecond
                             : length - Math.Min(20 * millisecond, length * 0.1);
                         var velocity = note.Velocity > 0 ? note.Velocity / 127f

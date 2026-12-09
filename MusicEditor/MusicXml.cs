@@ -201,6 +201,11 @@ public static class MusicXml
                                 if (note.Late != 0)
                                     xml.Add(new XAttribute("attack",
                                         (note.Late * divisions).ToString("0.####", CultureInfo.InvariantCulture)));
+                                // And how much longer than written it is held: on a
+                                // note of tied pieces, than all of them together.
+                                if (note.Release is { } release)
+                                    xml.Add(new XAttribute("release",
+                                        (release * divisions).ToString("0.####", CultureInfo.InvariantCulture)));
                                 if (n > 0)
                                     xml.Add(new XElement("chord"));
                                 var pitch = new XElement("pitch", new XElement("step", StepNames[note.Pitch.Step]));
@@ -748,6 +753,8 @@ public static class MusicXml
                                             Velocity = ParseDouble(child.Attribute("dynamics")?.Value) is { } dynamics
                                                 ? Math.Clamp((int)Math.Round(dynamics * 0.9), 1, 127) : 0,
                                             Late = (ParseDouble(child.Attribute("attack")?.Value) ?? 0) / divisions,
+                                            Release = ParseDouble(child.Attribute("release")?.Value) is { } release
+                                                ? release / divisions : null,
                                         });
                                     element.Sort();
                                 }
