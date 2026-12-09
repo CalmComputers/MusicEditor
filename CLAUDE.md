@@ -119,7 +119,8 @@ The cursor is a time, not an element (`Pos`: a measure and an offset),
 and what is there is looked up each time (`Score.Lookup`: an element
 starting there, the inside of one, empty space, or past the end).
 Nothing holds a reference to an element across edits. One past the
-last measure is a place, read "double barline", and writing there
+last measure is a place, read "double barline" as it is come to and
+as the bar and beat it would be by Control+Shift+J, and writing there
 makes the measure; a file is written with a final barline there, and
 a plain final barline read from a file is not kept as a passenger.
 

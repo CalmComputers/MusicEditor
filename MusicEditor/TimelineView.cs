@@ -327,7 +327,9 @@ public sealed class TimelineView : Widget, ICommandOwner
             return $"bar {playing.Bar + 1} {Words.Beat(playing.Beat, playing.Percent, always: true)}, playing";
         var pos = _session.Pos;
         var time = Score.TimeAt(pos.Bar);
-        var where = pos.Bar >= Score.Bars.Count ? "double barline" : Words.Position(pos.Bar, pos.Offset, time);
+        // The place after the last bar is said as a place like any other:
+        // the bar it would be, were it written.
+        var where = Words.Position(pos.Bar, pos.Offset, time);
         return $"{where}. {Words.Key(Score.KeyAt(pos.Bar))}, {Words.Time(time)}, {Words.Tempo(Score.TempoAt(pos.Bar))}";
     }
 

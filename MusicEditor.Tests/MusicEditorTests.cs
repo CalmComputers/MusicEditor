@@ -410,6 +410,20 @@ public sealed class MusicEditorTests
     }
 
     [Fact]
+    public void WhereAmISaysTheBarAndBeatAtTheEndOfThePieceToo()
+    {
+        using var ui = Start();
+        // A whole note fills the one bar: the cursor is past it, at the double barline.
+        Keys(ui, "1", "c");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("bar 2 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
+        // Coming to it is still said as what it is.
+        Keys(ui, "left");
+        ui.Press("right");
+        ui.Expect("double barline");
+    }
+
+    [Fact]
     public void PageKeysMoveAMeasureAndKeepTheBeat()
     {
         using var ui = Start();
