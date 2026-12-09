@@ -680,6 +680,37 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void ATakeSoundsForAsLongAsEachKeyWasHeld()
+    {
+        // Short, long enough to be tied over the barline, a chord let go
+        // unevenly, and legato: each is written on the grid and sounds as played.
+        var score = Score.New();
+        var held = new[]
+        {
+            new Recorder.Held(0.03, 0.40, 60, 0.7f),
+            new Recorder.Held(1.02, 2.33, 62, 0.7f),
+            new Recorder.Held(3.01, 5.72, 65, 0.7f),
+            new Recorder.Held(6.00, 6.90, 60, 0.7f),
+            new Recorder.Held(6.02, 7.40, 64, 0.7f),
+            new Recorder.Held(8.00, 8.60, 60, 0.7f),
+            new Recorder.Held(8.50, 9.30, 62, 0.7f),
+        };
+        var written = Recorder.Quantise(held, score, Playback.Perform(score), new Fraction(1, 16));
+        Assert.Equal(0, Recorder.Write(score, score.Tracks[0], written).Dropped);
+        // As it is, and as a file gives it back.
+        foreach (var heard in new[] { score, MusicXml.Read(MusicXml.Write(score)) })
+        {
+            var notes = Playback.Perform(heard).Notes;
+            Assert.Equal(held.Length, notes.Count);
+            foreach (var key in held)
+            {
+                var note = notes.Single(n => (int)n.Pitch == key.Key && Math.Abs(n.Start - key.On) < 0.001);
+                Assert.Equal(key.Off - key.On, note.Length, 3);
+            }
+        }
+    }
+
+    [Fact]
     public void RecordWritesDownWhatTheKeyboardPlayed()
     {
         _engine.Keyboard = true;
