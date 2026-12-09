@@ -194,12 +194,14 @@ public sealed class Playback
                         // the two are struck: an instrument slurs or glides only
                         // where both are held at once. The same pitch struck
                         // again is let go first.
+                        var written = start + element.Offset.ToDouble() * 4;
+                        var struck = Math.Max(0, written + note.Late);
                         if ((marks & Marks.Slur) != 0 && score.Following(track, endBar, end) is { } after
                             && !after.Element.IsRest)
                         {
                             var reach = (score.Absolute(new Pos(after.Bar, after.Element.Offset))
                                 - score.Absolute(new Pos(b, element.Offset))).ToDouble() * 4
-                                + after.Element.Notes.Min(n => n.Late) - note.Late;
+                                + after.Element.Notes.Min(n => n.Late) - (struck - written);
                             sounding = Math.Max(millisecond,
                                 after.Element.Has(note.Pitch) ? reach - millisecond : reach + Slurred);
                         }
@@ -207,7 +209,7 @@ public sealed class Playback
                             : (marks & Marks.Marcato) != 0 ? 118 / 127f
                             : (marks & Marks.Accent) != 0 ? 104 / 127f : Velocity;
                         performance.Notes.Add(new PlayedNote(track.Part,
-                            Math.Max(0, start + element.Offset.ToDouble() * 4 + note.Late), sounding,
+                            struck, sounding,
                             Math.Clamp(note.Pitch.Midi, 0, 127), velocity));
                     }
                 }

@@ -231,11 +231,12 @@ heard in place of the reading.
   it there, and leaves its length alone, written and played: a note
   played in still sounds for as long as its key was down. "Position
   and length" rounds its length to grid units too and plays it as
-  written. Legato "As it falls" does no more; "As it was played"
-  slurs a note that ran into the next one, or was slurred already,
-  and takes the slur off one that did not, stopping it short of the
-  next by what it was short by; "Throughout" slurs every note into
-  the next. Legato is the slur and never a length: how long a note
+  written. The second list is Slurs. "Keep as they are" does no
+  more. "Where notes overlap", which it starts on, slurs a note that
+  ran into the next one, or was slurred already, and takes the slur
+  off one that did not, stopping it short of the next by what it was
+  short by. "Every note" slurs every note into the next. Legato is
+  the slur and never a length: how long a note
   is played (`Note.Release`) is for live play and Humanize. The notes are
   written again as a take from the keyboard is written
   (`Recorder.Tidy`, `Recorder.Write`), so what then overlaps goes to

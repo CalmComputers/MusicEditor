@@ -708,6 +708,39 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void QuantizeSlursNotesThatWerePlayedOverlapping()
+    {
+        _engine.Keyboard = true;
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("f9");
+        ui.Wait(2100);
+        // A C held until just after the E is down, and the E let go before the G.
+        _engine.Keys.Add(new KeyEvent(0.02, 60, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(1.08, 60, 0, true));
+        _engine.Keys.Add(new KeyEvent(1.03, 64, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(1.7, 64, 0, true));
+        _engine.Keys.Add(new KeyEvent(2.01, 67, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(2.9, 67, 0, true));
+        ui.Wait(1900);
+        ui.Press("f9");
+        ui.Expect("Recorded 3 notes");
+        // Quantize starts on slurring where notes overlap.
+        Keys(ui, "ctrl+a", "q", "tab");
+        ui.Expect("Slurs list Where notes overlap");
+        ui.Press("enter");
+        ui.Wait(10);
+        var played = _engine.NotesOf(strip);
+        Assert.Equal(new[] { 0.0, 1.0, 2.0 }, played.Select(n => n.Start));
+        Assert.Equal(1.0 + Playback.Slurred, played[0].Length, 6);
+        Assert.Equal(0.67, played[1].Length, 6);
+        Keys(ui, "ctrl+home");
+        ui.Expect("C 4 quarter, slur");
+        ui.Press("right");
+        ui.Expect("E 4 quarter");
+    }
+
+    [Fact]
     public void ASlurGoesToTheFileAsOneSlurAndComesBack()
     {
         var score = Score.New();

@@ -1703,17 +1703,17 @@ public sealed class TimelineView : Widget, ICommandOwner
     /// <summary>What Quantize does about notes that run into the next:
     /// nothing; keeps those that did running into it and those that did
     /// not short of it; or runs every note into the next.</summary>
-    public enum QuantizeLegato { AsItFalls, AsPlayed, Throughout }
+    public enum QuantizeSlurs { Keep, Overlapping, All }
 
     /// <summary>Brings notes to the grid: each one's start is rounded to
     /// it within its bar, and it is played exactly where it is written.
     /// Its length is left alone, written and played, or is rounded to
     /// grid units and played as written, as <paramref name="what"/>
-    /// says; then <paramref name="legato"/> has its say on each note
+    /// says; then <paramref name="slurs"/> has its say on each note
     /// with one after it. They are taken out and written again as a
     /// take from the keyboard is, so a note that then overlaps another
     /// of a different length goes to another voice.</summary>
-    public void Quantize(QuantizeWhat what, QuantizeLegato legato)
+    public void Quantize(QuantizeWhat what, QuantizeSlurs slurs)
     {
         var grid = CurrentDuration;
         var notes = new List<Quantized>();
@@ -1754,15 +1754,15 @@ public sealed class TimelineView : Widget, ICommandOwner
             Say("Nothing to quantize");
             return;
         }
-        if (legato != QuantizeLegato.AsItFalls)
+        if (slurs != QuantizeSlurs.Keep)
         {
             // Within a fiftieth of a beat of the next is into it.
             const double Touching = 0.02;
             foreach (var note in notes)
             {
                 // The note after it: as written, for what was played; as
-                // it now falls, for legato throughout.
-                var next = legato == QuantizeLegato.Throughout
+                // it now falls, for a slur on every note.
+                var next = slurs == QuantizeSlurs.All
                     ? notes.Where(n => n.Start > note.Start).OrderBy(n => n.Start).FirstOrDefault()
                     : notes.Where(n => n.Was > note.Was).OrderBy(n => n.Was).FirstOrDefault();
                 if (next is null || next.Start <= note.Start)
@@ -1770,7 +1770,10 @@ public sealed class TimelineView : Widget, ICommandOwner
                 var reach = next.Start - note.Start;
                 var beats = reach.ToDouble() * 4;
                 var sounds = note.Sounds ?? note.Length.ToDouble() * 4;
-                if (legato == QuantizeLegato.Throughout || note.WasSlurred || note.Ended >= next.Struck - Touching)
+                // A note that was typed, and never played, overlaps nothing: it is as it is marked.
+                if (slurs == QuantizeSlurs.Overlapping && note.WasSounded is null)
+                    continue;
+                if (slurs == QuantizeSlurs.All || note.WasSlurred || note.Ended >= next.Struck - Touching)
                 {
                     // Into the next is a slur, which is how it is played
                     // whatever is done to either note afterwards.

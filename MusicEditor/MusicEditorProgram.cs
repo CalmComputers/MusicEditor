@@ -1394,17 +1394,17 @@ public static class MusicEditorProgram
             var dialog = _app.OpenDialog();
             var what = new ListBox(dialog, "Quantize", new[] { "Position", "Position and length" });
             what.SelectedIndex = Math.Clamp(_settings.QuantizeWhat, 0, 1);
-            var legato = new ListBox(dialog, "Legato", new[] { "As it falls", "As it was played", "Throughout" });
-            legato.SelectedIndex = Math.Clamp(_settings.QuantizeLegato, 0, 2);
+            var legato = new ListBox(dialog, "Slurs", new[] { "Keep as they are", "Where notes overlap", "Every note" });
+            legato.SelectedIndex = Math.Clamp(_settings.QuantizeSlurs, 0, 2);
             var ok = new Button(dialog, "OK");
             var cancel = new Button(dialog, "Cancel");
             ok.Activated += () =>
             {
                 _settings.QuantizeWhat = Math.Max(0, what.SelectedIndex);
-                _settings.QuantizeLegato = Math.Max(0, legato.SelectedIndex);
+                _settings.QuantizeSlurs = Math.Max(0, legato.SelectedIndex);
                 dialog.Close();
                 _timeline.Quantize((TimelineView.QuantizeWhat)_settings.QuantizeWhat,
-                    (TimelineView.QuantizeLegato)_settings.QuantizeLegato);
+                    (TimelineView.QuantizeSlurs)_settings.QuantizeSlurs);
             };
             cancel.Activated += dialog.Close;
             _app.SetPrimary(ok);
@@ -2541,10 +2541,10 @@ public sealed class MusicEditorSettings
 
     /// <summary>What Quantize brings to the grid, 0 where notes start and
     /// 1 that and their lengths; and what it does about notes that run
-    /// into the next, 0 nothing, 1 as they were played, 2 legato
-    /// throughout: as last chosen.</summary>
+    /// into the next, 0 keeps the slurs there are, 1 slurs where notes
+    /// overlap, 2 slurs every note: as last chosen.</summary>
     public int QuantizeWhat { get; set; }
-    public int QuantizeLegato { get; set; }
+    public int QuantizeSlurs { get; set; } = 1;
 
     /// <summary>Where CalmSynth.clap is; blank is where CalmSynth puts it.</summary>
     public string PluginPath { get; set; } = "";
