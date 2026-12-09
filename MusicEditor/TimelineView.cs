@@ -1217,7 +1217,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         var what = undo ? _session.Undo() : _session.Redo();
         if (what is null)
         {
-            Announce(undo ? "Nothing to undo" : "Nothing to redo");
+            Say(undo ? "Nothing to undo" : "Nothing to redo");
             return;
         }
         Leave();
@@ -1228,10 +1228,17 @@ public sealed class TimelineView : Widget, ICommandOwner
             Refresh();
             Say($"{(undo ? "Undid" : "Redid")} {what}");
         }
-        else
+        else if (IsFocused)
         {
             Announce($"{(undo ? "Undid" : "Redid")} {what}");
             Refresh(landing: true, force: true);
+        }
+        else
+        {
+            // Asked for from elsewhere in the program: what was undone is
+            // said, and the timeline is read when it is next come to.
+            Refresh();
+            App.Announce($"{(undo ? "Undid" : "Redid")} {what}");
         }
         Edited();
     }

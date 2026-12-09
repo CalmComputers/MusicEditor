@@ -894,6 +894,40 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void UndoAndRedoAnswerEverywhere()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "c", "d");
+        // In the mixer: the slider goes back with the mix, and says where it now is.
+        ui.Press("alt+p");
+        Keys(ui, "down", "down", "down");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid volume of Track 1", "0 dB");
+        Assert.Equal($"gain {strip} 1", _engine.Asked.Last(a => a.StartsWith("gain")));
+        ui.Press("ctrl+y");
+        ui.Expect("Redid volume of Track 1", "-3 dB");
+        Assert.Equal($"gain {strip} 0.708", _engine.Asked.Last(a => a.StartsWith("gain")));
+        // A step that is the score's is undone from here too, and said.
+        Keys(ui, "ctrl+z");
+        ui.Press("ctrl+z");
+        ui.Expect("Undid note");
+        ui.Press("escape");
+        ui.Expect("timeline empty, 3 beats");
+        // In the track list.
+        ui.Press("tab");
+        ui.Press("ctrl+y");
+        ui.Expect("Redid note");
+        // In a box of text it is the box's own: the score is left alone.
+        Command(ui, "Tempo");
+        ui.Type("9");
+        ui.Press("ctrl+z");
+        ui.Press("escape");
+        ui.Press("tab");
+        ui.Expect("timeline empty, 2 beats");
+    }
+
+    [Fact]
     public void OnABusThereIsNoTimeline()
     {
         using var ui = Start();

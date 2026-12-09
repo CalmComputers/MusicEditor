@@ -187,6 +187,7 @@ public static class MusicEditorProgram
             {
                 if (kept is Mix mix)
                     _mixer.Restore(mix, _session.Score);
+                _mixerShows?.Invoke();
             };
             _tagPrefix = $"musiceditor{Environment.ProcessId:x}-{Interlocked.Increment(ref _instancesMade)}";
             // The controller is built in only where there is a real engine
@@ -235,10 +236,6 @@ public static class MusicEditorProgram
             // Delete in the list deletes the track or bus it is on, as the
             // Delete Track command does.
             _tracks.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteTrack);
-            // Undo and Redo are the timeline's; in the list they are passed
-            // on to it, since on a bus the timeline cannot be gone to.
-            _tracks.BindKey(KeyCombo.WithCtrl(Key.Char('z')), KeyPhase.Press, () => _timeline.Undo());
-            _tracks.BindKey(KeyCombo.WithCtrl(Key.Char('y')), KeyPhase.Press, () => _timeline.Redo());
             _timeline.Focus();
 
             _app.StartTicker(5).Tick += Pulse;
@@ -1302,6 +1299,11 @@ public static class MusicEditorProgram
         /// of each of its sends. A level at the bottom of its slider is off.</summary>
         private bool _mixerOpen;
 
+        /// <summary>Puts the mixer dialog's controls where the mix has
+        /// them, while it is open: after an undo or redo, which puts
+        /// another mix in the place of the one they were set from.</summary>
+        private Action? _mixerShows;
+
         private void OpenMixer()
         {
             // One at a time: the program's commands answer in a dialog too.
@@ -1309,71 +1311,94 @@ public static class MusicEditorProgram
                 return;
             _mixerOpen = true;
             var strip = Target();
-            var setting = _mixer.Setting(strip);
+            // The strip's settings as the mix has them now, asked for each
+            // time: a step of undo replaces the mix, and what was held
+            // from before it would be nobody's.
+            StripSetting Now() => _mixer.Setting(strip);
             const double Bottom = -60;
+            var shows = new List<Action>();
             var dialog = _app.OpenDialog();
-            var volume = new Slider(dialog, "Volume", Math.Max(setting.Db, Bottom), Bottom, 12, 1, 6, " dB");
+            var volume = new Slider(dialog, "Volume", Math.Max(Now().Db, Bottom), Bottom, 12, 1, 6, " dB");
             volume.Changed += () =>
             {
+                // Set from the mix, as after an undo, it is no change to keep.
+                var db = volume.Number <= Bottom ? -90 : volume.Number;
+                if (db == Now().Db || (db == -90 && Now().Db <= Bottom))
+                    return;
                 _session.RememberOnce($"volume of {StripName(strip)}", aside: true);
-                setting.Db = volume.Number <= Bottom ? -90 : volume.Number;
+                Now().Db = db;
                 _mixer.Changed(strip);
                 UpdateTaskName();
             };
+            shows.Add(() => volume.Number = Math.Max(Now().Db, Bottom));
             // Space plays from a slider, as it does from the timeline; on a
             // check box it is the box's own.
             void Plays(Slider slider) =>
                 slider.BindKey(KeyCombo.Plain(Key.Space), KeyPhase.Press, () => TogglePlay(fromStart: false));
             Plays(volume);
             // Each with its automation a Tab on.
-            _ = new EnvelopeView(dialog, _session, _timeline, () => FaderLane(strip, pan: false));
-            var pan = new Slider(dialog, "Pan", setting.Pan * 100, -100, 100, 5, 25, "%");
+            var volumeLane = new EnvelopeView(dialog, _session, _timeline, () => FaderLane(strip, pan: false));
+            var pan = new Slider(dialog, "Pan", Now().Pan * 100, -100, 100, 5, 25, "%");
             pan.Changed += () =>
             {
+                if (pan.Number / 100 == Now().Pan)
+                    return;
                 _session.RememberOnce($"pan of {StripName(strip)}", aside: true);
-                setting.Pan = pan.Number / 100;
+                Now().Pan = pan.Number / 100;
                 _mixer.Changed(strip);
                 UpdateTaskName();
             };
+            shows.Add(() => pan.Number = Now().Pan * 100);
             Plays(pan);
-            _ = new EnvelopeView(dialog, _session, _timeline, () => FaderLane(strip, pan: true));
-            var mute = new CheckBox(dialog, "Mute", setting.Mute);
+            var panLane = new EnvelopeView(dialog, _session, _timeline, () => FaderLane(strip, pan: true));
+            shows.Add(volumeLane.Refresh);
+            shows.Add(panLane.Refresh);
+            var mute = new CheckBox(dialog, "Mute", Now().Mute);
             mute.Changed += () =>
             {
+                if (mute.Checked == Now().Mute)
+                    return;
                 _session.Remember(mute.Checked ? "mute" : "unmute", aside: true);
-                setting.Mute = mute.Checked;
+                Now().Mute = mute.Checked;
                 _mixer.Changed(strip);
                 UpdateTaskName();
             };
+            shows.Add(() => mute.Checked = Now().Mute);
             if (strip.IsPart)
             {
-                var solo = new CheckBox(dialog, "Solo", setting.Solo);
+                var solo = new CheckBox(dialog, "Solo", Now().Solo);
                 solo.Changed += () =>
                 {
+                    if (solo.Checked == Now().Solo)
+                        return;
                     _session.Remember(solo.Checked ? "solo" : "unsolo", aside: true);
-                    setting.Solo = solo.Checked;
+                    Now().Solo = solo.Checked;
                     _mixer.Changed(strip);
                     UpdateTaskName();
                 };
+                shows.Add(() => solo.Checked = Now().Solo);
             }
-            if (setting.Effect is not null)
+            if (Now().Effect is not null)
             {
-                var bypass = new CheckBox(dialog, "Bypass effect", setting.Bypass);
+                var bypass = new CheckBox(dialog, "Bypass effect", Now().Bypass);
                 bypass.Changed += () =>
                 {
+                    if (bypass.Checked == Now().Bypass)
+                        return;
                     _session.Remember(bypass.Checked ? "bypass" : "effect on", aside: true);
-                    setting.Bypass = bypass.Checked;
+                    Now().Bypass = bypass.Checked;
                     _mixer.Changed(strip);
                     UpdateTaskName();
                 };
+                shows.Add(() => bypass.Checked = Now().Bypass);
             }
             // Where the strip goes: the master, a bus, or nowhere but its sends.
             if (!strip.IsMaster)
             {
-                var buses = _mixer.Mix.Buses.Where(b => !(strip.IsBus && b.Id == strip.Id)).ToList();
+                var buses = _mixer.Mix.Buses.Where(b => !(strip.IsBus && b.Id == strip.Id)).Select(b => (b.Id, b.Name)).ToList();
                 var options = new[] { "Master" }.Concat(buses.Select(b => b.Name)).Append("Nothing").ToList();
-                int Chosen() => setting.Output == -1 ? 0 : setting.Output == -2 ? options.Count - 1
-                    : buses.FindIndex(b => b.Id == setting.Output) + 1;
+                int Chosen() => Now().Output == -1 ? 0 : Now().Output == -2 ? options.Count - 1
+                    : Math.Max(0, buses.FindIndex(b => b.Id == Now().Output) + 1);
                 var output = new ListBox(dialog, "Output", options);
                 output.SelectedIndex = Chosen();
                 output.Changed += () =>
@@ -1383,38 +1408,59 @@ public static class MusicEditorProgram
                         return;
                     var wanted = chosen == 0 ? -1 : chosen == options.Count - 1 ? -2 : buses[chosen - 1].Id;
                     _session.Remember("output", aside: true);
-                    setting.Output = wanted;
+                    Now().Output = wanted;
                     _mixer.Changed(strip, routing: true);
                     UpdateTaskName();
                     // The engine refuses what would have a strip hear itself.
-                    if (setting.Output != wanted)
+                    if (Now().Output != wanted)
                     {
                         _app.Announce("A strip cannot hear itself");
                         output.SelectedIndex = Chosen();
                     }
                 };
+                shows.Add(() =>
+                {
+                    if (output.SelectedIndex != Chosen())
+                        output.SelectedIndex = Chosen();
+                });
             }
-            foreach (var send in setting.Sends.ToList())
+            foreach (var (bus, port) in Now().Sends.Select(send => (send.Bus, send.Port)).ToList())
             {
-                var where = $"{StripName(StripRef.Bus(send.Bus))}{(send.Port > 0 ? " " + Mixer.PortNames[send.Port] : "")}";
-                var level = new Slider(dialog, $"Send to {where}", Math.Max(send.Db, Bottom), Bottom, 12, 1, 6, " dB");
+                // The send as the mix has it now; gone, as after an undo, its slider moves nothing.
+                SendSetting? Send() => Now().Sends.FirstOrDefault(send => send.Bus == bus && send.Port == port);
+                var where = $"{StripName(StripRef.Bus(bus))}{(port > 0 ? " " + Mixer.PortNames[port] : "")}";
+                var level = new Slider(dialog, $"Send to {where}", Math.Max(Send()!.Db, Bottom), Bottom, 12, 1, 6, " dB");
                 Plays(level);
                 level.Changed += () =>
                 {
+                    var db = level.Number <= Bottom ? -90 : level.Number;
+                    if (Send() is not { } now || db == now.Db || (db == -90 && now.Db <= Bottom))
+                        return;
                     // At the bottom the send is off, and is gone once the dialog is.
                     _session.RememberOnce($"send to {where}", aside: true);
-                    send.Db = level.Number <= Bottom ? -90 : level.Number;
+                    Send()!.Db = level.Number <= Bottom ? -90 : level.Number;
                     _mixer.Changed(strip, routing: true);
                     UpdateTaskName();
                 };
+                shows.Add(() =>
+                {
+                    if (Send() is { } send)
+                        level.Number = Math.Max(send.Db, Bottom);
+                });
             }
             // The strip's CalmSynth, a Tab on from its sliders.
             HoldTrees(dialog, strip);
+            _mixerShows = () =>
+            {
+                foreach (var show in shows)
+                    show();
+            };
             var close = new Button(dialog, "Close");
             close.Activated += () =>
             {
-                setting.Sends.RemoveAll(s => s.Db <= -90);
+                Now().Sends.RemoveAll(s => s.Db <= -90);
                 _mixerOpen = false;
+                _mixerShows = null;
                 ReleaseTrees();
                 dialog.Close();
             };
@@ -1917,6 +1963,11 @@ public static class MusicEditorProgram
             Add("Save As", "File", KeyCombo.CtrlShift(Key.Char('s')), () => SaveAs(), enabled: () => _dialogs is not null);
             Add("Export PDF", "File", KeyCombo.WithCtrl(Key.Char('p')), ExportPdf,
                 "Print notation, laid out by MuseScore", () => _dialogs is not null);
+            // Undo and Redo answer everywhere in the program: in the track
+            // list, a dialog, an automation lane. Where a widget has its
+            // own, as a box of text or a patch tree, the widget's is first.
+            Add("Undo", "Edit", KeyCombo.WithCtrl(Key.Char('z')), () => _timeline.Undo());
+            Add("Redo", "Edit", KeyCombo.WithCtrl(Key.Char('y')), () => _timeline.Redo());
             Add("Play From Start", "Play", KeyCombo.WithCtrl(Key.Space), () => TogglePlay(fromStart: true));
             Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,
                 "What the piece starts with: its tempo, time signature and key");

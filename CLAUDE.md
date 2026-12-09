@@ -260,6 +260,15 @@ where the user is, and can be rebound. The track list is a list beside
 the timeline, reached with Tab; choosing a track there changes the
 lane and keeps the time.
 
+Undo and Redo are the program's commands as well as the timeline's,
+so Control+Z and Control+Y answer everywhere in it: in the track
+list, a dialog, an automation lane. Where a widget has its own, as a
+box of text or a patch tree, the widget's comes first. Asked for from
+anywhere but the timeline, what was undone is said and the timeline
+is read when it is next come to; the Mixer dialog puts its controls
+where the mix now has them (`_mixerShows`), and holds no setting from
+before the step, which replaced the mix.
+
 The program's own commands: New, Open, Save, Save As, Export PDF,
 Export Audio, Project Settings (Alt+Enter: the first bar's tempo, time
 signature and key), Play From Start, New Track, New Voice, Rename Track,
@@ -439,8 +448,7 @@ dialog has closed, since a widget made in the window while a dialog
 is open belongs to the dialog.
 
 The track list holds the tracks, then the buses ("Reverb, bus"), then
-"Master". Delete there deletes the track or bus it is on, and
-Control+Z and Y are passed on to the timeline. While the list is on a
+"Master". Delete there deletes the track or bus it is on. While the list is on a
 bus or the master there is no timeline, which is a track's: it is
 hidden until the list is on a track again, so nothing of a track is
 in reach from a bus. The
