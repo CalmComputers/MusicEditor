@@ -1851,6 +1851,10 @@ public static class MusicEditorProgram
 
         private readonly List<KeyEvent> _computerKeys = new();
         private bool _computerKeyboard;
+
+        /// <summary>The keyboard of the Keyboard dialog, while it is open:
+        /// there a letter is a key of the piano, and no command.</summary>
+        private Widget? _pianoKeys;
         /// <summary>The note Z plays: the keyboard's centre note, middle C
         /// until it is moved.</summary>
         private int _centre = 60;
@@ -1876,6 +1880,7 @@ public static class MusicEditorProgram
                     + "the velocity. Control with the right and left brackets are the instrument's next and previous patch. "
                     + "F9 records, Space plays, Escape closes.",
             };
+            _pianoKeys = keys;
             var sounding = new Dictionary<char, int>();
             void Release(char c)
             {
@@ -1938,6 +1943,7 @@ public static class MusicEditorProgram
                 foreach (var c in sounding.Keys.ToList())
                     Release(c);
                 _computerKeyboard = false;
+                _pianoKeys = null;
                 ReleaseTrees();
                 dialog.Close();
                 LandOffTrees(always: true);
@@ -2353,7 +2359,12 @@ public static class MusicEditorProgram
             Add("Redo", "Edit", KeyCombo.WithCtrl(Key.Char('y')), () => _timeline.Redo());
             // W is the start of the track from anywhere, as it is in the
             // timeline; where a widget takes letters, they are the widget's.
-            Add("Go To Start", "Move", KeyCombo.Plain(Key.Char('w')), () => _timeline.ToStart());
+            Add("Go To Start", "Move", KeyCombo.Plain(Key.Char('w')), () =>
+            {
+                // On the Keyboard dialog's keyboard W is a key of the piano.
+                if (_pianoKeys is null || _app.FocusedWidget != _pianoKeys)
+                    _timeline.ToStart();
+            });
             Add("Play From Start", "Play", KeyCombo.WithCtrl(Key.Space), () => TogglePlay(fromStart: true));
             Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,
                 "What the piece starts with: its tempo, time signature and key");

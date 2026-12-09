@@ -343,12 +343,19 @@ public sealed class DawTests : IDisposable
         ui.Expect("C 4 quarter");
         ui.Press("escape");
         ui.Spoken();
+        // On the Keyboard dialog's keyboard it is a key of the piano, and the cursor stays.
+        Keys(ui, "ctrl+end", "alt+b");
+        ui.Spoken();
+        ui.Press("w");
+        ui.ExpectNoSpeech();
+        ui.Press("escape");
+        ui.Expect("timeline empty, 2 beats");
         // In a box of text it is a letter.
         ui.Press("f2");
         ui.Spoken();
         ui.Type("w");
         ui.Press("enter");
-        ui.Expect("timeline C 4 quarter");
+        ui.Expect("timeline empty, 2 beats");
         ui.Press("tab");
         ui.Expect("Tracks list w");
     }

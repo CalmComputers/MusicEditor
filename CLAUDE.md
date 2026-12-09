@@ -211,7 +211,8 @@ heard in place of the reading.
   one step of undo.
 - W goes to the start of the track, as Control+Home does. It is the
   program's command too, so it answers from the track list, a slider,
-  a dialog, saying what is there; in a box of text it is a letter.
+  a dialog, saying what is there; in a box of text it is a letter,
+  and on the Keyboard dialog's keyboard a key of the piano.
 - Q quantizes and H humanizes, the notes selected or with none the
   whole track. Quantize brings each note to the grid, its start
   rounded within its bar and its length to grid units, and writes
