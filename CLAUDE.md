@@ -930,13 +930,14 @@ what is played (the instance's `Sync`), saved as the score, and printed.
 section's (`Session.Scope`), and every edit is to it; `Session.Root`
 is the piece. Undo keeps the piece, sections and all.
 
-- New Section (Control+Shift+N) makes one, of one bar in the time and
-  key at the cursor, and goes into it. Its name is asked for as it is
-  made, as a new track's, voice's and bus's are, with the next
-  number's there to take; Escape makes nothing.
+- New Section (Control+Shift+N) makes one in the time and key at the
+  cursor, and goes into it. Its properties are asked for as it is
+  made (its name, with the next number's there to take, its length,
+  one bar unless another is typed, and whether it loops); Escape
+  makes nothing.
 - The Sections list is a Tab on from the track list, there once there
   is a section: "Song", then each section. Moving in it goes to that
-  timeline. F2 names a section; Delete deletes it, asked first where
+  timeline. F2 is a section's properties; Delete deletes it, asked first where
   it is used, with every place it is put and its automation.
 - Insert Section (Shift+Enter) puts one in this track at the cursor,
   and Insert Section In Every Track (Control+Shift+Enter) in all of
