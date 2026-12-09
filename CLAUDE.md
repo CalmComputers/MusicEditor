@@ -214,17 +214,28 @@ heard in place of the reading.
   a dialog, saying what is there; in a box of text it is a letter,
   and on the Keyboard dialog's keyboard a key of the piano.
 - Q quantizes and H humanizes, the notes selected or with none the
-  whole track. Quantize brings each note to the grid, its start
-  rounded within its bar and its length to grid units, and writes
-  them again as a take from the keyboard is written (`Recorder.Tidy`,
-  `Recorder.Write`), so what then overlaps goes to another voice; a
-  note keeps its name, its marks, and how hard it is struck. Humanize
+  whole track. Quantize asks, with two lists kept for the next time,
+  what goes to the grid and what becomes of notes that run into the
+  next. "Position" rounds each note's start within its bar and plays
+  it there, and leaves its length alone, written and played: a note
+  played in still sounds for as long as its key was down. "Position
+  and length" rounds its length to grid units too and plays it as
+  written. Legato "As it falls" does no more; "As it was played"
+  holds a note that ran into the next one until that now begins, and
+  stops one that did not short of it by what it was short by;
+  "Throughout" holds every note until the next begins. The notes are
+  written again as a take from the keyboard is written
+  (`Recorder.Tidy`, `Recorder.Write`), so what then overlaps goes to
+  another voice; a note keeps its name, its marks, and how hard it is
+  struck. Done from its dialog it says only what was not asked for:
+  voices added, notes left out. Humanize
   asks, with two sliders, by how many milliseconds and how much
   velocity, and changes how each note is played and not how it is
   written: `Note.Late`, a note's own offset in quarter notes, which
   the performance adds and the file keeps as the note's `attack`.
   Doing it again draws afresh from where the notes are written;
-  Quantize clears it. A note's velocity and lateness go with it when
+  Quantize clears it, and clears `Note.Release` only where the
+  lengths are quantized too. A note's velocity and lateness go with it when
   it is moved, resized, copied, or pasted.
 - Repeats. Control+R makes the bars the selection touches, or with
   none the bar the cursor is in, a repeat ("Repeat, bars 2 to 4"). It
@@ -516,7 +527,8 @@ Keyboard Mode (F8) turns between two uses of it:
   and each note keeps how far from the grid it was struck
   (`Note.Late`) and how much longer or shorter than written its key
   was down (`Note.Release`), which are how it sounds. Quantize is
-  what brings the playing to the grid, by clearing both. In the
+  what brings the playing to the grid: where it starts always, and
+  how long it lasts where that is asked for. In the
   notation, a note that runs up to a grid unit into the next is cut
   where the next begins; notes struck together and let go within a
   grid unit of each other are one chord; and whatever still overlaps

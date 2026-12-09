@@ -103,6 +103,7 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     /// <summary>Opens the dialog that asks how much to humanize by.</summary>
     public Action? AskHumanize { get; init; }
+    public Action? AskQuantize { get; init; }
 
     /// <summary>What Humanize draws from; a test gives it a seed.</summary>
     internal Random Chance { get; set; } = new();
@@ -471,8 +472,8 @@ public sealed class TimelineView : Widget, ICommandOwner
             "A strong accent");
         Add("Fermata", "Marks", KeyCombo.WithShift(Key.Char('h')), () => ToggleMark(Marks.Fermata),
             "A pause: held longer than written, as long as the player likes");
-        Add("Quantize", "Change", KeyCombo.Plain(Key.Char('q')), Quantize,
-            "Brings the notes selected, or with none the whole track, to the grid: where each starts and how long it is");
+        Add("Quantize", "Change", KeyCombo.Plain(Key.Char('q')), () => Post(() => AskQuantize?.Invoke()),
+            "Brings the notes selected, or with none the whole track, to the grid: where each starts, or that and how long it is");
         Add("Humanize", "Change", KeyCombo.Plain(Key.Char('h')), () => Post(() => AskHumanize?.Invoke()),
             "Plays the notes selected, or with none the whole track, a little off the beat and unevenly struck");
         Add("Rest", "Insert", KeyCombo.Plain(Key.Char('0')), InsertRest);
@@ -1695,18 +1696,29 @@ public sealed class TimelineView : Widget, ICommandOwner
         return all;
     }
 
+    /// <summary>What Quantize brings to the grid: where each note starts,
+    /// or that and how long it is.</summary>
+    public enum QuantizeWhat { Position, PositionAndLength }
+
+    /// <summary>What Quantize does about notes that run into the next:
+    /// nothing; keeps those that did running into it and those that did
+    /// not short of it; or runs every note into the next.</summary>
+    public enum QuantizeLegato { AsItFalls, AsPlayed, Throughout }
+
     /// <summary>Brings notes to the grid: each one's start is rounded to
-    /// it within its bar and its length to grid units, and it is played
-    /// exactly where it is written. They are taken out and written again
-    /// as a take from the keyboard is, so a note that then overlaps
-    /// another of a different length goes to another voice.</summary>
-    private void Quantize()
+    /// it within its bar, and it is played exactly where it is written.
+    /// Its length is left alone, written and played, or is rounded to
+    /// grid units and played as written, as <paramref name="what"/>
+    /// says; then <paramref name="legato"/> has its say on each note
+    /// with one after it. They are taken out and written again as a
+    /// take from the keyboard is, so a note that then overlaps another
+    /// of a different length goes to another voice.</summary>
+    public void Quantize(QuantizeWhat what, QuantizeLegato legato)
     {
         var grid = CurrentDuration;
-        var loose = new List<Recorder.Loose>();
+        var notes = new List<Quantized>();
         var taken = new List<(int Bar, Element Element)>();
         var seen = new HashSet<Element>();
-        var changed = false;
         foreach (var (bar, element) in Many())
         {
             if (seen.Contains(element))
@@ -1718,19 +1730,62 @@ public sealed class TimelineView : Widget, ICommandOwner
                     taken.Add(piece);
             var (first, head) = chain[0];
             var length = Score.Length(chain);
+            var was = Score.Absolute(new Pos(first, head.Offset));
             var (start, snapped) = Recorder.Snap(Score, new Pos(first, head.Offset), length, grid);
-            changed |= start != Score.Absolute(new Pos(first, head.Offset)) || snapped != length
-                || head.Notes.Any(n => n.Late != 0 || n.Release is not null);
             for (var i = 0; i < head.Notes.Count; i++)
-                loose.Add(new Recorder.Loose(start, snapped, head.Notes[i].Pitch.Midi, head.Notes[i].Velocity,
-                    head.Notes[i].Pitch, i == 0 ? head.Marks : Marks.None));
+            {
+                var note = head.Notes[i];
+                double? sounded = note.Release is { } release ? Math.Max(0, length.ToDouble() * 4 + release) : null;
+                var struck = was.ToDouble() * 4 + note.Late;
+                notes.Add(new Quantized
+                {
+                    Note = note, Marks = i == 0 ? head.Marks : Marks.None,
+                    Was = was, WasLength = length, WasSounded = sounded, Late = note.Late,
+                    Struck = struck, Ended = struck + (sounded ?? length.ToDouble() * 4),
+                    Start = start,
+                    Length = what == QuantizeWhat.PositionAndLength ? snapped : length,
+                    Sounds = what == QuantizeWhat.PositionAndLength ? null : sounded,
+                });
+            }
         }
-        if (loose.Count == 0)
+        if (notes.Count == 0)
         {
             Say("Nothing to quantize");
             return;
         }
-        if (!changed)
+        if (legato != QuantizeLegato.AsItFalls)
+        {
+            // Within a fiftieth of a beat of the next is into it.
+            const double Touching = 0.02;
+            foreach (var note in notes)
+            {
+                // The note after it: as written, for what was played; as
+                // it now falls, for legato throughout.
+                var next = legato == QuantizeLegato.Throughout
+                    ? notes.Where(n => n.Start > note.Start).OrderBy(n => n.Start).FirstOrDefault()
+                    : notes.Where(n => n.Was > note.Was).OrderBy(n => n.Was).FirstOrDefault();
+                if (next is null || next.Start <= note.Start)
+                    continue;
+                var reach = next.Start - note.Start;
+                var beats = reach.ToDouble() * 4;
+                var sounds = note.Sounds ?? note.Length.ToDouble() * 4;
+                var joined = note.Ended >= next.Struck - Touching;
+                if (legato == QuantizeLegato.AsPlayed && joined == sounds >= beats - 1e-9)
+                    continue;
+                // Short of the next by what it was short by, and by half the way there at most.
+                var gap = legato == QuantizeLegato.Throughout || joined ? 0
+                    : Math.Min(next.Struck - note.Ended, beats / 2);
+                if (what == QuantizeWhat.PositionAndLength)
+                {
+                    note.Length = reach;
+                    note.Sounds = gap > 0 ? beats - gap : null;
+                }
+                else
+                    note.Sounds = beats - gap;
+            }
+        }
+        if (notes.All(n => n.Start == n.Was && n.Length == n.WasLength && n.Late == 0
+            && (n.Sounds is { } now ? n.WasSounded is { } before && Math.Abs(now - before) < 1e-9 : n.WasSounded is null)))
         {
             Say("Already on the grid");
             return;
@@ -1738,17 +1793,35 @@ public sealed class TimelineView : Widget, ICommandOwner
         _session.Remember("quantize");
         foreach (var (bar, element) in taken)
             _session.RemoveElement(bar, element);
+        var loose = notes.Select(n => new Recorder.Loose(n.Start, n.Length, n.Note.Pitch.Midi, n.Note.Velocity,
+            n.Note.Pitch, n.Marks, Played: n.Sounds)).ToList();
         var outcome = Recorder.Write(Score, Track, Recorder.Tidy(loose, Score, grid));
         _session.Anchor = null;
         Settle();
+        // Asked for in a dialog, which the timeline is read after: only
+        // what the user did not ask for is said.
         Refresh();
-        var said = $"Quantized {outcome.Notes} {(outcome.Notes == 1 ? "note" : "notes")}";
-        if (outcome.Voices > 0)
-            said += $", {outcome.Voices} {(outcome.Voices == 1 ? "voice" : "voices")} added";
-        if (outcome.Dropped > 0)
-            said += $", {outcome.Dropped} left out";
-        Say(said);
+        if (outcome.Voices > 0 || outcome.Dropped > 0)
+        {
+            var said = $"Quantized {outcome.Notes} {(outcome.Notes == 1 ? "note" : "notes")}";
+            if (outcome.Voices > 0)
+                said += $", {outcome.Voices} {(outcome.Voices == 1 ? "voice" : "voices")} added";
+            if (outcome.Dropped > 0)
+                said += $", {outcome.Dropped} left out";
+            Say(said);
+        }
         Edited();
+    }
+
+    /// <summary>A note on its way through Quantize: what it was, and
+    /// what it is to be.</summary>
+    private sealed class Quantized
+    {
+        public required Note Note;
+        public Marks Marks;
+        public Fraction Was, WasLength, Start, Length;
+        public double? WasSounded, Sounds;
+        public double Late, Struck, Ended;
     }
 
     /// <summary>Plays notes a little off where they are written and

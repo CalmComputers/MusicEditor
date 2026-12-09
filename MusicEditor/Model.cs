@@ -39,7 +39,9 @@ public sealed class Note
     /// in from a keyboard, it sounds for as long as its key was down.
     /// Null where nothing says, and the note is as long as its marks
     /// make it. Like <see cref="Late"/> it is how the note is played and
-    /// not how it is written, and Quantize clears it.</summary>
+    /// not how it is written; Quantize clears it where it is asked to
+    /// bring lengths to the grid, and otherwise keeps how long the note
+    /// sounds.</summary>
     public double? Release;
 
     public Note Clone() => new() { Pitch = Pitch, Tied = Tied, Velocity = Velocity, Late = Late, Release = Release };

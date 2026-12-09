@@ -217,6 +217,7 @@ public static class MusicEditorProgram
                 Jump = AskJump,
                 AskGrid = AskGrid,
                 AskHumanize = AskHumanize,
+                AskQuantize = AskQuantize,
                 ScoreChanged = OnScoreChanged,
                 AskSection = AskSection,
                 AskTimes = AskTimes,
@@ -1385,6 +1386,33 @@ public static class MusicEditorProgram
             dialog.AnnounceOpened();
         }
 
+        /// <summary>What Quantize is to do, as two lists, kept for the
+        /// next time: what goes to the grid, and what becomes of notes
+        /// that run into the next.</summary>
+        private void AskQuantize()
+        {
+            var dialog = _app.OpenDialog();
+            var what = new ListBox(dialog, "Quantize", new[] { "Position", "Position and length" });
+            what.SelectedIndex = Math.Clamp(_settings.QuantizeWhat, 0, 1);
+            var legato = new ListBox(dialog, "Legato", new[] { "As it falls", "As it was played", "Throughout" });
+            legato.SelectedIndex = Math.Clamp(_settings.QuantizeLegato, 0, 2);
+            var ok = new Button(dialog, "OK");
+            var cancel = new Button(dialog, "Cancel");
+            ok.Activated += () =>
+            {
+                _settings.QuantizeWhat = Math.Max(0, what.SelectedIndex);
+                _settings.QuantizeLegato = Math.Max(0, legato.SelectedIndex);
+                dialog.Close();
+                _timeline.Quantize((TimelineView.QuantizeWhat)_settings.QuantizeWhat,
+                    (TimelineView.QuantizeLegato)_settings.QuantizeLegato);
+            };
+            cancel.Activated += dialog.Close;
+            _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
+            what.Focus();
+            dialog.AnnounceOpened();
+        }
+
         /// <summary>A decimal as an exact fraction: 2.5 is 5 over 2.</summary>
         private static Fraction? ParseDecimal(string text)
         {
@@ -2510,6 +2538,13 @@ public sealed class MusicEditorSettings
     /// it changes its velocity either way, as last set.</summary>
     public double HumanizeMilliseconds { get; set; } = 12;
     public int HumanizeVelocity { get; set; } = 8;
+
+    /// <summary>What Quantize brings to the grid, 0 where notes start and
+    /// 1 that and their lengths; and what it does about notes that run
+    /// into the next, 0 nothing, 1 as they were played, 2 legato
+    /// throughout: as last chosen.</summary>
+    public int QuantizeWhat { get; set; }
+    public int QuantizeLegato { get; set; }
 
     /// <summary>Where CalmSynth.clap is; blank is where CalmSynth puts it.</summary>
     public string PluginPath { get; set; } = "";

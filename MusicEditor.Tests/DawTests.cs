@@ -842,12 +842,20 @@ public sealed class DawTests : IDisposable
         using var ui = Start();
         // Two sixteenths, then a quarter grid: both round to the beat, a quarter long, and are one chord.
         Keys(ui, "6", "c", "d", "4");
+        // Quantize asks what is to go to the grid; what was chosen is there the next time.
         ui.Press("q");
-        ui.Expect("Quantized 2 notes");
+        ui.Expect("Quantize list Position");
+        ui.Press("down");
+        ui.Expect("Position and length");
+        ui.Press("enter");
+        // Done from its dialog it says nothing of itself: where the user is is read.
+        ui.Expect("timeline inside C 4, D 4 quarter, half a beat in");
         ui.Press("ctrl+home");
         ui.Expect("C 4, D 4 quarter");
         ui.Press("q");
-        ui.Expect("Already on the grid");
+        ui.Expect("Quantize list Position and length");
+        ui.Press("enter");
+        ui.Expect("Already on the grid", "C 4, D 4 quarter");
         ui.Press("ctrl+z");
         ui.Expect("Undid quantize", "bar 1, empty, 3 and a half beats");
     }
@@ -879,8 +887,8 @@ public sealed class DawTests : IDisposable
         Assert.Equal(before, _engine.NotesOf(strip).Select(p => p.Velocity).OrderBy(v => v).ToList());
         // Quantize plays them where they are written again, struck as they
         // were: the C, moved a beat on, is now a chord with the D.
-        ui.Press("q");
-        ui.Expect("Quantized 3 notes");
+        Keys(ui, "q", "enter");
+        ui.Expect("timeline C 4, D 4 quarter");
         ui.Wait(10);
         Assert.Equal(new[] { 1.0, 1.0, 2.0 }, _engine.NotesOf(strip).Select(p => p.Start));
         Assert.Equal(before, _engine.NotesOf(strip).Select(p => p.Velocity).OrderBy(v => v).ToList());
@@ -1174,10 +1182,22 @@ public sealed class DawTests : IDisposable
         // Played where and for as long as the keys were.
         var played = _engine.NotesOf(strip);
         Assert.Equal(new[] { (0.0, 0.7), (1.1, 1.2) }, played.Select(n => (Math.Round(n.Start, 6), Math.Round(n.Length, 6))));
-        // Quantize is what brings the playing to the grid.
-        Keys(ui, "ctrl+a");
-        ui.Press("q");
-        ui.Expect("Quantized 2 notes");
+        // Quantize brings where they are played to the grid, and leaves how long.
+        Keys(ui, "ctrl+a", "q");
+        ui.Expect("Quantize list Position");
+        ui.Press("enter");
+        ui.Wait(10);
+        Assert.Equal(new[] { (0.0, 0.7), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
+        // Legato throughout holds each note until the next begins.
+        Keys(ui, "ctrl+a", "q", "tab", "end", "enter");
+        ui.Wait(10);
+        Assert.Equal(new[] { (0.0, 1.0), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
+        // As it was played: the C was let go before the E, so it stops short of it again.
+        Keys(ui, "ctrl+z", "ctrl+z", "ctrl+a", "q", "tab", "up", "enter");
+        ui.Wait(10);
+        Assert.Equal(new[] { (0.0, 0.7), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
+        // With the lengths too, each is played as it is written.
+        Keys(ui, "ctrl+a", "q", "down", "tab", "home", "enter");
         ui.Wait(10);
         Assert.Equal(new[] { 0.0, 1.0 }, _engine.NotesOf(strip).Select(n => n.Start));
         Assert.All(_engine.NotesOf(strip), n => Assert.InRange(n.Length, 0.9, 1.0));
