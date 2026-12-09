@@ -171,7 +171,7 @@ public sealed class DawTests : IDisposable
         ui.Press("tab");
         ui.Type("-6");
         ui.Press("enter");
-        ui.Expect("Track 1 sends to Bus 1 sidechain 1 at minus 6 dB", "Track 1 timeline bar 1, empty, 4 beats");
+        ui.Expect("Track 1 sends to Bus 1 sidechain 1 at minus 6 dB", "timeline bar 1, empty, 4 beats");
         Assert.Contains($"send {track} {bus} 1 0.501", _engine.Asked);
         // The bus is in the list, after the tracks and before the master.
         ui.Press("tab");
@@ -431,7 +431,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("checked");
         Assert.Contains($"mute {strip} True", _engine.Asked);
         ui.Press("escape");
-        ui.Expect("Track 1 timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats");
         ui.Press("alt+i");
         ui.Expect("Track 1: minus 1 dB, 5% right, muted, Acoustic Grand Piano");
     }
@@ -488,7 +488,7 @@ public sealed class DawTests : IDisposable
         // The note, an E struck on the second beat, is in the score: the
         // cursor is where the take began, a beat of empty space before it.
         ui.Press("escape");
-        ui.Expect("Track 1 timeline bar 1, empty, 1 beat");
+        ui.Expect("timeline bar 1, empty, 1 beat");
         ui.Press("right");
         ui.Expect("E 4 quarter");
     }
@@ -735,7 +735,7 @@ public sealed class DawTests : IDisposable
         ui.Press("down");
         var line = ui.Spoken().Single();
         ui.Press("tab");
-        ui.Expect("Track 1 timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline bar 1, empty, 4 beats");
         // The mixer has the tree too, after its controls, on the line it was left on.
         ui.Press("alt+p");
         ui.Expect("Track 1 Volume slider 0 dB");

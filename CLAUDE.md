@@ -123,8 +123,9 @@ a plain final barline read from a file is not kept as a passenger.
 
 # 3. The Timeline
 
-`TimelineView` is the one editing widget, role "timeline", named for
-its track. Its item is what is at the cursor, read as "C 4, E 4
+`TimelineView` is the one editing widget, role "timeline", with no
+name: it is the only one of its kind, and the track list says which
+track it is on. Its item is what is at the cursor, read as "C 4, E 4
 quarter", "half rest", "empty, 2 beats" (what is left of the space
 from the cursor), or "inside G 4 half, 1 beat in"; "bar 3" leads
 when the measure is not the one last read, with what changes there.

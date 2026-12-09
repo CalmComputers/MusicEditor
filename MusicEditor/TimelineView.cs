@@ -74,7 +74,7 @@ public sealed class TimelineView : Widget, ICommandOwner
     private int _ring;
 
     public TimelineView(IWidgetContainer parent, Session session, CommandBindings? bindings = null)
-        : base(parent, session.Track.Name, TimelineRole)
+        : base(parent, "", TimelineRole)
     {
         _session = session;
         Commands = new CommandSet(bindings, "Music");
@@ -269,7 +269,6 @@ public sealed class TimelineView : Widget, ICommandOwner
     {
         Leave();
         _reference = null;
-        Name = Track.Name;
         _saidBar = -1;
         Refresh(landing: true, force: true);
     }
@@ -1166,7 +1165,6 @@ public sealed class TimelineView : Widget, ICommandOwner
         }
         Leave();
         _reference = null;
-        Name = Track.Name;
         if (_session.LastAside)
         {
             // Only the mix changed: what is under the cursor is as it was.
