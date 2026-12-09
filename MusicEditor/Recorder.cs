@@ -123,11 +123,12 @@ public static class Recorder
         var notes = new List<Loose>();
         var keys = new List<Held>();
         var unit = grid.ToDouble() * 4;
-        long Units(double wholes) => (long)Math.Round(wholes / grid.ToDouble(), MidpointRounding.AwayFromZero);
-        // A beat on the grid: where from the start of the piece, in whole
-        // notes; how far after that the beat was; and its bar.
-        (Fraction At, double Late, int Bar) Place(double beat)
+        // A beat on the grid, or on a finer one: where from the start of the
+        // piece, in whole notes; how far after that the beat was; and its bar.
+        (Fraction At, double Late, int Bar) Place(double beat, Fraction? finer = null)
         {
+            var on = finer ?? grid;
+            long Units(double wholes) => (long)Math.Round(wholes / on.ToDouble(), MidpointRounding.AwayFromZero);
             int bar;
             double into;
             int? after = null;
@@ -152,7 +153,7 @@ public static class Recorder
                 into = past - Math.Floor(past / length) * length;
             }
             var whole = score.BarLength(bar);
-            var offset = grid * Units(into);
+            var offset = on * Units(into);
             // A key struck just before a barline is the next bar's first note; before
             // the end of a section that is going round, the section's first, and no
             // new bar on the end of it (Rory, 10 December 2026: "something I'm doing
@@ -180,6 +181,25 @@ public static class Recorder
             keys.Add(held);
             bars.Add(bar);
         }
+        // The same key struck again before the grid has moved on would be written on
+        // the note it was struck after, and be lost in it: one note where two were
+        // played, for good (Rory, 10 December 2026). Those notes, and only those, are
+        // written on a finer grid, the coarsest that has a place for each.
+        foreach (var same in Enumerable.Range(0, notes.Count).GroupBy(i => (notes[i].Start, notes[i].Key))
+                     .Where(g => g.Count() > 1).Select(g => g.ToList()).ToList())
+            foreach (var finer in Finer(grid))
+            {
+                var placed = same.Select(i => (Index: i, Place: Place(keys[i].On, finer))).ToList();
+                if (placed.Select(p => p.Place.At).Distinct().Count() < placed.Count)
+                    continue;
+                foreach (var (i, (start, late, bar)) in placed)
+                {
+                    var end = Fraction.Max(Place(Math.Max(keys[i].On, keys[i].Off), finer).At, start + finer);
+                    notes[i] = notes[i] with { Start = start, Length = end - start, Late = late };
+                    bars[i] = bar;
+                }
+                break;
+            }
         for (var i = 0; i < notes.Count; i++)
         {
             // The next note struck, as it is written.
@@ -203,12 +223,35 @@ public static class Recorder
             if (into)
                 notes[i] = notes[i] with { Length = notes[after].Start - notes[i].Start };
         }
+        Unstack(notes);
         if (mono)
         {
             MarkSlides(notes, keys.Select(k => k.On).ToList());
             Cut(notes);
         }
         return Tidy(notes, score, grid);
+    }
+
+    /// <summary>The grids finer than one, each half the one before, down
+    /// to a sixty-fourth note: what notes of one pitch that fall on the
+    /// same place are written on, so that each has a place.</summary>
+    public static IEnumerable<Fraction> Finer(Fraction grid)
+    {
+        for (var finer = grid * new Fraction(1, 2); finer >= new Fraction(1, 64); finer *= new Fraction(1, 2))
+            yield return finer;
+    }
+
+    /// <summary>A key is up before it is struck again: a note that would
+    /// run into the next of the same pitch ends where that one begins.</summary>
+    public static void Unstack(List<Loose> notes)
+    {
+        for (var i = 0; i < notes.Count; i++)
+        {
+            var (start, key) = (notes[i].Start, notes[i].Key);
+            var next = notes.Where(n => n.Key == key && n.Start > start).Select(n => (Fraction?)n.Start).Min();
+            if (next is { } again && start + notes[i].Length > again)
+                notes[i] = notes[i] with { Length = again - start };
+        }
     }
 
     /// <summary>On an instrument of one note at a time, notes that fall on

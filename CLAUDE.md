@@ -566,6 +566,19 @@ sections, on the place after the last thing in the track, which is
 where the piece is carried on, and on the double barline; with
 nothing but silence left that way, on the start of the piece.
 
+The same key struck again before the grid has moved on is not lost
+(Rory, 10 December 2026): two notes of one pitch brought to the same
+place would be one note, the second written onto the first, with
+nothing left to say there had been two, whatever grid came after.
+Those notes, and only those, are written on a finer grid, half the
+grid and half again down to a sixty-fourth, the coarsest that has a
+place for each (`Recorder.Finer`), and a note ends where the next of
+its pitch begins (`Recorder.Unstack`); what is with them on the
+coarse place is a chord with the first. A take, a take written again
+for a new grid, and Quantize all do it. Rory chose this over keeping
+the strikes inside one written note: "otherwise what purports to be
+chords are not".
+
 A section's length is its own to say, and not what happens to be in
 it (Rory, 10 December 2026). Its properties, the dialog New Section
 makes one in, F2 in the sections list opens, and Section Properties

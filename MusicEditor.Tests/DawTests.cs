@@ -1770,6 +1770,47 @@ public sealed class DawTests : IDisposable
         Assert.Equal(("2.2", false), (read.Sections[0].Body.LengthText(), read.Sections[0].Loops));
     }
 
+    /// <summary>The same key struck again before the grid has moved on is
+    /// not lost in the note before it: those notes are written on a finer
+    /// grid, each in its place, and the rest on the grid as ever (Rory,
+    /// 10 December 2026).</summary>
+    [Fact]
+    public void ARepeatedNoteIsWrittenFinerAndNotLost()
+    {
+        // On a quarter grid: C twice within the first beat, with an E; then a G on the second.
+        var take = new List<Recorder.Held>
+        {
+            new(0.02, 0.3, 60, 0.8f), new(0.03, 0.9, 64, 0.8f), new(0.4, 0.9, 60, 0.8f), new(1.01, 1.9, 67, 0.8f),
+        };
+        Score On(Fraction grid)
+        {
+            var made = Score.New();
+            Recorder.Write(made, made.Tracks[0], Recorder.Quantise(take, made, Playback.Perform(made), grid));
+            return made;
+        }
+        var score = On(new Fraction(1, 4));
+        Assert.Equal(new[] { "v1 bar 1 0 1/8 60+64", "v1 bar 1 1/8 1/8 60", "v1 bar 1 1/4 1/4 67" }, Written(score));
+        // Each is struck when it was.
+        Assert.Equal(new[] { 0.02, 0.03, 0.4, 1.01 }, Playback.Perform(score).Notes.Select(n => Math.Round(n.Start, 6)));
+        // On a grid of quarter triplets, the finer one is eighth triplets.
+        var triplets = new List<Recorder.Held> { new(0, 0.2, 60, 0.8f), new(0.3, 0.6, 60, 0.8f) };
+        var third = Score.New();
+        Recorder.Write(third, third.Tracks[0], Recorder.Quantise(triplets, third, Playback.Perform(third), new Fraction(1, 6)));
+        Assert.Equal(new[] { Fraction.Zero, new Fraction(1, 12) }, third.Tracks[0].Measures[0].Where(e => !e.IsRest).Select(e => e.Offset));
+
+        // Quantize: two Cs an eighth apart, brought to a quarter grid, are still two.
+        var path = Path.Combine(_folder, "again.musicxml");
+        var typed = Score.New();
+        typed.Place(typed.Tracks[0], new Pos(0, Fraction.Zero), new Fraction(1, 8), new[] { new Pitch(0, 0, 4) });
+        typed.Place(typed.Tracks[0], new Pos(0, new Fraction(1, 8)), new Fraction(1, 8), new[] { new Pitch(0, 0, 4) });
+        File.WriteAllText(path, MusicXml.Write(typed));
+        using var ui = Start(path);
+        Keys(ui, "4", "ctrl+a", "q", "home");
+        ui.Press("enter");
+        ui.Press("ctrl+s");
+        Assert.Equal(new[] { "v1 bar 1 0 1/8 60", "v1 bar 1 1/8 1/8 60" }, Written(MusicXml.Read(File.ReadAllText(path))));
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

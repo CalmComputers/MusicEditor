@@ -2076,6 +2076,7 @@ public sealed class TimelineView : Widget, ICommandOwner
                 var sounded = Playback.Sounding(Score, Track, chain[^1].Bar, chain[^1].Element, note, beats, note.Late);
                 notes.Add(new Quantized
                 {
+                    At = new Pos(first, head.Offset),
                     Note = note, Marks = i == 0 ? head.Marks : Marks.None, WasSlurred = (head.Marks & Marks.Slur) != 0,
                     Slurred = (head.Marks & Marks.Slur) != 0,
                     Was = was, WasLength = length, WasSounded = sounded, Late = note.Late,
@@ -2094,6 +2095,23 @@ public sealed class TimelineView : Widget, ICommandOwner
             Say("Nothing to quantize");
             return;
         }
+        // Notes of one pitch brought to the same place would be one note, and the
+        // others lost: those, and only those, go to a finer grid, the coarsest
+        // that has a place for each, from where each was struck.
+        foreach (var same in notes.GroupBy(n => (n.Start, n.Note.Pitch.Midi)).Where(g => g.Count() > 1).Select(g => g.ToList()).ToList())
+            foreach (var finer in Recorder.Finer(grid))
+            {
+                var placed = same.Select(n => Recorder.Snap(Score, n.At, n.WasLength, finer, n.Late)).ToList();
+                if (placed.Select(p => p.Start).Distinct().Count() < placed.Count)
+                    continue;
+                for (var i = 0; i < same.Count; i++)
+                {
+                    same[i].Start = placed[i].Start;
+                    if (lengths)
+                        same[i].Length = placed[i].Length;
+                }
+                break;
+            }
         // Within a fiftieth of a beat of the next is into it.
         const double Touching = 0.02;
         var moved = notes.GroupBy(n => n.Was).ToDictionary(g => g.Key, g => g.Min(n => n.Start));
@@ -2160,6 +2178,7 @@ public sealed class TimelineView : Widget, ICommandOwner
             n.Note.Pitch, slurred.Contains(n.Was) ? n.Marks | Marks.Slur : n.Marks & ~Marks.Slur, Played: n.Sounds)).ToList();
         // An instrument of one note at a time has one line: nothing runs past the next,
         // and notes brought to the same place are a slide, in the order they were struck.
+        Recorder.Unstack(loose);
         if (Mono?.Invoke() == true)
         {
             Recorder.MarkSlides(loose, notes.Select(n => n.Was.ToDouble() * 4 + n.Late).ToList());
@@ -2190,6 +2209,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         public required Note Note;
         public Marks Marks;
         public Fraction Was, WasLength, Start, Length;
+        public Pos At;
         public Fraction? Next;
         public double? WasSounded, Sounds, Over;
         public bool WasSlurred, Slurred;
