@@ -80,7 +80,7 @@ public sealed class DawTests : IDisposable
         ui.Press("f5");
         ui.Expect("Muted");
         Assert.Contains($"mute {strip} True", _engine.Asked);
-        ui.Press("alt+i");
+        ui.Press("alt+shift+i");
         ui.Expect("Track 1: minus 2 dB, 10% left, muted, Acoustic Grand Piano");
         ui.Press("f5");
         ui.Expect("Unmuted");
@@ -125,7 +125,7 @@ public sealed class DawTests : IDisposable
         ui.Press("f7");
         ui.Expect("Bypassed");
         Assert.Contains($"bypass {strip} True", _engine.Asked);
-        ui.Press("alt+i");
+        ui.Press("alt+shift+i");
         ui.Expect("Track 1: 0 dB, centre, Violin, effect bypassed");
         ui.Press("f7");
         ui.Expect("Effect on");
@@ -187,7 +187,7 @@ public sealed class DawTests : IDisposable
         Assert.Contains($"gain {bus} 0.891", _engine.Asked);
         ui.Press("down");
         ui.Expect("Master");
-        ui.Press("alt+i");
+        ui.Press("alt+shift+i");
         ui.Expect("Master: 0 dB, centre");
     }
 
@@ -227,7 +227,7 @@ public sealed class DawTests : IDisposable
         Assert.Equal(new byte[] { 6, 5 }, _engine.Plugins[(bus, true)].State);
         Assert.Contains($"gain {track} 0.708", _engine.Asked);
         Assert.Contains($"send {track} {bus} 0 0.251", _engine.Asked);
-        ui.Press("alt+i");
+        ui.Press("alt+shift+i");
         ui.Expect("Track 1: minus 3 dB, 50% right, Acoustic Grand Piano, sends to Room at minus 12 dB");
         // Saved, it is the same again, the states read from the plugins.
         ui.Press("alt+=");
@@ -553,6 +553,18 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void AltIGoesToTheInstrument()
+    {
+        using var ui = Start();
+        // Here there is no CalmSynth, so no tree to go to; on a bus there is no instrument.
+        ui.Press("alt+i");
+        ui.Expect("The instrument is not there yet");
+        Keys(ui, "ctrl+b", "enter", "tab", "down");
+        ui.Press("alt+i");
+        ui.Expect("Only a track has an instrument");
+    }
+
+    [Fact]
     public void TheMetronomeIsOffWhenRecordingOrOnAndHasItsOwnLevel()
     {
         _engine.Keyboard = true;
@@ -722,7 +734,7 @@ public sealed class DawTests : IDisposable
         Assert.Contains(_engine.Asked, a => a.StartsWith($"output {strip} "));
         ui.Press("escape");
         ui.Expect("timeline C 4 quarter");
-        ui.Press("alt+i");
+        ui.Press("alt+shift+i");
         ui.Expect("Track 1: minus 1 dB, 5% right, muted, Acoustic Grand Piano, to Bus 1");
     }
 
@@ -858,11 +870,11 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+z");
         ui.Expect("Undid volume of Track 1");
         Assert.Equal($"gain {strip} 1", _engine.Asked.Last(a => a.StartsWith("gain")));
-        ui.Press("alt+i");
+        ui.Press("alt+shift+i");
         ui.Expect("Track 1: 0 dB, centre, Acoustic Grand Piano");
         ui.Press("ctrl+y");
         ui.Expect("Redid volume of Track 1");
-        ui.Press("alt+i");
+        ui.Press("alt+shift+i");
         ui.Expect("Track 1: minus 3 dB, centre, Acoustic Grand Piano");
         // The note typed before any of it is still a step further back.
         Keys(ui, "ctrl+z");

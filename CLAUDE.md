@@ -476,7 +476,8 @@ So Delete Track run from the palette deletes the bus the list is on. The list is
   at a time, and Pan Centre. Alt with the arrows is the framework's.
 - Mute (F5) and Solo (F6): a solo silences the other tracks, not the
   buses or the master. Bypass Effect (F7).
-- Mixer Status (Alt+I) says everything the strip is set to.
+- Mixer Status (Alt+Shift+I) says everything the strip is set to. Go To
+  Instrument (Alt+I) goes to the track's Instrument tree.
 - Mixer (Alt+P, as OSARA has a track's parameters) is the strip as a
   dialog of sliders: level, pan, mute, solo, bypass, where its output
   goes, and each send's level. It has no heading: the strip is the

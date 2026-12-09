@@ -294,6 +294,25 @@ public static class MusicEditorProgram
         /// into a tree does not change whose it is.</summary>
         private IWidgetContainer? _treesIn;
         private readonly List<string> _treesShown = new();
+        private readonly Dictionary<string, Widget> _treeWidgets = new();
+
+        /// <summary>Goes to the Instrument tree of the strip the trees
+        /// are for: Alt goes somewhere.</summary>
+        private void GoToInstrument()
+        {
+            if (Target() is { IsPart: false })
+            {
+                _app.Announce("Only a track has an instrument");
+                return;
+            }
+            var tag = _treesShown.FirstOrDefault(t => _treeOf.TryGetValue(t, out var of) && !of.Effect);
+            if (tag is null || !_treeWidgets.TryGetValue(tag, out var tree))
+            {
+                _app.Announce("The instrument is not there yet");
+                return;
+            }
+            tree.Focus();
+        }
 
         /// <summary>Which strip's plugin each tree shown is of, and the
         /// tree the player was last in: the automation lane beside the
@@ -350,8 +369,9 @@ public static class MusicEditorProgram
                 return;
             var shown = false;
             foreach (var (tag, name) in wanted.Where(w => !_treesShown.Contains(w.Tag)))
-                if (_controller.Show(tag, home, name) is not null)
+                if (_controller.Show(tag, home, name) is { } tree)
                 {
+                    _treeWidgets[tag] = tree;
                     _treesShown.Add(tag);
                     shown = true;
                 }
@@ -2359,7 +2379,9 @@ public static class MusicEditorProgram
             Add("Solo", "Mixer", KeyCombo.Plain(Key.F(6)), ToggleSolo);
             Add("Bypass Effect", "Mixer", KeyCombo.Plain(Key.F(7)), ToggleBypass,
                 "Passes this strip's effect over, or stops passing it over");
-            Add("Mixer Status", "Mixer", KeyCombo.WithAlt(Key.Char('i')), SayStrip, "Says what this strip is set to");
+            Add("Mixer Status", "Mixer", KeyCombo.AltShift(Key.Char('i')), SayStrip, "Says what this strip is set to");
+            Add("Go To Instrument", "Mixer", KeyCombo.WithAlt(Key.Char('i')), GoToInstrument,
+                "The track's Instrument tree, where its patch is");
             Add("Mixer", "Mixer", KeyCombo.WithAlt(Key.Char('p')), OpenMixer,
                 "This strip's level, pan, mute, solo and sends, as sliders");
             Add("Keyboard", "Play", KeyCombo.WithAlt(Key.Char('b')), OpenComputerKeyboard,
