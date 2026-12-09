@@ -470,7 +470,10 @@ name, and the appearance, then OK and Cancel.
   patch: no state is given the plugin (`Mixer.OwnStart`). Monosynth
   is that with its polyphony set to mono with glide. Drum and Sample
   note are samplers, from the patches `drum.calmsynth` and
-  `sample.calmsynth` built in beside the saw: velocity to level, and
+  `sample.calmsynth` built in beside the saw: velocity to level, the
+  sample at its own level at full velocity for a drum and at a
+  quarter of it for a sample note, which is played several at once
+  (the voice sum's amplitude, 1 and 0.25; Rory, 10 December 2026), and
   an envelope whose release is what the sample has left (drum: mono
   retriggering, key tracking 0, so a hit plays whole whatever its
   note's length) or a quarter of a second (sample note: 16 voices,

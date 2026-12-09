@@ -54,7 +54,7 @@
       "voicing": "per_voice",
       "settings": {},
       "rests": {
-        "amplitude": 0.10000000149011612,
+        "amplitude": 1.0,
         "dB": 0.0
       }
     },
