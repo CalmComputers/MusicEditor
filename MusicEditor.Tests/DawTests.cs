@@ -171,7 +171,7 @@ public sealed class DawTests : IDisposable
         ui.Press("tab");
         ui.Type("-6");
         ui.Press("enter");
-        ui.Expect("Track 1 sends to Bus 1 sidechain 1 at minus 6 dB", "timeline bar 1, empty, 4 beats");
+        ui.Expect("Track 1 sends to Bus 1 sidechain 1 at minus 6 dB");
         Assert.Contains($"send {track} {bus} 1 0.501", _engine.Asked);
         // The bus is in the list, after the tracks and before the master.
         ui.Press("tab");
@@ -290,6 +290,58 @@ public sealed class DawTests : IDisposable
         ui.Press("ctrl+shift+m");
         ui.Expect("Metronome off");
         Assert.Empty(_engine.Clicks);
+    }
+
+    [Fact]
+    public void ADialogLeftSaysItsOutcomeAndNoMore()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "ctrl+b", "left");
+        // Project settings with nothing changed says nothing of them.
+        ui.Press("alt+enter");
+        ui.Spoken();
+        ui.Press("enter");
+        ui.Expect("timeline D 4 quarter");
+        // Changed, only what was changed.
+        ui.Press("alt+enter");
+        ui.Type("90");
+        ui.Spoken();
+        ui.Press("enter");
+        ui.Expect("tempo 90");
+        // A send and an output say what was done, and the timeline is not read again.
+        Command(ui, "Send");
+        Keys(ui, "tab", "tab");
+        ui.Type("-6");
+        ui.Spoken();
+        ui.Press("enter");
+        ui.Expect("Track 1 sends to Bus 1 at minus 6 dB");
+        Command(ui, "Output");
+        ui.Press("down");
+        ui.Spoken();
+        ui.Press("enter");
+        ui.Expect("Track 1 to Bus 1");
+    }
+
+    [Fact]
+    public void WGoesToTheStartFromAnywhere()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "d", "tab");
+        ui.Press("w");
+        ui.Expect("C 4 quarter");
+        ui.Press("tab");
+        ui.Expect("timeline C 4 quarter");
+        Keys(ui, "ctrl+end", "alt+p");
+        ui.Press("w");
+        ui.Expect("C 4 quarter");
+        ui.Press("escape");
+        ui.Spoken();
+        // In a box of text it is a letter.
+        ui.Press("f2");
+        ui.Spoken();
+        ui.Type("w");
+        ui.Press("enter");
+        ui.Expect("w");
     }
 
     [Fact]

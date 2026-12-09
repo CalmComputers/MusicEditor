@@ -205,7 +205,9 @@ heard in place of the reading.
   velocity of its own it starts from what its marks give it. They act
   on what the pitch changes act on, and several presses running are
   one step of undo.
-- W goes to the start of the track, as Control+Home does.
+- W goes to the start of the track, as Control+Home does. It is the
+  program's command too, so it answers from the track list, a slider,
+  a dialog, saying what is there; in a box of text it is a letter.
 - Q quantizes and H humanizes, the notes selected or with none the
   whole track. Quantize brings each note to the grid, its start
   rounded within its bar and its length to grid units, and writes
@@ -277,7 +279,10 @@ Key command for each of the fifteen signatures (the
 major and minor that share one are one command, said as the pair:
 `KeySig.Paired`; a file that states a mode keeps it), Time commands
 for the common signatures and Time Signature for any, Tempo, and a
-Clef command for each clef. Key, time, and tempo go on the measure
+Clef command for each clef. A dialog that is left with something done says
+what was done and no more: the timeline it goes back to is not read
+again (`SruiApp.Quiet`), and Project Settings says only what it
+changed, nothing where that is nothing. Key, time, and tempo go on the measure
 the cursor is in; a time signature that would cut notes off is
 refused.
 

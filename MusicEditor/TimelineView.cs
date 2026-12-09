@@ -286,6 +286,16 @@ public sealed class TimelineView : Widget, ICommandOwner
         Refresh();
     }
 
+    /// <summary>The cursor to the start of the track, asked for from
+    /// elsewhere in the program: what is there is said, since the
+    /// timeline is not where the user is to read it.</summary>
+    public void ToStart()
+    {
+        GoTo(new Pos(0, Fraction.Zero));
+        if (!IsFocused)
+            App.Announce(_item.Value);
+    }
+
     /// <summary>Undo and Redo, for where the timeline is not: the track
     /// list, while it is on a bus and the timeline is out of reach.</summary>
     public void Undo() => UndoRedo(undo: true);

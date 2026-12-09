@@ -236,6 +236,8 @@ public static class MusicEditorProgram
             // Delete in the list deletes the track or bus it is on, as the
             // Delete Track command does.
             _tracks.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteTrack);
+            // W in the list too, ahead of the list's finding a row by its letter.
+            _tracks.BindKey(KeyCombo.Plain(Key.Char('w')), KeyPhase.Press, () => _timeline.ToStart());
             _timeline.Focus();
 
             _app.StartTicker(5).Tick += Pulse;
@@ -1031,7 +1033,18 @@ public static class MusicEditorProgram
                 }
                 var fifths = Math.Max(0, key.SelectedIndex) - 7;
                 dialog.Close();
-                Change("project settings", $"{Words.Tempo(bpm)}, {Words.Time(signature)}, {keys[fifths + 7]}", () =>
+                // Only what was changed is said, and with nothing changed
+                // there is nothing to say or to undo.
+                var changed = new List<string>();
+                if (Math.Abs(bpm - score.TempoAt(0)) > 0.005)
+                    changed.Add(Words.Tempo(bpm));
+                if (signature != score.TimeAt(0))
+                    changed.Add(Words.Time(signature));
+                if (fifths != score.KeyAt(0).Fifths)
+                    changed.Add(keys[fifths + 7]);
+                if (changed.Count == 0)
+                    return;
+                Change("project settings", string.Join(", ", changed), () =>
                 {
                     var first = _session.Score.Bars[0];
                     first.Tempo = bpm;
@@ -1787,6 +1800,8 @@ public static class MusicEditorProgram
                 _mixer.Changed(strip, routing: true);
                 // The engine refuses what would have a strip hear itself.
                 _app.Announce(setting.Output == wanted ? $"{StripName(strip)} to {options[chosen]}" : "A strip cannot hear itself");
+                // The outcome is what is heard: where focus goes back to is not read again.
+                _app.Quiet();
                 UpdateTaskName();
             });
         }
@@ -1847,6 +1862,7 @@ public static class MusicEditorProgram
                 dialog.Close();
                 var where = $"{bus.Name}{(input > 0 ? " " + Mixer.PortNames[input] : "")}";
                 _app.Announce(db > -90 ? $"{StripName(strip)} sends to {where} at {Mixer.Db(db)}" : $"No send to {where}");
+                _app.Quiet();
                 UpdateTaskName();
             };
             _app.SetPrimary(ok);
@@ -1973,6 +1989,9 @@ public static class MusicEditorProgram
             // own, as a box of text or a patch tree, the widget's is first.
             Add("Undo", "Edit", KeyCombo.WithCtrl(Key.Char('z')), () => _timeline.Undo());
             Add("Redo", "Edit", KeyCombo.WithCtrl(Key.Char('y')), () => _timeline.Redo());
+            // W is the start of the track from anywhere, as it is in the
+            // timeline; where a widget takes letters, they are the widget's.
+            Add("Go To Start", "Move", KeyCombo.Plain(Key.Char('w')), () => _timeline.ToStart());
             Add("Play From Start", "Play", KeyCombo.WithCtrl(Key.Space), () => TogglePlay(fromStart: true));
             Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,
                 "What the piece starts with: its tempo, time signature and key");
