@@ -438,6 +438,8 @@ track's:
 - Mixer Status (Alt+I) says everything the strip is set to.
 - Mixer (Alt+P, as OSARA has a track's parameters) is the strip as a
   dialog of sliders: level, pan, mute, solo, and each send's level.
+  Space plays from a slider, as from the timeline; on a check box it
+  is the box's own.
   A level at the bottom of its slider, minus 60, is off.
 - Effect (Control+Shift+E) puts a strip's effect on or takes it off.
 - New Bus (Control+B); Rename Track and Delete Track act on a
@@ -529,8 +531,8 @@ for it, as in the timeline, whose grid it is; Space plays.
 
 In the window it is a Tab on from the patch trees, and is the lane of
 the line the cursor of the tree last in is on
-(`EmbeddedController.Parameter`), unavailable on a line the plugin
-gives its host no parameter for. In the Mixer dialog the Volume and
+(`EmbeddedController.Parameter`), and is there only while that line
+is one the plugin gives its host a parameter for. In the Mixer dialog the Volume and
 Pan sliders each have theirs a Tab on.
 
 Expand Repeat does not yet copy a repeat's points to the bars it

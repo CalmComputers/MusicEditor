@@ -334,14 +334,17 @@ public static class MusicEditorProgram
             if (_lastTree is null || !_treesShown.Contains(_lastTree))
                 _lastTree = _treesShown.FirstOrDefault();
             // The lane of what the tree's cursor is on is a Tab on from the
-            // trees, in the window: made again after them whenever one is,
-            // so that it stays after them, and gone when there are none.
-            if (_treeHome is not null || _treesShown.Count == 0)
+            // trees, in the window, and there only while that line is one
+            // that can be automated: made again after the trees whenever
+            // one of them is, so that it stays after them. One the player
+            // is in is left until they leave it.
+            var automatable = _treeHome is null && _treesShown.Count > 0 && ParameterLane() is not null;
+            if (!automatable && _envelope is { IsFocused: false })
             {
-                _envelope?.Remove();
+                _envelope.Remove();
                 _envelope = null;
             }
-            else if (shown || _envelope is null)
+            else if (automatable && (shown || _envelope is null) && !_app.HasOpenDialog)
             {
                 _envelope?.Remove();
                 _envelope = new EnvelopeView(_app, _session, _timeline, ParameterLane);
@@ -1267,6 +1270,11 @@ public static class MusicEditorProgram
                 _mixer.Changed(strip);
                 UpdateTaskName();
             };
+            // Space plays from a slider, as it does from the timeline; on a
+            // check box it is the box's own.
+            void Plays(Slider slider) =>
+                slider.BindKey(KeyCombo.Plain(Key.Space), KeyPhase.Press, () => TogglePlay(fromStart: false));
+            Plays(volume);
             // Each with its automation a Tab on.
             _ = new EnvelopeView(dialog, _session, _timeline, () => FaderLane(strip, pan: false));
             var pan = new Slider(dialog, "Pan", setting.Pan * 100, -100, 100, 5, 25, "%");
@@ -1277,6 +1285,7 @@ public static class MusicEditorProgram
                 _mixer.Changed(strip);
                 UpdateTaskName();
             };
+            Plays(pan);
             _ = new EnvelopeView(dialog, _session, _timeline, () => FaderLane(strip, pan: true));
             var mute = new CheckBox(dialog, "Mute", setting.Mute);
             mute.Changed += () =>
@@ -1312,6 +1321,7 @@ public static class MusicEditorProgram
             {
                 var where = $"{StripName(StripRef.Bus(send.Bus))}{(send.Port > 0 ? " " + Mixer.PortNames[send.Port] : "")}";
                 var level = new Slider(dialog, $"Send to {where}", Math.Max(send.Db, Bottom), Bottom, 12, 1, 6, " dB");
+                Plays(level);
                 level.Changed += () =>
                 {
                     // At the bottom the send is off, and is gone once the dialog is.

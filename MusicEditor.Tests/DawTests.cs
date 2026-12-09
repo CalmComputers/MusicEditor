@@ -421,6 +421,13 @@ public sealed class DawTests : IDisposable
         var strip = _engine.Strips.Keys.Single();
         ui.Press("alt+p");
         ui.Expect("Track 1 Volume slider 0 dB");
+        // Space plays from a slider, as from the timeline.
+        Keys(ui, "escape", "c", "ctrl+home", "alt+p");
+        _engine.Asked.Clear();
+        ui.Press("space");
+        Assert.Contains("play 0 0", _engine.Asked);
+        ui.Press("space");
+        Assert.False(_engine.Playing);
         ui.Press("down");
         ui.Expect("-1 dB");
         Assert.Contains($"gain {strip} 0.891", _engine.Asked);
@@ -431,7 +438,7 @@ public sealed class DawTests : IDisposable
         ui.Expect("checked");
         Assert.Contains($"mute {strip} True", _engine.Asked);
         ui.Press("escape");
-        ui.Expect("timeline bar 1, empty, 4 beats");
+        ui.Expect("timeline C 4 quarter");
         ui.Press("alt+i");
         ui.Expect("Track 1: minus 1 dB, 5% right, muted, Acoustic Grand Piano");
     }
@@ -854,8 +861,7 @@ public sealed class DawTests : IDisposable
         ui.Press("down");
         var line = ui.Spoken().Single();
         // A Tab on from the trees is the automation of the line the tree is on.
-        ui.Press("tab");
-        ui.Expect("automation unavailable");
+        // On a line that cannot be automated there is nothing after the tree.
         ui.Press("tab");
         ui.Expect("timeline bar 1, empty, 4 beats");
         // The mixer has the tree too, after its controls, on the line it was left on.
