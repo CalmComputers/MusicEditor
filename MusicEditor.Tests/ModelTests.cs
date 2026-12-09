@@ -373,4 +373,14 @@ public sealed class ModelTests
         Assert.Equal(Appearances.All.Count, Appearances.All.Select(a => a.Name).Distinct().Count());
         Assert.All(Appearances.All, a => Assert.InRange(12 * a.Diatonic - 7 * a.Chromatic, -7, 7));
     }
+
+    [Fact]
+    public void AnEighthOfABeatTakesAn()
+    {
+        var time = new TimeSig(4, 4);
+        Assert.Equal("an eighth of a beat", Words.Beats(new Fraction(1, 32), time));
+        Assert.Equal("1 and an eighth beats", Words.Beats(new Fraction(9, 32), time));
+        Assert.Equal("a quarter of a beat", Words.Beats(new Fraction(1, 16), time));
+        Assert.Equal("3 eighths of a beat", Words.Beats(new Fraction(3, 32), time));
+    }
 }

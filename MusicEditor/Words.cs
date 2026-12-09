@@ -214,7 +214,7 @@ public static class Words
         if (unit is null)
             return $"{part.Num} over {part.Den}";
         if (part.Num == 1)
-            return "a " + unit;
+            return (unit == "eighth" ? "an " : "a ") + unit;
         return unit == "half" ? $"{part.Num} halves" : $"{part.Num} {unit}s";
     }
 
