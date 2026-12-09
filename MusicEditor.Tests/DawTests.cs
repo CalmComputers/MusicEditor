@@ -1714,7 +1714,8 @@ public sealed class DawTests : IDisposable
         // Alt+I is the tree's shortcut from anywhere in the window, and is read with it.
         ui.Press("alt+i");
         ui.Expect($"Instrument tree view {line} alt i");
-        ui.Press("alt+l");
+        // Back by Tab: in the tree Alt+L is CalmSynth's own, its safety dialog.
+        ui.Press("tab");
         ui.Expect("timeline bar 1, empty, 4 beats alt l");
         // The mixer has the tree too, after its controls, on the line it was left on.
         ui.Press("alt+p");
