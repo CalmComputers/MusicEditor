@@ -121,6 +121,19 @@ public sealed class TimelineView : Widget, ICommandOwner
     };
 
     /// <summary>The grid as it is typed: "1/8".</summary>
+    /// <summary>A digit as the grid it sets, for this widget and any
+    /// other that moves by the grid: 1 a whole note, 2 a half, 4 a
+    /// quarter, and so on. False for anything that is not such a digit.</summary>
+    public bool TakeGridDigit(char c)
+    {
+        if (c < '1' || c > '9')
+            return false;
+        _value = 1 - DigitValues.IndexOf(c);
+        _type = GridType.Plain;
+        _custom = null;
+        return true;
+    }
+
     public string GridText => $"{CurrentDuration.Num}/{CurrentDuration.Den}";
 
     /// <summary>Sets the grid to any length that can be written: one
@@ -263,6 +276,15 @@ public sealed class TimelineView : Widget, ICommandOwner
     }
 
     // -- For the program --
+
+    /// <summary>The cursor was moved from elsewhere, as by an automation
+    /// lane, which shares it: what is under it is found again, and said
+    /// when the timeline is next come to.</summary>
+    public void CursorMoved()
+    {
+        Leave();
+        Refresh();
+    }
 
     /// <summary>The track, or the whole score, is another: read afresh.</summary>
     public void Reset()
@@ -495,11 +517,8 @@ public sealed class TimelineView : Widget, ICommandOwner
                         TypeNote((lower - 'a' + 5) % 7, shifted);
                         return true;
                     }
-                    if (c >= '1' && c <= '9')
+                    if (TakeGridDigit(c))
                     {
-                        _value = 1 - DigitValues.IndexOf(c);
-                        _type = GridType.Plain;
-                        _custom = null;
                         Say(GridName);
                         return true;
                     }

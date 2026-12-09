@@ -141,6 +141,32 @@ public sealed class RecordingEngine : IEngine
     public byte[]? PluginState(int strip, bool effect) => Plugins.TryGetValue((strip, effect), out var plugin) ? plugin.State : null;
     public void SetStripName(int strip, string name) { }
 
+    /// <summary>The lanes as last set, by strip, target and parameter.</summary>
+    public Dictionary<(int Strip, int Target, uint Param), List<(double Beat, double Value, int Shape)>> Lanes { get; } = new();
+
+    /// <summary>The parameters a plugin shows, by name, for the tests to
+    /// say: each runs from 0 to 1 and is worded as a percentage.</summary>
+    public Dictionary<string, uint> Params { get; } = new();
+
+    public void SetLane(int strip, int target, uint param, IReadOnlyList<(double Beat, double Value, int Shape)> points)
+    {
+        if (points.Count == 0)
+            Lanes.Remove((strip, target, param));
+        else
+            Lanes[(strip, target, param)] = points.ToList();
+    }
+
+    public (uint Id, double Min, double Max)? FindParam(int strip, bool effect, string name) =>
+        Params.TryGetValue(name, out var id) ? (id, 0, 1) : null;
+
+    public string? ParamText(int strip, bool effect, uint id, double value) => $"{Math.Round(value * 100)}%";
+
+    public double? ParseParam(int strip, bool effect, uint id, string text) =>
+        double.TryParse(text.TrimEnd('%'), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var percent) ? percent / 100 : null;
+
+    public double? ParamValue(int strip, bool effect, uint id) => 0.5;
+
     public void SetNotes(int strip, IReadOnlyList<EngineNote> notes) => _notes[strip] = notes;
     public void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points) => _tempo = points.Count == 0 ? new() { (0, 120) } : points.ToList();
     public void SetBars(IReadOnlyList<(double Start, double Length)> bars) { }

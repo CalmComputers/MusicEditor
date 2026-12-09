@@ -45,6 +45,8 @@ program.
     score's parts and the mix's buses (section 6).
   - `Recorder.cs` - a take from the keyboard made into notation
     (section 7).
+  - `EnvelopeView.cs` - an automation lane as a widget (section 8).
+  - `NoteSlider.cs` - a slider whose value is a note.
   - `MusicEditorProgram.cs` - the entry point, the definition, the
     instance (files, tracks, the event commands, the dialogs), and
     `MuseScore`, which runs the engraver.
@@ -246,7 +248,8 @@ the timeline, reached with Tab; choosing a track there changes the
 lane and keeps the time.
 
 The program's own commands: New, Open, Save, Save As, Export PDF,
-Export Audio, Play From Start, New Track, New Voice, Rename Track,
+Export Audio, Project Settings (Alt+Enter: the first bar's tempo, time
+signature and key), Play From Start, New Track, New Voice, Rename Track,
 Delete Track, the mixer's (section 6), the keyboard's (section 7), a
 Key command for each of the fifteen signatures (the
 major and minor that share one are one command, said as the pair:
@@ -495,7 +498,45 @@ does not bind their keys again.
 Quick Monitoring passes over effects on the track being played that
 are later than 12 ms, so playing stays quick under a slow chain.
 
-# 8. Build, Test, Publish
+# 8. Automation
+
+A strip has a lane for each thing of its that is automated
+(`LaneSetting`, in the mix): its fader, in dB; its pan; or a parameter
+of its instrument or effect. CalmSynth shows its host every input of
+a patch that is not for sound as a parameter, named for its module
+("filter cutoff") and worded in its own units, and that name is how a
+lane knows its parameter, found afresh each time the lanes go to the
+engine. A setting is not automated: the host changing one is an edit
+to the patch.
+
+A point (`LanePoint`) is in a bar, as a note is, with a value and a
+shape, which is how the lane gets from it to the next: hold, linear,
+slow start, slow end. So a bar played twice plays its points twice
+(`Mixer.SyncLanes`, which lays them along the performance). The
+engine works a lane out once a block and lines it up with the notes
+(CalmDAW's guide). Lanes are part of the mix: saved with it, and a
+step of undo like the rest.
+
+`EnvelopeView` is a lane as a widget, role "automation", named for
+what it automates. Its cursor is the timeline's. Left and Right go
+from point to point; Up and Down move the cursor a grid unit earlier
+and later; Enter puts a point there, or changes the one there, asking
+its value in the parameter's own words; Control with Up and Down
+nudge a value and Shift with them turn the shape; P and Shift+P move
+a point by the grid; Shift with Left and Right selects, Control+A all;
+Delete, Control+C, X, V. The digits set the grid and Backspace asks
+for it, as in the timeline, whose grid it is; Space plays.
+
+In the window it is a Tab on from the patch trees, and is the lane of
+the line the cursor of the tree last in is on
+(`EmbeddedController.Parameter`), unavailable on a line the plugin
+gives its host no parameter for. In the Mixer dialog the Volume and
+Pan sliders each have theirs a Tab on.
+
+Expand Repeat does not yet copy a repeat's points to the bars it
+makes, nor move the points of the bars after it.
+
+# 9. Build, Test, Publish
 
 - `dotnet build` - builds the program and, because `Lightspeed.Core`
   is a project reference, whatever of Lightspeed it needs. A Debug
@@ -514,7 +555,7 @@ are later than 12 ms, so playing stays quick under a slow chain.
 Bump `Version` in `Lightspeed.MusicEditor.csproj` for a release; the
 key (`musiceditor`) never changes.
 
-# 9. Conventions
+# 10. Conventions
 
 - What is said follows REAPER where it has a word: a measure is a
   "bar", and a place is "bar 3 beat 2 50%", the percentage being how

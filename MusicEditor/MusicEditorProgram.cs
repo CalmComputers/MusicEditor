@@ -266,6 +266,13 @@ public static class MusicEditorProgram
         private IWidgetContainer? _treesIn;
         private readonly List<string> _treesShown = new();
 
+        /// <summary>Which strip's plugin each tree shown is of, and the
+        /// tree the player was last in: the automation lane beside the
+        /// trees is of the parameter that tree's cursor is on.</summary>
+        private readonly Dictionary<string, (StripRef Strip, bool Effect)> _treeOf = new();
+        private string? _lastTree;
+        private EnvelopeView? _envelope;
+
         /// <summary>What an instance of CalmSynth on a strip calls itself
         /// to the controller built in, which is how its tree is found.</summary>
         private string Tag(StripRef strip, bool effect) => $"{_tagPrefix}-{strip.Kind}{strip.Id}-{(effect ? "e" : "i")}";
@@ -292,6 +299,8 @@ public static class MusicEditorProgram
                     wanted.Add((Tag(strip, false), "Instrument"));
                 if (setting.Effect is not null)
                     wanted.Add((Tag(strip, true), "Effect"));
+                foreach (var (tag, name) in wanted)
+                    _treeOf[tag] = (strip, name == "Effect");
                 wanted.RemoveAll(w => !_controller.Has(w.Tag));
             }
             foreach (var gone in _treesShown.Where(t => wanted.All(w => w.Tag != t)).ToList())
@@ -312,9 +321,107 @@ public static class MusicEditorProgram
             // wait until there is none.
             if (_treeHome is null && _app.HasOpenDialog)
                 return;
+            var shown = false;
             foreach (var (tag, name) in wanted.Where(w => !_treesShown.Contains(w.Tag)))
                 if (_controller.Show(tag, home, name) is not null)
+                {
                     _treesShown.Add(tag);
+                    shown = true;
+                }
+            foreach (var tag in _treesShown)
+                if (_controller.Focused(tag))
+                    _lastTree = tag;
+            if (_lastTree is null || !_treesShown.Contains(_lastTree))
+                _lastTree = _treesShown.FirstOrDefault();
+            // The lane of what the tree's cursor is on is a Tab on from the
+            // trees, in the window: made again after them whenever one is,
+            // so that it stays after them, and gone when there are none.
+            if (_treeHome is not null || _treesShown.Count == 0)
+            {
+                _envelope?.Remove();
+                _envelope = null;
+            }
+            else if (shown || _envelope is null)
+            {
+                _envelope?.Remove();
+                _envelope = new EnvelopeView(_app, _session, _timeline, ParameterLane);
+            }
+        }
+
+        // -- Automation --
+
+        private void LaneChanged()
+        {
+            _mixer.SyncLanes(_playback.Performance);
+            _mixer.Touch();
+            UpdateTaskName();
+        }
+
+        private LaneSetting? LaneOf(StripRef strip, int target, string name, bool make)
+        {
+            var lanes = _mixer.Setting(strip).Lanes;
+            var lane = lanes.FirstOrDefault(l => l.Target == target && l.Name == name);
+            if (lane is null && make)
+                lanes.Add(lane = new LaneSetting { Target = target, Name = name });
+            return lane;
+        }
+
+        /// <summary>A number at the start of what was typed, as "-6 dB" or "30".</summary>
+        private static double? Number(string text)
+        {
+            var end = 0;
+            while (end < text.Length && (char.IsAsciiDigit(text[end]) || text[end] is '-' or '.' or '+'))
+                end++;
+            return double.TryParse(text[..end], System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var number) ? number : null;
+        }
+
+        /// <summary>The lane of a strip's fader, in dB, or of its pan.</summary>
+        private LaneBinding FaderLane(StripRef strip, bool pan) => new()
+        {
+            Name = pan ? "Pan" : "Volume",
+            Lane = make => LaneOf(strip, pan ? LaneSetting.Pan : LaneSetting.Gain, "", make),
+            Say = pan ? Mixer.PanName : Mixer.Db,
+            Parse = text => pan
+                ? text.StartsWith("cent", StringComparison.OrdinalIgnoreCase) ? 0
+                    : Number(text) is { } percent
+                        ? (text.Contains("left", StringComparison.OrdinalIgnoreCase) ? -Math.Abs(percent) : percent) / 100 : null
+                : text.StartsWith("off", StringComparison.OrdinalIgnoreCase) ? -90
+                    : text.StartsWith("minus", StringComparison.OrdinalIgnoreCase) && Number(text[5..].Trim()) is { } under ? -under
+                    : text.StartsWith("plus", StringComparison.OrdinalIgnoreCase) ? Number(text[4..].Trim()) : Number(text),
+            Current = () => pan ? _mixer.Setting(strip).Pan : _mixer.Setting(strip).Db,
+            Min = pan ? -1 : -90,
+            Max = pan ? 1 : 12,
+            Step = pan ? 0.05 : 1,
+            Remember = what => _session.Remember(what, aside: true),
+            Changed = LaneChanged,
+            Ask = Ask,
+        };
+
+        /// <summary>The lane of the parameter the cursor of the tree last
+        /// in is on, found among its plugin's by name; null on a line the
+        /// plugin gives its host no parameter for.</summary>
+        private LaneBinding? ParameterLane()
+        {
+            if (_controller is null || _lastTree is not { } tag || !_treeOf.TryGetValue(tag, out var of)
+                || _controller.Parameter(tag) is not { } name || _mixer.StripOf(of.Strip) is not { } strip
+                || _engine.FindParam(strip, of.Effect, name) is not var (id, min, max))
+                return null;
+            return new LaneBinding
+            {
+                Name = name,
+                Lane = make => LaneOf(of.Strip, of.Effect ? LaneSetting.Effect : LaneSetting.Instrument, name, make),
+                Say = value => _engine.ParamText(strip, of.Effect, id, value)
+                    ?? value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
+                Parse = text => _engine.ParseParam(strip, of.Effect, id, text),
+                Current = () => _engine.ParamValue(strip, of.Effect, id) ?? min,
+                Min = min,
+                Max = max,
+                Step = (max - min) / 100,
+                Remember = what => _session.Remember(what, aside: true),
+                Changed = LaneChanged,
+                Ask = Ask,
+            };
         }
 
         /// <summary>Puts a strip's trees in a dialog for as long as it is
@@ -354,6 +461,7 @@ public static class MusicEditorProgram
             _syncedVersion = _session.Version;
             _mixer.Reconcile(_session.Score);
             _playback.Sync(_session.Score, _mixer.StripOfPart);
+            _mixer.SyncLanes(_playback.Performance);
             var live = _mixer.StripOfPart(_session.Track.Part) ?? -1;
             if (live != _liveStrip)
                 _engine.SetLive(_liveStrip = live);
@@ -377,6 +485,7 @@ public static class MusicEditorProgram
                 || (_mixer.StripOfPart(_session.Track.Part) ?? -1) != _liveStrip)
                 Sync();
             PlaceTrees();
+            _envelope?.Refresh();
             var wasPlaying = _playback.Playing;
             _playback.Tick();
             HearKeys();
@@ -838,6 +947,63 @@ public static class MusicEditorProgram
             return null;
         });
 
+        /// <summary>What the piece starts with: its tempo, its time
+        /// signature and its key, which are the first bar's.</summary>
+        private void ProjectSettings()
+        {
+            var score = _session.Score;
+            var dialog = _app.OpenDialog();
+            var tempo = new EditBox(dialog, "Tempo")
+            {
+                Text = score.TempoAt(0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture),
+            };
+            var time = new EditBox(dialog, "Time signature") { Text = $"{score.TimeAt(0).Beats}/{score.TimeAt(0).Unit}" };
+            var keys = Enumerable.Range(-7, 15).Select(f => $"{MajorKeyNames[f + 7]} Major, {MinorKeyNames[f + 7]} Minor").ToList();
+            var key = new ListBox(dialog, "Key", keys);
+            key.SelectedIndex = Math.Clamp(score.KeyAt(0).Fifths + 7, 0, 14);
+            var ok = new Button(dialog, "OK");
+            var cancel = new Button(dialog, "Cancel");
+            ok.Activated += () =>
+            {
+                if (!double.TryParse(tempo.Text.Trim(), System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out var bpm) || bpm < 10 || bpm > 400)
+                {
+                    _app.Announce("Type the tempo in quarter notes a minute, from 10 to 400");
+                    return;
+                }
+                var parts = time.Text.Split(new[] { '/', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length != 2 || !int.TryParse(parts[0], out var beats) || !int.TryParse(parts[1], out var unit)
+                    || beats < 1 || beats > 32 || unit is not (1 or 2 or 4 or 8 or 16 or 32))
+                {
+                    _app.Announce("Type a time signature like 3/4");
+                    return;
+                }
+                var signature = new TimeSig(beats, unit);
+                if (signature != score.TimeAt(0) && score.TimeWouldCut(0, signature))
+                {
+                    _app.Announce($"{Words.Time(signature)} would cut notes off. Shorten or delete what is past its end first.");
+                    return;
+                }
+                var fifths = Math.Max(0, key.SelectedIndex) - 7;
+                dialog.Close();
+                Change("project settings", $"{Words.Tempo(bpm)}, {Words.Time(signature)}, {keys[fifths + 7]}", () =>
+                {
+                    var first = _session.Score.Bars[0];
+                    first.Tempo = bpm;
+                    first.Time = signature;
+                    if (_session.Score.KeyAt(0).Fifths != fifths)
+                        first.Key = new KeySig(fifths, false, Paired: true);
+                    if (_session.Pos.Bar == 0 && _session.Pos.Offset >= signature.Length)
+                        _session.Pos = new Pos(0, Fraction.Zero);
+                });
+            };
+            cancel.Activated += dialog.Close;
+            _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
+            tempo.Focus();
+            dialog.AnnounceOpened();
+        }
+
         /// <summary>How much to humanize by, as two sliders, kept for
         /// the next time: nothing in either leaves that side alone.</summary>
         private void AskHumanize()
@@ -1101,6 +1267,8 @@ public static class MusicEditorProgram
                 _mixer.Changed(strip);
                 UpdateTaskName();
             };
+            // Each with its automation a Tab on.
+            _ = new EnvelopeView(dialog, _session, _timeline, () => FaderLane(strip, pan: false));
             var pan = new Slider(dialog, "Pan", setting.Pan * 100, -100, 100, 5, 25, "%");
             pan.Changed += () =>
             {
@@ -1109,6 +1277,7 @@ public static class MusicEditorProgram
                 _mixer.Changed(strip);
                 UpdateTaskName();
             };
+            _ = new EnvelopeView(dialog, _session, _timeline, () => FaderLane(strip, pan: true));
             var mute = new CheckBox(dialog, "Mute", setting.Mute);
             mute.Changed += () =>
             {
@@ -1651,6 +1820,8 @@ public static class MusicEditorProgram
             Add("Export PDF", "File", KeyCombo.WithCtrl(Key.Char('p')), ExportPdf,
                 "Print notation, laid out by MuseScore", () => _dialogs is not null);
             Add("Play From Start", "Play", KeyCombo.WithCtrl(Key.Space), () => TogglePlay(fromStart: true));
+            Add("Project Settings", "File", KeyCombo.WithAlt(Key.Enter), ProjectSettings,
+                "What the piece starts with: its tempo, time signature and key");
 
             Add("New Track", "Tracks", KeyCombo.WithCtrl(Key.Char('t')), NewTrack, "Another instrument");
             Add("New Voice", "Tracks", KeyCombo.CtrlShift(Key.Char('t')), NewVoice,

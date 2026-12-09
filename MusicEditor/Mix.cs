@@ -31,6 +31,48 @@ public sealed class SendSetting
     public double Db { get; set; }
 }
 
+/// <summary>A point of an automation lane: the bar it is in and how far
+/// into it, as a fraction of a whole note, as a note's place is; its
+/// value; and how the lane gets from it to the next point: 0 holding,
+/// 1 in a straight line, 2 slowly at first, 3 slowly at the end.</summary>
+public sealed class LanePoint
+{
+    public int Bar { get; set; }
+    public long Num { get; set; }
+    public long Den { get; set; } = 1;
+    public double Value { get; set; }
+    public int Shape { get; set; } = 1;
+
+    [JsonIgnore]
+    public Fraction Offset => new(Num, Den);
+
+    public LanePoint Clone() => new() { Bar = Bar, Num = Num, Den = Den, Value = Value, Shape = Shape };
+}
+
+/// <summary>An automation lane of a strip. Its target is 0 the fader,
+/// whose values are dB; 1 the pan, from -1 to 1; 2 a parameter of the
+/// strip's instrument, and 3 one of its effect's, found by the name the
+/// plugin gives it, with values as the plugin has them. A point belongs
+/// to its bar, so a bar played twice plays its points twice.</summary>
+public sealed class LaneSetting
+{
+    public const int Gain = 0, Pan = 1, Instrument = 2, Effect = 3;
+
+    public int Target { get; set; }
+
+    /// <summary>The parameter's name, as its plugin names it; empty
+    /// for the fader and the pan.</summary>
+    public string Name { get; set; } = "";
+    public List<LanePoint> Points { get; set; } = new();
+
+    public LaneSetting Clone() => new() { Target = Target, Name = Name, Points = Points.Select(p => p.Clone()).ToList() };
+
+    public bool SameAs(LaneSetting other) =>
+        Target == other.Target && Name == other.Name && Points.Count == other.Points.Count
+        && Points.Zip(other.Points).All(p => p.First.Bar == p.Second.Bar && p.First.Offset == p.Second.Offset
+                                               && p.First.Value == p.Second.Value && p.First.Shape == p.Second.Shape);
+}
+
 /// <summary>One strip of the mixer as it is set: a part's, a bus's, or
 /// the master's.</summary>
 public class StripSetting
@@ -56,6 +98,7 @@ public class StripSetting
     /// and -2 nowhere but its sends.</summary>
     public int Output { get; set; } = -1;
     public List<SendSetting> Sends { get; set; } = new();
+    public List<LaneSetting> Lanes { get; set; } = new();
 
     /// <summary>Copies the settings into another strip's. The plugins
     /// are not copied but shared: a <see cref="PluginSetting"/> is one
@@ -66,13 +109,15 @@ public class StripSetting
         (other.Db, other.Pan, other.Mute, other.Solo, other.Output, other.Bypass) = (Db, Pan, Mute, Solo, Output, Bypass);
         (other.Instrument, other.Effect) = (Instrument, Effect);
         other.Sends = Sends.Select(s => new SendSetting { Bus = s.Bus, Port = s.Port, Db = s.Db }).ToList();
+        other.Lanes = Lanes.Select(l => l.Clone()).ToList();
     }
 
     public bool SameAs(StripSetting other) =>
         Db == other.Db && Pan == other.Pan && Mute == other.Mute && Solo == other.Solo && Output == other.Output
         && Bypass == other.Bypass && ReferenceEquals(Instrument, other.Instrument) && ReferenceEquals(Effect, other.Effect)
         && Sends.Count == other.Sends.Count
-        && Sends.All(s => other.Sends.Any(o => o.Bus == s.Bus && o.Port == s.Port && o.Db == s.Db));
+        && Sends.All(s => other.Sends.Any(o => o.Bus == s.Bus && o.Port == s.Port && o.Db == s.Db))
+        && Lanes.Count == other.Lanes.Count && Lanes.Zip(other.Lanes).All(l => l.First.SameAs(l.Second));
 }
 
 public sealed class BusSetting : StripSetting
@@ -396,6 +441,48 @@ public sealed class Mixer
         Touch();
     }
 
+    private readonly HashSet<(int Strip, int Target, uint Param)> _lanesSent = new();
+
+    /// <summary>Gives the engine every lane as it is played: a point is
+    /// in a bar, and is played each time that bar is, at the beat the
+    /// performance has the bar on. The fader's are sent as gains. A
+    /// plugin's parameter is found afresh by its name each time, since
+    /// the plugin may know it by another number after its patch is
+    /// loaded; one the plugin no longer shows is left unplayed and kept.</summary>
+    public void SyncLanes(Performance performance)
+    {
+        var sent = new HashSet<(int, int, uint)>();
+        foreach (var which in _partStrips.Keys.Select(StripRef.Part).Concat(_busStrips.Keys.Select(StripRef.Bus))
+                     .Append(StripRef.Master))
+        {
+            var strip = StripOf(which)!.Value;
+            foreach (var lane in Setting(which).Lanes.Where(l => l.Points.Count > 0))
+            {
+                uint param = 0;
+                if (lane.Target is LaneSetting.Instrument or LaneSetting.Effect)
+                {
+                    if (_engine.FindParam(strip, lane.Target == LaneSetting.Effect, lane.Name) is not { } found)
+                        continue;
+                    param = found.Id;
+                }
+                var points = new List<(double, double, int)>();
+                foreach (var bar in performance.Bars)
+                    foreach (var point in lane.Points.Where(p => p.Bar == bar.Bar))
+                        points.Add((bar.Start + point.Offset.ToDouble() * 4,
+                            lane.Target == LaneSetting.Gain ? Gain(point.Value) : point.Value, point.Shape));
+                if (points.Count == 0)
+                    continue;
+                points.Sort((a, b) => a.Item1.CompareTo(b.Item1));
+                _engine.SetLane(strip, lane.Target, param, points);
+                sent.Add((strip, lane.Target, param));
+            }
+        }
+        foreach (var (strip, target, param) in _lanesSent.Where(l => !sent.Contains(l)))
+            _engine.SetLane(strip, target, param, Array.Empty<(double, double, int)>());
+        _lanesSent.Clear();
+        _lanesSent.UnionWith(sent);
+    }
+
     /// <summary>Puts the mix back as it was kept with a step of undo,
     /// the score being that step's already. A plugin that was on a strip
     /// then and is not now is made again from its state as it was when
@@ -569,7 +656,7 @@ public sealed class Mixer
 
     private static bool IsPlain(StripSetting s) =>
         s.Db == 0 && s.Pan == 0 && !s.Mute && !s.Solo && !s.Bypass && s.Instrument is null && s.Effect is null && s.Output == -1
-        && s.Sends.Count == 0;
+        && s.Sends.Count == 0 && s.Lanes.All(l => l.Points.Count == 0);
 
     private static bool IsPlain(Mix mix) =>
         mix.Buses.Count == 0 && IsPlain(mix.Master) && mix.Parts.Values.All(IsPlain);

@@ -50,6 +50,25 @@ public interface IEngine : IDisposable
     byte[]? PluginState(int strip, bool effect);
     void SetStripName(int strip, string name);
 
+    /// <summary>An automation lane of a strip, in place of the one it
+    /// had for that target; no points takes it away. The target is 0
+    /// the fader, as a gain; 1 the pan; 2 the parameter
+    /// <paramref name="param"/> of its instrument; 3 one of its
+    /// effect's. A point's shape is how the lane gets from it to the
+    /// next: 0 holding, 1 straight, 2 slowly at first, 3 slowly at the end.</summary>
+    void SetLane(int strip, int target, uint param, IReadOnlyList<(double Beat, double Value, int Shape)> points);
+
+    /// <summary>The parameter of that name among those a strip's plugin
+    /// shows, with the least and most it goes to; null where it shows none.</summary>
+    (uint Id, double Min, double Max)? FindParam(int strip, bool effect, string name);
+
+    /// <summary>A parameter's value as its plugin words it, "1000 Hz".</summary>
+    string? ParamText(int strip, bool effect, uint id, double value);
+
+    /// <summary>The value a parameter has for words typed.</summary>
+    double? ParseParam(int strip, bool effect, uint id, string text);
+    double? ParamValue(int strip, bool effect, uint id);
+
     void SetNotes(int strip, IReadOnlyList<EngineNote> notes);
     void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points);
     void SetBars(IReadOnlyList<(double Start, double Length)> bars);
@@ -120,6 +139,13 @@ public sealed unsafe class CalmDawEngine : IEngine
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct CPoint
+    {
+        public double Beat, Value;
+        public int Shape;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct CKey
     {
         public double Beat;
@@ -147,6 +173,11 @@ public sealed unsafe class CalmDawEngine : IEngine
     [DllImport(Lib)] private static extern void calmdaw_bytes_free(byte* bytes, nuint length);
     [DllImport(Lib)] private static extern void calmdaw_strip_name(IntPtr daw, int strip, byte* name);
     [DllImport(Lib)] private static extern int calmdaw_tick(IntPtr daw);
+    [DllImport(Lib)] private static extern int calmdaw_strip_lane(IntPtr daw, int strip, int target, uint param, CPoint* points, nuint count);
+    [DllImport(Lib)] private static extern int calmdaw_param_named(IntPtr daw, int strip, int slot, byte* name, uint* id, double* min, double* max);
+    [DllImport(Lib)] private static extern int calmdaw_param_text(IntPtr daw, int strip, int slot, uint id, double value, byte* text, nuint room);
+    [DllImport(Lib)] private static extern int calmdaw_param_parse(IntPtr daw, int strip, int slot, uint id, byte* text, double* value);
+    [DllImport(Lib)] private static extern int calmdaw_param_value(IntPtr daw, int strip, int slot, uint id, double* value);
     [DllImport(Lib)] private static extern int calmdaw_set_notes(IntPtr daw, int strip, CNote* notes, nuint count);
     [DllImport(Lib)] private static extern void calmdaw_set_tempo(IntPtr daw, CPair* points, nuint count);
     [DllImport(Lib)] private static extern void calmdaw_set_bars(IntPtr daw, CPair* bars, nuint count);
@@ -273,6 +304,41 @@ public sealed unsafe class CalmDawEngine : IEngine
             calmdaw_strip_name(_daw, strip, n);
     }
 
+    public void SetLane(int strip, int target, uint param, IReadOnlyList<(double Beat, double Value, int Shape)> points)
+    {
+        var raw = points.Select(p => new CPoint { Beat = p.Beat, Value = p.Value, Shape = p.Shape }).ToArray();
+        fixed (CPoint* p = raw)
+            calmdaw_strip_lane(_daw, strip, target, param, p, (nuint)raw.Length);
+    }
+
+    public (uint Id, double Min, double Max)? FindParam(int strip, bool effect, string name)
+    {
+        uint id;
+        double min, max;
+        fixed (byte* n = Utf8(name))
+            return calmdaw_param_named(_daw, strip, effect ? 1 : 0, n, &id, &min, &max) == 0 ? (id, min, max) : null;
+    }
+
+    public string? ParamText(int strip, bool effect, uint id, double value)
+    {
+        var text = stackalloc byte[256];
+        return calmdaw_param_text(_daw, strip, effect ? 1 : 0, id, value, text, 256) == 0
+            ? Marshal.PtrToStringUTF8((IntPtr)text) : null;
+    }
+
+    public double? ParseParam(int strip, bool effect, uint id, string text)
+    {
+        double value;
+        fixed (byte* t = Utf8(text))
+            return calmdaw_param_parse(_daw, strip, effect ? 1 : 0, id, t, &value) == 0 ? value : null;
+    }
+
+    public double? ParamValue(int strip, bool effect, uint id)
+    {
+        double value;
+        return calmdaw_param_value(_daw, strip, effect ? 1 : 0, id, &value) == 0 ? value : null;
+    }
+
     public void SetNotes(int strip, IReadOnlyList<EngineNote> notes)
     {
         var raw = new CNote[notes.Count];
@@ -396,6 +462,11 @@ public sealed class SilentEngine : IEngine
     public void ClearPlugin(int strip, bool effect) { }
     public byte[]? PluginState(int strip, bool effect) => null;
     public void SetStripName(int strip, string name) { }
+    public void SetLane(int strip, int target, uint param, IReadOnlyList<(double Beat, double Value, int Shape)> points) { }
+    public (uint Id, double Min, double Max)? FindParam(int strip, bool effect, string name) => null;
+    public string? ParamText(int strip, bool effect, uint id, double value) => null;
+    public double? ParseParam(int strip, bool effect, uint id, string text) => null;
+    public double? ParamValue(int strip, bool effect, uint id) => null;
     public void SetNotes(int strip, IReadOnlyList<EngineNote> notes) { }
     public void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points) { }
     public void SetBars(IReadOnlyList<(double Start, double Length)> bars) { }

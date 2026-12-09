@@ -424,10 +424,10 @@ public sealed class DawTests : IDisposable
         ui.Press("down");
         ui.Expect("-1 dB");
         Assert.Contains($"gain {strip} 0.891", _engine.Asked);
-        Keys(ui, "tab", "right");
+        Keys(ui, "tab", "tab", "right");
         ui.Expect("5%");
         Assert.Contains($"pan {strip} 0.05", _engine.Asked);
-        Keys(ui, "tab", "space");
+        Keys(ui, "tab", "tab", "space");
         ui.Expect("checked");
         Assert.Contains($"mute {strip} True", _engine.Asked);
         ui.Press("escape");
@@ -609,6 +609,125 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void TheFaderHasALaneOfPointsBesideItInTheMixer()
+    {
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "1", "c", "c", "ctrl+home");
+        ui.Press("alt+p");
+        ui.Press("tab");
+        ui.Expect("Volume automation bar 1 beat 1, no points");
+        // Enter puts a point where the cursor is, asking its value.
+        ui.Press("enter");
+        ui.Expect("edit selected 0 dB");
+        ui.Type("-6");
+        ui.Press("enter");
+        ui.Expect("Volume automation bar 1 beat 1, minus 6 dB, linear");
+        // Down is a grid unit later: a whole note, so the next bar.
+        ui.Press("down");
+        ui.Expect("bar 2 beat 1, minus 6 dB, no point");
+        ui.Press("enter");
+        ui.Type("minus 12 dB");
+        ui.Press("enter");
+        ui.Expect("Volume automation bar 2 beat 1, minus 12 dB, linear");
+        ui.Wait(10);
+        Assert.Equal(new[] { (0.0, 0.501, 1), (4.0, 0.251, 1) },
+            _engine.Lanes[(strip, 0, 0u)].Select(p => (p.Beat, Math.Round(p.Value, 3), p.Shape)));
+        // Left and Right go from point to point; Shift with Up and Down turn its shape, Control nudge its value.
+        ui.Press("left");
+        ui.Expect("bar 1 beat 1, minus 6 dB, linear");
+        ui.Press("shift+down");
+        ui.Expect("slow start");
+        ui.Press("ctrl+up");
+        ui.Expect("minus 5 dB");
+        ui.Press("right");
+        ui.Expect("bar 2 beat 1, minus 12 dB, linear");
+        ui.Press("right");
+        ui.Expect("Last point");
+        // The digits set the grid here too, and P moves a point by it.
+        ui.Press("4");
+        ui.Expect("quarter");
+        ui.Press("p");
+        ui.Expect("bar 2 beat 2");
+        ui.Press("ctrl+a");
+        ui.Expect("2 points selected");
+        ui.Press("ctrl+c");
+        ui.Expect("Copied 2 points");
+        ui.Press("delete");
+        ui.Expect("2 points deleted");
+        ui.Wait(10);
+        Assert.False(_engine.Lanes.ContainsKey((strip, 0, 0u)));
+        ui.Press("ctrl+v");
+        ui.Expect("Pasted 2 points");
+        ui.Press("escape");
+        ui.Expect("timeline inside C 4 whole, 1 beat in");
+        // Every change was a step of undo.
+        ui.Press("ctrl+z");
+        ui.Expect("Undid automation");
+    }
+
+    [Fact]
+    public void APointBelongsToItsBarAndIsPlayedEachTimeTheBarIs()
+    {
+        var score = Score.New();
+        score.EnsureBars(2);
+        score.Bars[0].RepeatEnd = 2;
+        var mixer = new Mixer(_engine, () => "");
+        mixer.Reconcile(score);
+        var strip = mixer.StripOfPart(0)!.Value;
+        mixer.Setting(StripRef.Part(0)).Lanes.Add(new LaneSetting
+        {
+            Target = LaneSetting.Pan,
+            Points = { new LanePoint { Bar = 0, Num = 1, Den = 4, Value = -1, Shape = 0 }, new LanePoint { Bar = 1, Value = 1 } },
+        });
+        _engine.Params["filter cutoff"] = 9;
+        mixer.Setting(StripRef.Part(0)).Lanes.Add(new LaneSetting
+        {
+            Target = LaneSetting.Instrument, Name = "filter cutoff", Points = { new LanePoint { Bar = 1, Value = 0.25 } },
+        });
+        mixer.Setting(StripRef.Part(0)).Lanes.Add(new LaneSetting
+        {
+            Target = LaneSetting.Effect, Name = "gone", Points = { new LanePoint { Bar = 0, Value = 0.5 } },
+        });
+        mixer.SyncLanes(Playback.Perform(score));
+        // The first bar is played twice, then the second.
+        Assert.Equal(new[] { (1.0, -1.0, 0), (5.0, -1.0, 0), (8.0, 1.0, 1) }, _engine.Lanes[(strip, 1, 0u)]);
+        // A plugin's parameter is found by its name; one it no longer shows is not played, and is kept.
+        Assert.Equal(new[] { (8.0, 0.25, 1) }, _engine.Lanes[(strip, 2, 9u)]);
+        Assert.Equal(3, _engine.Lanes.Count + 1);
+        Assert.Equal(3, mixer.Setting(StripRef.Part(0)).Lanes.Count);
+        // A lane goes to the file with the mix, and comes back.
+        var back = Mixer.Read(mixer.Save(score));
+        Assert.Equal(new[] { (0, 0.25, -1.0, 0), (1, 0.0, 1.0, 1) },
+            back.Parts[0].Lanes[0].Points.Select(p => (p.Bar, p.Offset.ToDouble(), p.Value, p.Shape)));
+        // Taken away, the engine's goes too.
+        mixer.Setting(StripRef.Part(0)).Lanes.Clear();
+        mixer.SyncLanes(Playback.Perform(score));
+        Assert.Empty(_engine.Lanes);
+    }
+
+    [Fact]
+    public void ProjectSettingsAreTheFirstBars()
+    {
+        using var ui = Start();
+        ui.Press("alt+enter");
+        ui.Expect("Tempo edit selected 120");
+        ui.Press("ctrl+a");
+        ui.Type("90");
+        ui.Press("tab");
+        ui.Press("ctrl+a");
+        ui.Type("3/4");
+        ui.Press("tab");
+        ui.Expect("Key list C Major, A Minor");
+        ui.Press("down");
+        ui.Expect("G Major, E Minor");
+        ui.Press("enter");
+        ui.Expect("tempo 90, 3 4 time, G Major, E Minor");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("bar 1 beat 1 0%. G major, E minor, 3 4 time, tempo 90");
+    }
+
+    [Fact]
     public void RecordingWithNoKeyboardSaysSo()
     {
         using var ui = Start();
@@ -734,12 +853,15 @@ public sealed class DawTests : IDisposable
         Assert.StartsWith("Instrument tree view ", ui.Spoken().Single());
         ui.Press("down");
         var line = ui.Spoken().Single();
+        // A Tab on from the trees is the automation of the line the tree is on.
+        ui.Press("tab");
+        ui.Expect("automation unavailable");
         ui.Press("tab");
         ui.Expect("timeline bar 1, empty, 4 beats");
         // The mixer has the tree too, after its controls, on the line it was left on.
         ui.Press("alt+p");
         ui.Expect("Track 1 Volume slider 0 dB");
-        Keys(ui, "tab", "tab", "tab", "tab");
+        Keys(ui, "tab", "tab", "tab", "tab", "tab", "tab");
         ui.Expect($"Instrument tree view {line}");
         ui.Press("tab");
         ui.Expect("Close button");
@@ -785,5 +907,22 @@ public sealed class DawTests : IDisposable
         // Nobody has changed its patch, so there is nothing of it to keep.
         Assert.False(mixer.HasSomethingToKeep(score));
         Assert.Empty(mixer.Save(score));
+        // Its filter's cutoff is a parameter the plugin shows its host, worded in hertz,
+        // and a lane of it is played without complaint.
+        var strip = mixer.StripOfPart(0)!.Value;
+        var cutoff = engine.FindParam(strip, effect: false, "filter cutoff");
+        Assert.NotNull(cutoff);
+        var worded = engine.ParamText(strip, false, cutoff.Value.Id, 0.5)!;
+        Assert.EndsWith("Hz", worded);
+        Assert.Equal(0.5, engine.ParseParam(strip, false, cutoff.Value.Id, worded)!.Value, 3);
+        mixer.Setting(StripRef.Part(0)).Lanes.Add(new LaneSetting
+        {
+            Target = LaneSetting.Instrument, Name = "filter cutoff",
+            Points = { new LanePoint { Bar = 0, Value = 0.0 }, new LanePoint { Bar = 0, Num = 1, Den = 2, Value = 0.3 } },
+        });
+        mixer.SyncLanes(playback.Performance);
+        Assert.Null(engine.Bounce(Path.Combine(_folder, "swept.wav"), 0, playback.Performance.Length, 1));
+        mixer.Setting(StripRef.Part(0)).Lanes.Clear();
+        mixer.SyncLanes(playback.Performance);
     }
 }
