@@ -398,9 +398,9 @@ public sealed class ModelTests
             return new Pitch(step, alter, name[^1] - '0');
         }
         static string? Jazz(string notes, int fifths = 0) =>
-            Chords.Name(notes.Split(' ').Select(P).ToList(), ChordNaming.Jazz, fifths);
+            Chords.Name(notes.Split(' ').Select(P).ToList(), ChordNaming.Jazz, new KeySig(fifths, false, Paired: true));
         static string? Classical(string notes, int fifths = 0) =>
-            Chords.Name(notes.Split(' ').Select(P).ToList(), ChordNaming.Classical, fifths);
+            Chords.Name(notes.Split(' ').Select(P).ToList(), ChordNaming.Classical, new KeySig(fifths, false, Paired: true));
 
         Assert.Equal("C major", Jazz("C4 E4 G4"));
         Assert.Equal("C major, inversion 1", Jazz("E3 G3 C4"));
@@ -436,7 +436,7 @@ public sealed class ModelTests
         Assert.Null(Jazz("C4 C#4 D4"));
         Assert.Null(Jazz("C4 G4"));
         Assert.Null(Jazz("C3 C4 C5"));
-        Assert.Null(Chords.Name(new[] { P("C4"), P("E4"), P("G4") }, ChordNaming.Notes, 0));
+        Assert.Null(Chords.Name(new[] { P("C4"), P("E4"), P("G4") }, ChordNaming.Notes, new KeySig(0, false)));
 
         Assert.Equal("C major, first inversion", Classical("E3 G3 C4"));
         Assert.Equal("G dominant seventh, third inversion", Classical("F3 G3 B3 D4"));
@@ -445,7 +445,7 @@ public sealed class ModelTests
         Assert.Equal("eigh minor seventh, first inversion", Classical("C3 E3 G3 A3"));
         // Short: fewer syllables, the same chords.
         static string? Short(string notes, ChordNaming style) =>
-            Chords.Name(notes.Split(' ').Select(P).ToList(), style, 0);
+            Chords.Name(notes.Split(' ').Select(P).ToList(), style, new KeySig(0, false, Paired: true));
         Assert.Equal("C maj 7 inv 2", Short("G3 B3 C4 E4", ChordNaming.JazzShort));
         Assert.Equal("B min 7 flat 5", Short("B3 D4 F4 A4", ChordNaming.JazzShort));
         Assert.Equal("F sharp dim 7", Short("F#3 A3 C4 Eb4", ChordNaming.JazzShort));
@@ -454,6 +454,26 @@ public sealed class ModelTests
         Assert.Equal("B half dim 7th", Short("B3 D4 F4 A4", ChordNaming.ClassicalShort));
         Assert.Equal("C maj inv 1", Short("E3 G3 C4", ChordNaming.ClassicalShort));
         Assert.Equal("C sus 4th", Short("C3 F3 G3", ChordNaming.ClassicalShort));
+        // Rory's chord, in A minor: an E of some kind, altered, and not something on G sharp over E.
+        var rorys = "E1 G#3 C4 D4 G4".Split(' ').Select(P).ToList();
+        Assert.Equal("E 7 sharp 5 sharp 9", Chords.Name(rorys, ChordNaming.Jazz, new KeySig(0, true)));
+        Assert.Equal("E 7 sharp 5 sharp 9", Chords.Name(rorys, ChordNaming.Jazz, new KeySig(0, false, Paired: true)));
+        // The other ways of hearing it follow, for Respell's list; and the project's choice is the one said.
+        var readings = Chords.Readings(rorys, ChordNaming.Jazz, new KeySig(0, true));
+        Assert.Equal("E 7 sharp 5 sharp 9", readings[0].Name);
+        var slash = readings.First(r => r.Name.EndsWith(" over E"));
+        Assert.Equal(slash.Name, Chords.Name(rorys, ChordNaming.Jazz, new KeySig(0, true),
+            new Dictionary<string, string> { [Chords.Signature(rorys)] = slash.Id }));
+        // The key has its say: a dominant chord on the key's dominant, and the tonic, are likelier.
+        Assert.True(Chords.Readings(rorys, ChordNaming.Jazz, new KeySig(0, true))[0].Score
+            < Chords.Readings(rorys, ChordNaming.Jazz, new KeySig(-4, false))[0].Score);
+        // And so has the spelling: G sharp, C, D sharp is a G sharp chord badly spelled before it is A flat.
+        var black = "G#3 C4 D#4".Split(' ').Select(P).ToList();
+        var ways = Chords.Readings(black, ChordNaming.Jazz, new KeySig(0, false));
+        Assert.Equal(new[] { "G sharp major", "eigh flat major" }, ways.Take(2).Select(r => r.Name));
+        // Read as A flat major it is spelled as one.
+        Assert.Equal(new[] { P("Ab3"), P("C4"), P("Eb4") }, Chords.Spelled(black, ways[1]));
+        Assert.Equal(new[] { P("G#3"), P("B#3"), P("D#4") }, Chords.Spelled(black, ways[0]));
         // The key breaks a tie between roots: an augmented triad over neither's bass.
         Assert.Equal("C augmented", Jazz("C4 E4 G#4"));
     }

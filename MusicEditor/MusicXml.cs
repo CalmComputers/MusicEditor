@@ -47,8 +47,14 @@ public static class MusicXml
         var root = new XElement("score-partwise", new XAttribute("version", "4.0"));
         if (score.Title.Length > 0)
             root.Add(new XElement("work", new XElement("work-title", score.Title)));
-        root.Add(new XElement("identification",
-            new XElement("encoding", new XElement("software", "Lightspeed Music Editor"))));
+        var identification = new XElement("identification",
+            new XElement("encoding", new XElement("software", "Lightspeed Music Editor")));
+        // How the project reads its chords: the format's place for what is a program's own.
+        if (score.ChordNames.Count > 0)
+            identification.Add(new XElement("miscellaneous", new XElement("miscellaneous-field",
+                new XAttribute("name", "chord-names"),
+                string.Join(";", score.ChordNames.OrderBy(c => c.Key).Select(c => $"{c.Key}={c.Value}")))));
+        root.Add(identification);
         var list = new XElement("part-list");
         root.Add(list);
         for (var p = 0; p < parts.Count; p++)
@@ -628,6 +634,11 @@ public static class MusicXml
             Title = root.Element("work")?.Element("work-title")?.Value
                 ?? root.Element("movement-title")?.Value ?? "",
         };
+        foreach (var kept in (root.Element("identification")?.Element("miscellaneous")?.Elements("miscellaneous-field")
+                     .FirstOrDefault(f => f.Attribute("name")?.Value == "chord-names")?.Value ?? "")
+                 .Split(';', StringSplitOptions.RemoveEmptyEntries))
+            if (kept.Split('=', 2) is { Length: 2 } pair)
+                score.ChordNames[pair[0]] = pair[1];
         var partInfo = root.Element("part-list")?.Elements("score-part")
             .ToDictionary(p => p.Attribute("id")?.Value ?? "", p => p) ?? new Dictionary<string, XElement>();
         var extents = new Dictionary<int, Fraction>();

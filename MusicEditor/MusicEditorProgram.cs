@@ -248,6 +248,7 @@ public static class MusicEditorProgram
                 Playhead = () => _playback.Playhead(_session.Score),
                 Jump = AskJump,
                 AskGrid = AskGrid,
+                AskReading = AskReading,
                 AskHumanize = AskHumanize,
                 AskQuantize = AskQuantize,
                 Mono = () => _mixer.Mono(_session.Track.Part),
@@ -1332,6 +1333,31 @@ public static class MusicEditorProgram
 
         /// <summary>The grid, typed as a fraction of a whole note: two
         /// numbers with anything between them, or one for one over it.</summary>
+        /// <summary>The ways a chord can be read, as a list: Respell's.</summary>
+        private void AskReading(IReadOnlyList<string> names, int current, Action<int> take)
+        {
+            var dialog = _app.OpenDialog();
+            var list = new ListBox(dialog, "Chord", names.ToList());
+            list.SelectedIndex = Math.Clamp(current, 0, names.Count - 1);
+            var ok = new Button(dialog, "OK");
+            var cancel = new Button(dialog, "Cancel");
+            ok.Activated += () =>
+            {
+                var chosen = list.SelectedIndex;
+                dialog.Close();
+                if (chosen < 0)
+                    return;
+                FromDialog(() => take(chosen));
+                _timeline.Landing();
+                UpdateTaskName();
+            };
+            cancel.Activated += dialog.Close;
+            _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
+            list.Focus();
+            dialog.AnnounceOpened();
+        }
+
         private void AskGrid() => Ask(_timeline.GridText, text =>
         {
             var numbers = text.Split(new[] { ' ', '/', ':', ',', '.', '-' }, StringSplitOptions.RemoveEmptyEntries);

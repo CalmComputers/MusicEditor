@@ -317,6 +317,12 @@ public sealed partial class Score
     public List<Track> Tracks = new();
     public Dictionary<(int Part, int Bar), List<(Fraction Offset, string Xml)>> Passengers = new();
 
+    /// <summary>How the project reads chords that can be read more than
+    /// one way: a <see cref="Chords.Reading"/>'s id by the notes'
+    /// <see cref="Chords.Signature"/>, chosen with Respell. The piece's,
+    /// not a section's.</summary>
+    public Dictionary<string, string> ChordNames = new();
+
     /// <summary>The names refusals use for note values; the program sets
     /// it from its settings.</summary>
     public Names Names = Names.American;
@@ -338,6 +344,7 @@ public sealed partial class Score
             Bars = Bars.Select(b => b.Clone()).ToList(),
             Tracks = Tracks.Select(t => t.Clone()).ToList(),
             Passengers = Passengers.ToDictionary(p => p.Key, p => p.Value.ToList()),
+            ChordNames = new Dictionary<string, string>(ChordNames),
             Names = Names,
             Root = Root,
         };

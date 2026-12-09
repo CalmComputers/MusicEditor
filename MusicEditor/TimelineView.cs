@@ -101,6 +101,10 @@ public sealed class TimelineView : Widget, ICommandOwner
     public Action? Jump { get; init; }
     public Action? AskGrid { get; init; }
 
+    /// <summary>Asks which of the ways a chord can be read it is: their
+    /// names, which is chosen now, and what to do with the one chosen.</summary>
+    public Action<IReadOnlyList<string>, int, Action<int>>? AskReading { get; init; }
+
     /// <summary>Opens the dialog that asks how much to humanize by.</summary>
     public Action? AskHumanize { get; init; }
     public Action? AskQuantize { get; init; }
@@ -406,7 +410,8 @@ public sealed class TimelineView : Widget, ICommandOwner
     private string Named(Element element, int bar) =>
         Words.Element(element, Names, Nameless,
             Nameless || element.IsRest ? null
-                : Chords.Name(element.Notes.Select(n => n.Pitch).ToList(), _session.Chords, Score.KeyFor(Track, bar).Fifths));
+                : Chords.Name(element.Notes.Select(n => n.Pitch).ToList(), _session.Chords, Score.KeyFor(Track, bar),
+                    _session.Root.ChordNames));
 
     /// <summary>Sounds an element as it is played: a chord together, a
     /// slide from its first note to its last.</summary>
@@ -1670,7 +1675,47 @@ public sealed class TimelineView : Widget, ICommandOwner
         ChangePitch(p => Spelling.Semitone(p, direction, fifths), "semitone");
     }
 
-    private void Respell() => ChangePitch(Spelling.Respell, "respell");
+    /// <summary>R. A note is given its other name. A chord of three
+    /// notes or more that can be read as one is asked about instead
+    /// (Rory, 10 December 2026): the ways it can be read, the likeliest
+    /// first, and the one chosen is how its notes are then spelled,
+    /// each for what it is in that chord, and how the project reads
+    /// such notes from then on, wherever they are
+    /// (<see cref="Score.ChordNames"/>).</summary>
+    private void Respell()
+    {
+        if (!_session.HasSelection && AskReading is not null && !Track.Unpitched
+            && Target() is var (bar, element, only) && only is null && element.Notes.Count >= 3)
+        {
+            var notes = element.Notes.Select(n => n.Pitch).ToList();
+            var style = _session.Chords is ChordNaming.Notes or ChordNaming.Off ? ChordNaming.Jazz : _session.Chords;
+            var readings = Chords.Readings(notes, style, Score.KeyFor(Track, bar)).Take(10).ToList();
+            if (readings.Count > 0)
+            {
+                var kept = _session.Root.ChordNames.TryGetValue(Chords.Signature(notes), out var id)
+                    ? Math.Max(0, readings.FindIndex(r => r.Id == id)) : 0;
+                Post(() => AskReading(readings.Select(r => r.Name).ToList(), kept, chosen =>
+                {
+                    var reading = readings[chosen];
+                    var spelled = Chords.Spelled(notes, reading);
+                    _session.Remember("respell");
+                    // Every tied piece of the chord, each note by the name it had.
+                    foreach (var (_, piece) in Score.Chain(Track, bar, element))
+                    {
+                        foreach (var note in piece.Notes)
+                            if (notes.IndexOf(note.Pitch) is var at and >= 0)
+                                note.Pitch = spelled[at];
+                        piece.Sort();
+                    }
+                    _session.Root.ChordNames[Chords.Signature(notes)] = reading.Id;
+                    Refresh();
+                    Edited();
+                }));
+                return;
+            }
+        }
+        ChangePitch(Spelling.Respell, "respell");
+    }
 
     private void TurnRing(int direction)
     {

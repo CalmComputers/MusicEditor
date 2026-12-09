@@ -1483,6 +1483,42 @@ public sealed class DawTests : IDisposable
         ui.Expect("quarter");
     }
 
+    /// <summary>R on a chord lists the ways it can be read, the likeliest
+    /// first; the one chosen is how the project reads such notes from
+    /// then on, kept in its file (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void RespellOnAChordChoosesHowItIsRead()
+    {
+        var path = Path.Combine(_folder, "read.musicxml");
+        File.WriteAllText(path, MusicXml.Write(Score.New()));
+        using var ui = Start(path);
+        ui.Shell.Settings.Get("musiceditor", MusicEditorJsonContext.Default.MusicEditorSettings).ChordNames = (int)ChordNaming.Jazz;
+        ui.Wait(10);
+        Keys(ui, "shift+c", "shift+e", "shift+g", "shift+a", "ctrl+home");
+        ui.Expect("C 6 quarter");
+        ui.Press("r");
+        ui.Expect("Chord list C 6");
+        ui.Press("down");
+        ui.Expect("eigh minor 7, inversion 1");
+        ui.Press("enter");
+        ui.Expect("timeline eigh minor 7, inversion 1 quarter alt l");
+        // One step of undo, and it is read as it was; and redone.
+        ui.Press("ctrl+z");
+        Keys(ui, "ctrl+end", "ctrl+home");
+        ui.Expect("C 6 quarter");
+        ui.Press("ctrl+y");
+        Keys(ui, "ctrl+end", "ctrl+home");
+        ui.Expect("eigh minor 7, inversion 1 quarter");
+        // The same notes elsewhere are read the same way.
+        Keys(ui, "ctrl+end", "shift+c", "shift+e", "shift+g", "shift+a", "left");
+        ui.Expect("eigh minor 7, inversion 1 quarter");
+        ui.Press("ctrl+s");
+        var read = MusicXml.Read(File.ReadAllText(path));
+        Assert.Single(read.ChordNames);
+        Assert.Equal("eigh minor 7, inversion 1", Chords.Name(read.Tracks[0].Measures[0][0].Notes.Select(n => n.Pitch).ToList(),
+            ChordNaming.Jazz, read.KeyAt(0), read.ChordNames));
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

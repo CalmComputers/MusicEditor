@@ -518,8 +518,16 @@ drum's are. `Chords.Name` names a chord from its notes (Chords.cs
 says how): three different notes or more, each tried as the root
 against a table of shapes, a shape of four or more allowed without
 its fifth; the best root is the one that leaves nothing out, then
-the one in the bass, then the plainer shape, then one in the key the
-track is written in. The root is named as its note is spelled. A
+the one in the bass, then the plainer shape. Then the key the track
+is written in has its say (Rory, 10 December 2026: in A minor, E,
+G sharp, C, D, G "is well arguably an e of some kind"): its tonic,
+or both tonics of the pair where the signature alone is known, and
+a dominant chord on a tonic's dominant, are likelier, and a root
+outside the scale less likely. And the spelling has its say: each
+note written as something other than what it would be in a reading,
+a major third written as a fourth, counts against that reading
+(`Chords.Letters`). The altered dominants are among the shapes, so
+that chord is E 7 sharp 5 sharp 9. The root is named as its note is spelled. A
 chord tone in the bass is an inversion, "C major 7, inversion 2" or
 "C major seventh, second inversion"; a bass that is no note of the
 chord above it is a slash chord, "C major over D", which is also
@@ -531,6 +539,19 @@ has: "C major quarter". Roman numerals are not said. Each of the two
 has a short form (`ChordNaming.JazzShort`, `ClassicalShort`;
 `Chords.Brief`), the same name in fewer syllables: "C maj 7 inv 2",
 "G dom 7th inv 3".
+
+R, Respell, on a chord of three notes or more that can be read as
+one lists the ways it can be read (`Chords.Readings`), the likeliest
+first, ten at most, a black-key root by both its names; on one note,
+a note of a chord, or a selection it gives each note its other name
+as it always did. The reading chosen is how the chord's notes are
+then spelled, each for what it is in that chord (`Chords.Spelled`:
+G sharp, C, D sharp read as A flat major is A flat, C, E flat), and
+how the project reads such notes from then on wherever they are:
+`Score.ChordNames`, the piece's, by the notes as keys within the
+octave with the bass first (`Chords.Signature`), kept in the file as
+the identification's `miscellaneous-field` named chord-names. It is
+one step of undo.
 
 Whatever is said of a note or chord is heard too, where notes are
 played as the cursor moves: landed on, and, while selecting, the one
