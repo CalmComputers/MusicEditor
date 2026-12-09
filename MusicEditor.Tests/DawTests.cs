@@ -639,7 +639,8 @@ public sealed class DawTests : IDisposable
         Assert.Equal(new Recorder.Outcome(3, 1, 0), outcome);
         string Lane(Track t) => string.Join(" ", t.Measures[0].Select(e => $"{e.Offset}:{Words.Element(e, Names.American)}"));
         Assert.Equal("0:C 3 half", Lane(score.Tracks[0]));
-        Assert.Equal("0:C 4 quarter 1/4:D 4 quarter", Lane(score.Tracks[1]));
+        // The C was still down as the D was struck: it is slurred into it.
+        Assert.Equal("0:C 4 quarter, slur 1/4:D 4 quarter", Lane(score.Tracks[1]));
         Assert.Equal("Track 1, voice 2", score.Tracks[1].Name);
         // How hard each was struck is kept, and is how it plays.
         Assert.Equal(102, score.Tracks[1].Measures[0][0].Notes[0].Velocity);
@@ -765,7 +766,7 @@ public sealed class DawTests : IDisposable
     public void ATakeSoundsForAsLongAsEachKeyWasHeld()
     {
         // Short, long enough to be tied over the barline, a chord let go
-        // unevenly, and legato: each is written on the grid and sounds as played.
+        // unevenly: each is written on the grid and sounds as played. And legato, which is a slur.
         var score = Score.New();
         var held = new[]
         {
@@ -787,7 +788,8 @@ public sealed class DawTests : IDisposable
             foreach (var key in held)
             {
                 var note = notes.Single(n => (int)n.Pitch == key.Key && Math.Abs(n.Start - key.On) < 0.001);
-                Assert.Equal(key.Off - key.On, note.Length, 3);
+                // The last C was still down as the D was struck: slurred, it is held into the D.
+                Assert.Equal(key.On == 8.00 ? 0.5 + Playback.Slurred : key.Off - key.On, note.Length, 3);
             }
         }
     }

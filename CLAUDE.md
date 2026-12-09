@@ -544,7 +544,10 @@ Keyboard Mode (F8) turns between two uses of it:
   what brings the playing to the grid: where it starts always, and
   how long it lasts where that is asked for. In the
   notation, a note that runs up to a grid unit into the next is cut
-  where the next begins; notes struck together and let go within a
+  where the next begins, and a key still down as the next note is
+  struck and let go within a grid unit of it is slurred into that
+  note (`Marks.Slur`), so legato playing is written as it is played;
+  held longer, it is two parts sounding together and no slur; notes struck together and let go within a
   grid unit of each other are one chord; and whatever still overlaps
   goes to the next voice of the same staff that will take it, a new
   voice where none will, up to four. A take goes in beside what is

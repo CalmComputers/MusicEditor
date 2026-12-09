@@ -2,7 +2,7 @@
 
 /// <summary>What was played on a keyboard, made into notation: each
 /// note's start and length brought to the grid, a note that runs a
-/// little into the next cut where the next begins, notes struck
+/// little into the next cut where the next begins and slurred into it, notes struck
 /// together given one length, and whatever still overlaps put in
 /// another voice. The score's rules stand: no voice ever holds notes
 /// of different lengths at once.</summary>
@@ -64,6 +64,7 @@ public static class Recorder
     public static List<Written> Quantise(IReadOnlyList<Held> take, Score score, Performance performance, Fraction grid)
     {
         var notes = new List<Loose>();
+        var keys = new List<Held>();
         long Units(double wholes) => (long)Math.Round(wholes / grid.ToDouble());
         foreach (var held in take)
         {
@@ -95,6 +96,17 @@ public static class Recorder
             var late = (into - Fraction.Min(offset, length_).ToDouble()) * 4;
             notes.Add(new Loose(start, grid * units, held.Key, Math.Clamp((int)Math.Round(held.Velocity * 127), 1, 127),
                 Late: late, Played: Math.Max(0, held.Off - held.On)));
+            keys.Add(held);
+        }
+        // Legato playing is a slur: a key still down as the next note is
+        // struck, and let go within a grid unit of it. Held longer than
+        // that it is two parts sounding together, and no slur.
+        for (var i = 0; i < notes.Count; i++)
+        {
+            var next = Enumerable.Range(0, notes.Count).Where(j => notes[j].Start > notes[i].Start)
+                .OrderBy(j => notes[j].Start).ThenBy(j => keys[j].On).Select(j => (int?)j).FirstOrDefault();
+            if (next is { } after && keys[i].Off >= keys[after].On && keys[i].Off - keys[after].On <= grid.ToDouble() * 4)
+                notes[i] = notes[i] with { Marks = notes[i].Marks | Marks.Slur };
         }
         return Tidy(notes, score, grid);
     }
