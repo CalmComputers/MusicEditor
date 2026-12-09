@@ -706,20 +706,29 @@ public sealed class DawTests : IDisposable
         {
             Target = LaneSetting.Effect, Name = "gone", Points = { new LanePoint { Bar = 0, Value = 0.5 } },
         });
-        mixer.SyncLanes(Playback.Perform(score));
+        mixer.SyncLanes(Playback.Perform(score), score);
         // The first bar is played twice, then the second.
         Assert.Equal(new[] { (1.0, -1.0, 0), (5.0, -1.0, 0), (8.0, 1.0, 1) }, _engine.Lanes[(strip, 1, 0u)]);
         // A plugin's parameter is found by its name; one it no longer shows is not played, and is kept.
         Assert.Equal(new[] { (8.0, 0.25, 1) }, _engine.Lanes[(strip, 2, 9u)]);
         Assert.Equal(3, _engine.Lanes.Count + 1);
         Assert.Equal(3, mixer.Setting(StripRef.Part(0)).Lanes.Count);
+        // A point at the double barline, where a lane is to end up, is in no bar that is
+        // played: it is played once, at the end. (groove.mxl, 9 December 2026: a sweep over
+        // four bars to a point at the end of the fourth stopped at the point before it.)
+        mixer.Setting(StripRef.Part(0)).Lanes[0].Points.Add(new LanePoint { Bar = 2, Value = 0.5 });
+        mixer.Setting(StripRef.Part(0)).Lanes[0].Points.Add(new LanePoint { Bar = 3, Num = 1, Den = 4, Value = 0 });
+        mixer.SyncLanes(Playback.Perform(score), score);
+        Assert.Equal(new[] { (1.0, -1.0, 0), (5.0, -1.0, 0), (8.0, 1.0, 1), (12.0, 0.5, 1), (17.0, 0.0, 1) },
+            _engine.Lanes[(strip, 1, 0u)]);
+        mixer.Setting(StripRef.Part(0)).Lanes[0].Points.RemoveRange(2, 2);
         // A lane goes to the file with the mix, and comes back.
         var back = Mixer.Read(mixer.Save(score));
         Assert.Equal(new[] { (0, 0.25, -1.0, 0), (1, 0.0, 1.0, 1) },
             back.Parts[0].Lanes[0].Points.Select(p => (p.Bar, p.Offset.ToDouble(), p.Value, p.Shape)));
         // Taken away, the engine's goes too.
         mixer.Setting(StripRef.Part(0)).Lanes.Clear();
-        mixer.SyncLanes(Playback.Perform(score));
+        mixer.SyncLanes(Playback.Perform(score), score);
         Assert.Empty(_engine.Lanes);
     }
 
@@ -982,9 +991,9 @@ public sealed class DawTests : IDisposable
             Target = LaneSetting.Instrument, Name = "filter cutoff",
             Points = { new LanePoint { Bar = 0, Value = 0.0 }, new LanePoint { Bar = 0, Num = 1, Den = 2, Value = 0.3 } },
         });
-        mixer.SyncLanes(playback.Performance);
+        mixer.SyncLanes(playback.Performance, score);
         Assert.Null(engine.Bounce(Path.Combine(_folder, "swept.wav"), 0, playback.Performance.Length, 1));
         mixer.Setting(StripRef.Part(0)).Lanes.Clear();
-        mixer.SyncLanes(playback.Performance);
+        mixer.SyncLanes(playback.Performance, score);
     }
 }

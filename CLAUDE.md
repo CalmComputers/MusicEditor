@@ -523,7 +523,9 @@ to the patch.
 A point (`LanePoint`) is in a bar, as a note is, with a value and a
 shape, which is how the lane gets from it to the next: hold, linear,
 slow start, slow end. So a bar played twice plays its points twice
-(`Mixer.SyncLanes`, which lays them along the performance). The
+(`Mixer.SyncLanes`, which lays them along the performance). A point
+past the last bar, as one at the double barline for where a lane is
+to end up, is played once, as far after the end as it is written. The
 engine works a lane out once a block and lines it up with the notes
 (CalmDAW's guide). Lanes are part of the mix: saved with it, and a
 step of undo like the rest.

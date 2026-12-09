@@ -448,9 +448,13 @@ public sealed class Mixer
     /// performance has the bar on. The fader's are sent as gains. A
     /// plugin's parameter is found afresh by its name each time, since
     /// the plugin may know it by another number after its patch is
-    /// loaded; one the plugin no longer shows is left unplayed and kept.</summary>
-    public void SyncLanes(Performance performance)
+    /// loaded; one the plugin no longer shows is left unplayed and kept.
+    /// A point past the last bar, as one put at the double barline for
+    /// where a lane is to end up, is in no bar that is played: it is
+    /// played once, as far after the end as it is written.</summary>
+    public void SyncLanes(Performance performance, Score score)
     {
+        var end = score.Absolute(new Pos(score.Bars.Count, Fraction.Zero));
         var sent = new HashSet<(int, int, uint)>();
         foreach (var which in _partStrips.Keys.Select(StripRef.Part).Concat(_busStrips.Keys.Select(StripRef.Bus))
                      .Append(StripRef.Master))
@@ -466,10 +470,13 @@ public sealed class Mixer
                     param = found.Id;
                 }
                 var points = new List<(double, double, int)>();
+                double Played(LanePoint point) => lane.Target == LaneSetting.Gain ? Gain(point.Value) : point.Value;
                 foreach (var bar in performance.Bars)
                     foreach (var point in lane.Points.Where(p => p.Bar == bar.Bar))
-                        points.Add((bar.Start + point.Offset.ToDouble() * 4,
-                            lane.Target == LaneSetting.Gain ? Gain(point.Value) : point.Value, point.Shape));
+                        points.Add((bar.Start + point.Offset.ToDouble() * 4, Played(point), point.Shape));
+                foreach (var point in lane.Points.Where(p => p.Bar >= score.Bars.Count))
+                    points.Add((performance.Length + (score.Absolute(new Pos(point.Bar, point.Offset)) - end).ToDouble() * 4,
+                        Played(point), point.Shape));
                 if (points.Count == 0)
                     continue;
                 points.Sort((a, b) => a.Item1.CompareTo(b.Item1));

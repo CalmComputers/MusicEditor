@@ -358,7 +358,7 @@ public static class MusicEditorProgram
 
         private void LaneChanged()
         {
-            _mixer.SyncLanes(_playback.Performance);
+            _mixer.SyncLanes(_playback.Performance, _session.Score);
             _mixer.Touch();
             UpdateTaskName();
         }
@@ -467,7 +467,7 @@ public static class MusicEditorProgram
             _syncedVersion = _session.Version;
             _mixer.Reconcile(_session.Score);
             _playback.Sync(_session.Score, _mixer.StripOfPart);
-            _mixer.SyncLanes(_playback.Performance);
+            _mixer.SyncLanes(_playback.Performance, _session.Score);
             var live = _mixer.StripOfPart(_session.Track.Part) ?? -1;
             if (live != _liveStrip)
                 _engine.SetLive(_liveStrip = live);
