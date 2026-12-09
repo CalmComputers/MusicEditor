@@ -277,6 +277,22 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void TheMetronomeChangedWhileThePiecePlaysIsHeardAtOnce()
+    {
+        using var ui = Start();
+        Keys(ui, "c", "ctrl+home");
+        ui.Press("space");
+        Assert.Empty(_engine.Clicks);
+        // Turned on as it plays, it clicks from here on; off again, it stops.
+        ui.Press("ctrl+shift+m");
+        ui.Expect("Metronome on");
+        Assert.Equal(new[] { (0.0, 2), (1.0, 1), (2.0, 1), (3.0, 1) }, _engine.Clicks);
+        ui.Press("ctrl+shift+m");
+        ui.Expect("Metronome off");
+        Assert.Empty(_engine.Clicks);
+    }
+
+    [Fact]
     public void TheMetronomeIsOffWhenRecordingOrOnAndHasItsOwnLevel()
     {
         _engine.Keyboard = true;

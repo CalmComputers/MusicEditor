@@ -1860,6 +1860,7 @@ public static class MusicEditorProgram
         {
             _playback.Metronome = (MetronomeMode)(((int)_playback.Metronome + 1) % 3);
             _settings.MetronomeMode = (int)_playback.Metronome;
+            _playback.MetronomeChanged(_session.Score);
             _app.Announce(_playback.Metronome switch
             {
                 MetronomeMode.Off => "Metronome off",
@@ -1882,7 +1883,11 @@ public static class MusicEditorProgram
             };
             var divisions = new CheckBox(dialog, "Tap division for compound or unusual time signature",
                 _settings.MetronomeDivisions);
-            divisions.Changed += () => _settings.MetronomeDivisions = _playback.ClickDivisions = divisions.Checked;
+            divisions.Changed += () =>
+            {
+                _settings.MetronomeDivisions = _playback.ClickDivisions = divisions.Checked;
+                _playback.MetronomeChanged(_session.Score);
+            };
             var close = new Button(dialog, "Close");
             close.Activated += dialog.Close;
             _app.SetPrimary(close);

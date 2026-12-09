@@ -378,14 +378,35 @@ public sealed class Playback
         if (!recording && !_performance.Notes.Any(n => n.Start >= beat - 1e-9))
             return false;
         ReleaseAuditions();
-        var clicking = Metronome == MetronomeMode.Always || (recording && Metronome == MetronomeMode.Recording);
+        _recording = recording;
+        _from = beat;
+        _engine.Play(beat, Click(score));
+        return true;
+    }
+
+    private double _from;
+
+    /// <summary>Gives the engine the metronome's clicks for what is
+    /// playing, as <see cref="Metronome"/> and <see cref="ClickDivisions"/>
+    /// now say, and says how long the count in is. The engine takes them
+    /// up from where it is.</summary>
+    private double Click(Score score)
+    {
+        var clicking = Metronome == MetronomeMode.Always || (_recording && Metronome == MetronomeMode.Recording);
         var (clicks, countIn) = clicking
-            ? _performance.Clicks(score, beat, countIn: recording, carryOn: recording, divisions: ClickDivisions)
+            ? _performance.Clicks(score, _from, countIn: _recording, carryOn: _recording, divisions: ClickDivisions)
             : (new List<(double, int)>(), 0.0);
         _engine.SetClicks(clicks);
-        _recording = recording;
-        _engine.Play(beat, countIn);
-        return true;
+        return countIn;
+    }
+
+    /// <summary>The metronome was changed: while the piece plays or is
+    /// recorded, it clicks as it is now set from here on. A count in
+    /// under way is not made longer or shorter.</summary>
+    public void MetronomeChanged(Score score)
+    {
+        if (Playing)
+            Click(score);
     }
 
     public void Stop()

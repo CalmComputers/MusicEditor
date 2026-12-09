@@ -368,7 +368,9 @@ under the engine's own to begin with, and "Tap division for compound
 or unusual time signature": compound time is then clicked on every
 unit, the ones between the beats quieter (`Performance.BarClicks`).
 A signature that is not compound is counted in its units already, so
-five four and seven eight click every unit either way.
+five four and seven eight click every unit either way. Either
+changed while the piece plays or is recorded is heard from there on
+(`Playback.MetronomeChanged`), as the level is.
 
 Export Audio (Alt+R, as REAPER's render) renders the whole piece to a WAV file, with three seconds
 after it, on a worker that holds the engine and strings only.
