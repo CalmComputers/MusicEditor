@@ -486,7 +486,9 @@ centre note, middle C until it is moved, and from a C, Z to M are the
 white keys of an octave with S, D, G, H, J its black keys, and Q to P
 with the digits the octave above, each sounding for as long as it is
 held. Left and Right move it an octave and Up and Down set how hard it
-strikes. Its dialog is the keyboard, the track's Instrument tree and
+strikes; Control with the right and left brackets are the
+instrument's next and previous patch, passed on to CalmSynth
+(`EmbeddedController.StepPatch`). Its dialog is the keyboard, the track's Instrument tree and
 its Effect's, the centre note, and Close. The centre note is a
 `NoteSlider`: the arrows move it a semitone, the page keys an octave,
 and a letter takes it to the nearest note of that name, with Shift

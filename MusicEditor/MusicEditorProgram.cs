@@ -1415,7 +1415,8 @@ public static class MusicEditorProgram
             {
                 KeyHelp = "Z plays the centre note, and Z to M the white keys up from it where it is a C, with the keys above "
                     + "the row its black keys; Q to P are the octave above. Left and Right move an octave, Up and Down set "
-                    + "the velocity. F9 records, Space plays, Escape closes.",
+                    + "the velocity. Control with the right and left brackets are the instrument's next and previous patch. "
+                    + "F9 records, Space plays, Escape closes.",
             };
             var sounding = new Dictionary<char, int>();
             void Release(char c)
@@ -1459,6 +1460,15 @@ public static class MusicEditorProgram
             keys.BindKey(KeyCombo.Plain(Key.Down), KeyPhase.Press, () => Velocity(-1));
             // Record is the program's command, and reaches here as it is.
             keys.BindKey(KeyCombo.Plain(Key.Space), KeyPhase.Press, () => TogglePlay(fromStart: false));
+            // The instrument's next and previous patch, as Control with the
+            // brackets is in its tree: CalmSynth's own, passed on to it.
+            void StepPatch(int by)
+            {
+                if (_controller?.StepPatch(Tag(StripRef.Part(_session.Track.Part), false), by) != true)
+                    _app.Announce("This track's CalmSynth is not connected");
+            }
+            keys.BindKey(KeyCombo.WithCtrl(Key.Char(']')), KeyPhase.Press, () => StepPatch(1));
+            keys.BindKey(KeyCombo.WithCtrl(Key.Char('[')), KeyPhase.Press, () => StepPatch(-1));
             // The instrument being played, and its effect, a Tab on.
             HoldTrees(dialog, StripRef.Part(_session.Track.Part));
             // Then the note Z plays, as a slider that takes a note typed.

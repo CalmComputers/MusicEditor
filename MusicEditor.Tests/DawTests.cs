@@ -490,6 +490,9 @@ public sealed class DawTests : IDisposable
         Keys(ui, "tab", "c", "shift+tab");
         ui.Press("down");
         ui.Expect("Velocity 70%");
+        // Control with a bracket is the instrument's next or previous patch, which is CalmSynth's to do.
+        ui.Press("ctrl+]");
+        ui.Expect("This track's CalmSynth is not connected");
         // With no MIDI keyboard it is what Record writes down.
         ui.Press("f9");
         ui.Wait(2500);
