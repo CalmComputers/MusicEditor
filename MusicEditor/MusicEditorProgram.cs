@@ -587,11 +587,11 @@ public static class MusicEditorProgram
             }
         }
 
-        /// <summary>The session's version and the cursor's place as the
-        /// ticker last saw them: a place that has moved under the same
-        /// version is a move of the cursor and no edit.</summary>
+        /// <summary>The session's version and its count of moves as the
+        /// ticker last saw them: a move under the same version is a move
+        /// of the cursor and no edit, whether or not it went anywhere.</summary>
         private long _seenVersion = -1;
-        private Pos _seenPos;
+        private long _seenMoves;
 
         private void Pulse()
         {
@@ -610,11 +610,12 @@ public static class MusicEditorProgram
                 _engine.SetLive(_liveStrip = live);
             // The cursor moved while the piece plays, with nothing changed and in the same
             // timeline: the playing goes there (Rory, 11 December 2026). A note typed moves the
-            // cursor too, and is a change, so the playing stays where it is.
+            // cursor too, and is a change, so the playing stays where it is. A move to where
+            // the cursor is already is a move: the playing is somewhere else by then.
             var seen = _session.Version + _session.View;
-            if (seen == _seenVersion && _session.Pos != _seenPos)
+            if (seen == _seenVersion && _session.Moves != _seenMoves)
                 _playback.Jump(_session.Score, _session.Pos);
-            (_seenVersion, _seenPos) = (seen, _session.Pos);
+            (_seenVersion, _seenMoves) = (seen, _session.Moves);
             _playback.Follow(_session.Score, _session.Pos);
             AfterLoads();
             PlaceTrees();

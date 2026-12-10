@@ -234,6 +234,7 @@ public sealed class EnvelopeView : Widget
         var to = direction > 0 ? points.FirstOrDefault(p => At(p) > cursor) : points.LastOrDefault(p => At(p) < cursor);
         if (to is null)
         {
+            _session.Moved();
             Say(points.Count == 0 ? "No points" : direction > 0 ? "Last point" : "First point");
             return;
         }
@@ -261,6 +262,7 @@ public sealed class EnvelopeView : Widget
         var end = Score.Absolute(new Pos(Score.Bars.Count, Fraction.Zero));
         if (to < Fraction.Zero || to > end)
         {
+            _session.Moved();
             Say(direction < 0 ? "Start of the piece" : "End of the piece");
             return;
         }

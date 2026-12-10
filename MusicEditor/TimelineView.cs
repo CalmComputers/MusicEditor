@@ -860,6 +860,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         if (pos == _session.Pos && _session.ChordNote < 0)
         {
             Leave();
+            _session.Moved();
             RereadItem();
             return;
         }
@@ -965,6 +966,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         else
         {
             Leave();
+            _session.Moved();
             AnnounceBoundary(direction > 0 ? Boundary.Right : Boundary.Left);
         }
     }
@@ -978,6 +980,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         if (to < Fraction.Zero || to > Score.Absolute(new Pos(Score.Bars.Count, Fraction.Zero)))
         {
             Leave();
+            _session.Moved();
             AnnounceBoundary(direction > 0 ? Boundary.Right : Boundary.Left);
             return;
         }
@@ -1000,6 +1003,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         else
         {
             Leave();
+            _session.Moved();
             if (IsFocused)
                 AnnounceBoundary(direction < 0 ? Boundary.Left : Boundary.Right);
         }
@@ -1157,12 +1161,16 @@ public sealed class TimelineView : Widget, ICommandOwner
     {
         if (to is not { } target)
         {
+            _session.Moved();
             AnnounceBoundary(Boundary.Right);
             return;
         }
         var from = _session.Pos;
         if (target == from)
+        {
+            _session.Moved();
             return;
+        }
         Settle();
         _session.Anchor ??= from;
         var anchor = Score.Absolute(_session.Anchor.Value);

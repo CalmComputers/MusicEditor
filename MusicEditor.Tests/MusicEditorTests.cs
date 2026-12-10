@@ -614,6 +614,17 @@ public sealed class MusicEditorTests
         ui.Press("pageup");
         ui.Wait(10);
         Assert.Equal(new[] { 60 }, _midi.TakeNotesOn());
+        // A move to where the cursor is already is a jump too: the playing has gone on, and
+        // comes back.
+        ui.Wait(510);
+        var before = _midi.Asked.Count(a => a == "jump 0");
+        ui.Press("home");
+        ui.Wait(10);
+        Assert.Equal(before + 1, _midi.Asked.Count(a => a == "jump 0"));
+        Assert.Equal(new[] { 60 }, _midi.TakeNotesOn());
+        ui.Press("left");
+        ui.Wait(10);
+        Assert.Equal(before + 2, _midi.Asked.Count(a => a == "jump 0"));
         // The double barline is past the last bar, and nowhere to play from. A note typed there
         // moves the cursor and is no jump either: the playing stays where it is.
         var jumps = _midi.Asked.Count(a => a.StartsWith("jump"));

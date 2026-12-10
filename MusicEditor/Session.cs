@@ -121,7 +121,25 @@ public sealed class Session
         return true;
     }
     public int TrackIndex;
-    public Pos Pos;
+    public Pos Pos
+    {
+        get => _pos;
+        set
+        {
+            _pos = value;
+            Moves++;
+        }
+    }
+    private Pos _pos;
+
+    /// <summary>How many times the cursor has been put somewhere, the
+    /// place it was at already included: a move asked for that goes
+    /// nowhere, as Home at the start of a bar, is still a move, and the
+    /// playing goes there (Rory, 11 December 2026).</summary>
+    public long Moves { get; private set; }
+
+    /// <summary>The cursor was moved to where it is.</summary>
+    public void Moved() => Moves++;
 
     /// <summary>The note picked in the chord under the cursor, counted
     /// from the lowest; -1 is the whole chord.</summary>

@@ -422,9 +422,12 @@ says how the engine does each):
   timeline or an automation lane, Jump included. A note that was
   sounding and is still being played at the new place sounds on, one
   that is not is let go, and one the new place is part way through is
-  struck. The ticker sees the move (`_seenPos`, `_seenVersion`): the
-  cursor's place changed with the session's version and timeline the
-  same. So a note typed, which moves the cursor and is a change, is
+  struck. A move to where the cursor is already, as Home at the
+  start of a bar or Left at the start of the piece, is a jump like
+  any other (Rory, 11 December 2026): the playing has gone on from
+  there, and comes back. The ticker sees the move (`Session.Moves`,
+  `_seenMoves`, `_seenVersion`): the cursor was put somewhere with
+  the session's version and timeline the same. So a note typed, which moves the cursor and is a change, is
   no jump, nor is an undo, nor going into a section. A recording is
   not moved, and a move to the double barline, which is past the last
   bar, leaves the playing where it is. The place is the first time
