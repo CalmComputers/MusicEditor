@@ -358,6 +358,8 @@ public sealed class Mixer
         _bypassed.Clear();
         _seen.Clear();
         _again.Clear();
+        _fresh.Clear();
+        _joined.Clear();
         _engine.ClearPlugin(0, effect: true);
         Mix = mix;
         Links++;
@@ -437,6 +439,7 @@ public sealed class Mixer
         BeforeLoad?.Invoke(which, false);
         // One of several that are the same instrument is made the same again.
         _again.Add(which.Id);
+        _fresh.Add(which.Id);
         var state = own?.State ?? DefaultState;
         if (_engine.LoadPlugin(strip, false, _pluginPath(), own?.Id ?? InstrumentId, state.Length == 0 ? null : state) is { } problem)
             Trouble(problem);
@@ -642,7 +645,10 @@ public sealed class Mixer
             if (!now.SameAs(then))
                 changed.Add(which);
             if (now.Follows != then.Follows)
+            {
                 _again.Add(which.Id);
+                _joined.Add(which.Id);
+            }
             foreach (var effect in new[] { false, true })
             {
                 var (here, there) = effect ? (now.Effect, then.Effect) : (now.Instrument, then.Instrument);
@@ -748,6 +754,15 @@ public sealed class Mixer
     /// become another's.</summary>
     private readonly HashSet<int> _again = new();
 
+    /// <summary>Of those, the parts whose instrument was just made from
+    /// a saved state, and the parts that have just become another's or
+    /// stopped being. Where every part of a group is newly made and none
+    /// has just joined, as when a file is opened, and their patches are
+    /// the same, their modules are numbered the same already, and none
+    /// is given a state a second time: a patch is built once as a file
+    /// opens, which for a heavy one is most of the time opening takes.</summary>
+    private readonly HashSet<int> _fresh = new(), _joined = new();
+
     /// <summary>The part a part's instrument is in the end the same as:
     /// itself, where it is no other's.</summary>
     public int Root(int part)
@@ -787,6 +802,7 @@ public sealed class Mixer
         SetInstrument(which, state);
         Setting(which).Follows = root;
         _again.Add(which.Id);
+        _joined.Add(which.Id);
         Links++;
     }
 
@@ -830,6 +846,12 @@ public sealed class Mixer
             grouped.UnionWith(members);
             var patches = members.ToDictionary(m => m, m => Patch(_engine.PluginState(_partStrips[m], effect: false)));
             var again = members.Any(_again.Contains);
+            if (again && members.All(_fresh.Contains) && !members.Any(_joined.Contains) && patches.Values.Distinct().Count() == 1)
+            {
+                foreach (var member in members)
+                    _seen[member] = patches[member];
+                continue;
+            }
             var source = root;
             if (!again)
             {
@@ -852,6 +874,8 @@ public sealed class Mixer
             }
         }
         _again.Clear();
+        _fresh.Clear();
+        _joined.Clear();
         foreach (var gone in _seen.Keys.Where(p => !grouped.Contains(p)).ToList())
             _seen.Remove(gone);
     }

@@ -2038,9 +2038,21 @@ public sealed class DawTests : IDisposable
         mixer.SetSame(StripRef.Part(5), 3);
         mixer.Follow(settled: false);
         Assert.Equal(new[] { 3, 5 }, mixer.Same(5));
+        // Made the same, each is given the one state, so that their modules are numbered alike.
+        Assert.Equal(2, _engine.Asked.Count(a => a.StartsWith("state ")));
         var back = Mixer.Read(mixer.Save(score));
         Assert.Equal(0, back.Parts[1].Follows);
         Assert.Null(back.Parts[0].Follows);
+        // Opened from the file, each is made from its own saved state, which is the same,
+        // and neither is given one a second time: a patch is built once as a file opens.
+        var opened = Score.New();
+        opened.Tracks.Add(new Track { Name = "Two", Part = 1 });
+        _engine.Asked.Clear();
+        mixer.Load(back);
+        mixer.Reconcile(opened);
+        mixer.Follow(settled: false);
+        Assert.Equal(new[] { 0, 1 }, mixer.Same(1));
+        Assert.DoesNotContain(_engine.Asked, a => a.StartsWith("state "));
     }
 
     /// <summary>A new project asks what its first track is; Escape

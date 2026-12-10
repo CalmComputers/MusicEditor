@@ -555,9 +555,11 @@ name, and the appearance, then OK and Cancel.
   each the other's whole state at every change, which starts its
   sounding notes afresh). A request names modules by number, which
   are the same in two instances only where both loaded one saved
-  state, so when tracks become the same, and when their instruments
-  are made as a file opens, each is given the state of the one they
-  are the same as, that one too (`IEngine.SetPluginState`, CalmDAW's
+  state, so when tracks become the same each is given the state of
+  the one they are the same as, that one too; as a file opens they
+  are each made from their own saved state, which is the same, and
+  are given none a second time (`_fresh`, `_joined`), a heavy patch
+  taking 80 ms to build (`IEngine.SetPluginState`, CalmDAW's
   `calmdaw_plugin_set_state`). And half a second after the plugins
   last said a patch changed, the patches are compared, and where they
   differ each is given the state of the one that changed, the one the

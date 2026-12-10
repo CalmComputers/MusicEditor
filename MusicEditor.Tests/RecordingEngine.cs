@@ -145,6 +145,7 @@ public sealed class RecordingEngine : IEngine
         if (!Plugins.TryGetValue((strip, effect), out var plugin))
             return false;
         Plugins[(strip, effect)] = (plugin.Id, state);
+        Asked.Add($"state {strip}");
         return true;
     }
 
