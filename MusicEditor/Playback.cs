@@ -471,10 +471,11 @@ public sealed class Playback
             strips.Add(strip);
             var notes = _performance.Notes.Where(n => n.Part == part)
                 .Select(n => new EngineNote(n.Start, n.Length, n.Pitch, n.Velocity)).ToList();
-            // Only a strip whose notes have changed is given them again: given notes while it
-            // plays, the engine lets go every note the strip is sounding, so a change to one
-            // track, or none at all, cut every track's notes off (Rory, 10 December 2026: "when
-            // moving between tracks, when recording or playing, audio goes crackly and odd").
+            // Only a strip whose notes have changed is given them again (Rory, 10 December 2026:
+            // "we shouldn't resend notes"). Until that day the engine let go every note a strip
+            // was sounding whenever it was given notes while playing, so that going to another
+            // track, which gave every strip its notes again, cut them all off; it now keeps what
+            // is still among them (CalmDAW's `set_notes`), and this is no more than not asking.
             if (_sentNotes.TryGetValue(strip, out var sent) && sent.SequenceEqual(notes))
                 continue;
             _sentNotes[strip] = notes;

@@ -746,10 +746,13 @@ So Delete Track run from the palette deletes the bus the list is on. The list is
 - The engine is told no more than has changed (Rory, 10 December
   2026): going to another track is only another strip to play by
   hand (`SetLive`), and `Playback.Sync` gives a strip its notes
-  again only where they are not the ones it was last given. Given
-  notes while it plays, CalmDAW lets go every note the strip is
-  sounding (`set_notes`), so until then a move between tracks, which
-  gave every strip its notes again, cut every sounding note off.
+  again only where they are not the ones it was last given. CalmDAW
+  then lets go only what has gone (`set_notes`: a note keeps its id
+  from one giving to the next, so one that is still there sounds on,
+  and one edited or deleted while it sounds is let go, itself);
+  until that day it let go everything the strip was sounding, and a
+  move between tracks, which gave every strip its notes again, cut
+  every sounding note off. Everything is let go when playing stops.
 - A strip's output goes to the master, a bus, or nothing, and to a
   bus by one of its inputs: its own, or a sidechain of its effect
   (`StripSetting.OutputPort`; Rory, 10 December 2026). The Mixer
