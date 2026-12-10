@@ -2754,6 +2754,43 @@ public sealed class DawTests : IDisposable
         Assert.Equal(Patch(strips[1]), Patch(strips[0]));
     }
 
+    /// <summary>A track given another instrument, the whole way: what the
+    /// new one is asked is asked as soon as it has connected, where it
+    /// once waited a second and a half to be sure the old one had gone,
+    /// and the tree shown is the new instrument's, where it was once the
+    /// old one's and went with it. Passes having done nothing where the
+    /// library or the plugin has not been built.</summary>
+    [Fact]
+    public void AnInstrumentPutInPlaceOfAnotherIsAskedAndShownAtOnce()
+    {
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "calmdaw.dll"))
+            || !File.Exists(Path.Combine(AppContext.BaseDirectory, "clap", "CalmSynth.clap")))
+            return;
+        CalmDawEngine? engine = null;
+        using var ui = new ShellTestUi(MusicEditorProgram.Create(_ => engine = new CalmDawEngine(48000.0), asks: false));
+        ui.Spawn(MusicEditorProgram.ProgramName);
+        void Let(int ticks)
+        {
+            for (var i = 0; i < ticks; i++)
+            {
+                Thread.Sleep(20);
+                ui.Wait(25);
+            }
+        }
+        Let(100);
+        var strip = Enumerable.Range(1, 8).First(s => engine!.PluginState(s, false) is not null);
+        Assert.False(Mixer.MonoState(engine!.PluginState(strip, false)));
+        Keys(ui, "ctrl+i", "m");
+        ui.Expect("Monosynth, loads your own CalmSynth initialize preset and sets polyphony to mono with glide");
+        ui.Press("enter");
+        // A second of the app's time, under the second and a half it used to wait.
+        Let(40);
+        Assert.True(Mixer.MonoState(engine.PluginState(strip, false)));
+        ui.Spoken();
+        ui.Press("alt+i");
+        Assert.StartsWith("Instrument tree view ", ui.Spoken().Single());
+    }
+
     /// <summary>The instrument every track starts with, in the real
     /// plugin: the patch built in loads, plays the score to a file, and
     /// counts as untouched. Passes having done nothing where the

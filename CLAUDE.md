@@ -518,8 +518,13 @@ name, and the appearance, then OK and Cancel.
   instrument once it is made (`Preset.Then`: `MakeMono`,
   `ChooseSample` on CalmSynth's `EmbeddedController`) waits for its
   instance to connect and for no dialog to be open (`AfterLoads`),
-  fifteen seconds at most, and where the track had an instrument
-  already, for that one to have gone. Where what is asked opens a
+  fifteen seconds at most. The instance is known for the new one by
+  its connection (`EmbeddedController.Connection`), which is another
+  than the tag had before: an instrument put in place of another
+  connects before the old one is heard to go, and both have the tag
+  for a moment. The trees shown are known the same way
+  (`_treeConnection`), and one whose instance has been replaced is
+  shown again as the new one's. Where what is asked opens a
   dialog (`Preset.Opens`), the reading is held from the instrument
   dialog's closing until that dialog has come, three seconds at
   most (`_heldSince`), so the timeline in between is not read only

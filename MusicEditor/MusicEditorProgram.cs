@@ -347,6 +347,11 @@ public static class MusicEditorProgram
         /// into a tree does not change whose it is.</summary>
         private IWidgetContainer? _treesIn;
         private readonly List<string> _treesShown = new();
+
+        /// <summary>Which connection each tree shown is of: another has the
+        /// tag once its strip has been given another instrument, and the
+        /// tree shown went with the instance it was of.</summary>
+        private readonly Dictionary<string, int?> _treeConnection = new();
         private readonly Dictionary<string, Widget> _treeWidgets = new();
 
         /// <summary>Which strip's plugin each tree shown is of, and the
@@ -384,6 +389,10 @@ public static class MusicEditorProgram
                     _treeOf[tag] = (strip, name == "Effect");
                 wanted.RemoveAll(w => !_controller.Has(w.Tag));
             }
+            // A tree of an instance that another has taken the place of is shown again, as
+            // the new one's (Rory, 11 December 2026: "sometimes the instrument panel doesn't
+            // show up until I switch back and forth between tracks").
+            _treesShown.RemoveAll(t => _treeConnection.GetValueOrDefault(t) != _controller.Connection(t));
             foreach (var gone in _treesShown.Where(t => wanted.All(w => w.Tag != t)).ToList())
             {
                 _controller.Hide(gone);
@@ -408,6 +417,7 @@ public static class MusicEditorProgram
                 {
                     _treeWidgets[tag] = tree;
                     _treesShown.Add(tag);
+                    _treeConnection[tag] = _controller.Connection(tag);
                     // Alt+I is the Instrument tree's own, read with it, as
                     // the lists' and the timeline's are (Rory, 10 December
                     // 2026). A tree shown again is the widget it was.
@@ -2391,10 +2401,16 @@ public static class MusicEditorProgram
 
         /// <summary>What is still to be asked of an instrument's
         /// CalmSynth, which connects a moment after it is made: by its
-        /// tag, since when, and whether the tag has been seen with no
-        /// instance, so that what answers is not the instrument that
-        /// was there before.</summary>
-        private readonly List<(string Tag, Func<EmbeddedController, string, bool> Then, double Since, bool Gone)> _afterLoad = new();
+        /// tag, since when, and which connection had that tag before it
+        /// was made, so that what answers is not the instrument that was
+        /// there before. Until 11 December 2026 that was told by seeing
+        /// the tag with no instance, or failing that by a second and a
+        /// half going by: and an instrument put in place of another is
+        /// never seen so, the new one connecting before the old is heard
+        /// to go, which was a second and a half before a first drum
+        /// track's file dialog (Rory: "making a drum track the first time
+        /// makes you wait about 1.5 seconds").</summary>
+        private readonly List<(string Tag, Func<EmbeddedController, string, bool> Then, double Since, int? Before)> _afterLoad = new();
 
         /// <summary>Asks each instrument made what its preset asks of it,
         /// once it has connected and no dialog is in the way; one that
@@ -2415,11 +2431,10 @@ public static class MusicEditorProgram
                 return;
             for (var i = _afterLoad.Count - 1; i >= 0; i--)
             {
-                var (tag, then, since, gone) = _afterLoad[i];
+                var (tag, then, since, before) = _afterLoad[i];
                 var late = now - since > 15_000;
-                if (!_controller.Has(tag))
-                    _afterLoad[i] = (tag, then, since, true);
-                else if ((gone || now - since > 1500) && !_app.HasOpenDialog && then(_controller, tag))
+                if (_controller.Connection(tag) is { } connection && connection != before && !_app.HasOpenDialog
+                    && then(_controller, tag))
                     late = true;
                 if (late)
                     _afterLoad.RemoveAt(i);
@@ -2591,7 +2606,8 @@ public static class MusicEditorProgram
                         return;
                     _mixer.SetInstrument(StripRef.Part(part), preset.State());
                     if (preset.Then is { } then)
-                        _afterLoad.Add((Tag(StripRef.Part(part), false), then, _app.PreciseNow.TotalMilliseconds, false));
+                        _afterLoad.Add((Tag(StripRef.Part(part), false), then, _app.PreciseNow.TotalMilliseconds,
+                            _controller?.Connection(Tag(StripRef.Part(part), false))));
                 }));
                 // A new project starts as it is made: nothing to save yet.
                 if (what == InstrumentFor.NewProject)
