@@ -872,8 +872,10 @@ with the digits the octave above, each sounding for as long as it is
 held. Left and Right move it an octave and Up and Down set how hard it
 strikes; Control with the right and left brackets are the
 instrument's next and previous patch, passed on to CalmSynth
-(`EmbeddedController.StepPatch`). Its dialog is the keyboard, the centre note, the track's
-Instrument tree and its Effect's, and Close. Closed, it leaves the
+(`EmbeddedController.StepPatch`). Its dialog is the keyboard, the centre note, and the track's
+Instrument tree and its Effect's. It has no Close button: Escape
+closes it (Rory, 11 December 2026), so the patch is one Tab nearer
+the keys coming back round. Closed, it leaves the
 user on the timeline wherever it was opened from; the Mixer dialog
 goes back to where it was opened, but for a patch tree, which is not
 in the window again until the next tick, and then to the timeline

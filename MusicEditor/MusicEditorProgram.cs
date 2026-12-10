@@ -2160,8 +2160,11 @@ public static class MusicEditorProgram
             centre.Changed += () => _centre = centre.Note;
             // Then the instrument being played, and its effect.
             HoldTrees(dialog, StripRef.Part(_session.Track.Part));
-            var close = new Button(dialog, "Close");
-            close.Activated += () =>
+            // No Close button: Escape is the way out, and one stop fewer
+            // between the keyboard and the patch (Rory, 11 December 2026).
+            // The dialog is closed here, and SRUI's own close after this
+            // finds it shut, so the landing comes after the close as it did.
+            dialog.Dismissed += () =>
             {
                 foreach (var c in sounding.Keys.ToList())
                     Release(c);
@@ -2171,7 +2174,6 @@ public static class MusicEditorProgram
                 dialog.Close();
                 LandOffTrees(always: true);
             };
-            _app.SetCancel(close);
             _computerKeyboard = true;
             keys.Focus();
             dialog.AnnounceOpened();

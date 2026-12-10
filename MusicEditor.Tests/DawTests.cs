@@ -1121,7 +1121,11 @@ public sealed class DawTests : IDisposable
         ui.Expect("C 4");
         ui.Press("d");
         ui.Expect("D 4");
-        ui.Press("shift+tab");
+        // There is no Close button: the next Tab is the keyboard again, and Escape is the way out.
+        ui.Press("tab");
+        ui.Expect("Keyboard with help");
+        Keys(ui, "shift+tab", "shift+tab");
+        ui.Spoken();
         ui.Down(KeyCombo.Plain(Key.Char('z')));
         ui.Up(KeyCombo.Plain(Key.Char('z')));
         Assert.Equal(new[] { 62 }, _engine.TakeNotesOn());
