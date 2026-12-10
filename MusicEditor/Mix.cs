@@ -396,8 +396,19 @@ public sealed class Mixer
             _partStrips[part] = _engine.AddStrip(bus: false);
             made.Add(StripRef.Part(part));
         }
+        // Their plugins are made one by one and started together, each on a thread of its
+        // own: a patch is built as its plugin starts, and a file of many opens as fast as
+        // the machine's processors allow, and not one patch after another.
         foreach (var strip in made)
-            Apply(strip, StripOf(strip)!.Value, fresh: true);
+            Apply(strip, StripOf(strip)!.Value, fresh: true, together: true);
+        if (made.Count > 0)
+        {
+            foreach (var problem in _engine.StartPlugins())
+                Trouble(problem);
+            foreach (var strip in _unread)
+                _untouched ??= _engine.PluginState(strip, effect: false) is { } state ? Patch(state) : null;
+            _unread.Clear();
+        }
         Links++;
         // Routing last, once every strip a send might name is there.
         foreach (var strip in made)
@@ -411,7 +422,7 @@ public sealed class Mixer
 
     /// <summary>Sets a strip's fader, pan, and, on a strip just made,
     /// its plugins.</summary>
-    private void Apply(StripRef which, int strip, bool fresh)
+    private void Apply(StripRef which, int strip, bool fresh, bool together = false)
     {
         var setting = Setting(which);
         _engine.SetGain(strip, Gain(setting.Db));
@@ -422,25 +433,39 @@ public sealed class Mixer
         if (!fresh)
             return;
         if (which.IsPart)
-            LoadInstrument(which, strip, setting.Instrument);
+            LoadInstrument(which, strip, setting.Instrument, together);
         if (setting.Effect is { } effect)
         {
             BeforeLoad?.Invoke(which, true);
-            if (_engine.LoadPlugin(strip, true, _pluginPath(), effect.Id, effect.State) is { } problem)
+            if ((together ? _engine.PreparePlugin(strip, true, _pluginPath(), effect.Id, effect.State)
+                    : _engine.LoadPlugin(strip, true, _pluginPath(), effect.Id, effect.State)) is { } problem)
                 Trouble(problem);
         }
     }
 
+    /// <summary>Strips whose instrument is the one every track starts
+    /// with and is being started with others: what such a one saves as
+    /// is read once they have started.</summary>
+    private readonly List<int> _unread = new();
+
     /// <summary>Gives a part its instrument: its own, or with none the
     /// one every track starts with. Where CalmSynth cannot be had the
     /// strip keeps the engine's own saw, and why is said once.</summary>
-    private void LoadInstrument(StripRef which, int strip, PluginSetting? own)
+    private void LoadInstrument(StripRef which, int strip, PluginSetting? own, bool together = false)
     {
         BeforeLoad?.Invoke(which, false);
         // One of several that are the same instrument is made the same again.
         _again.Add(which.Id);
         _fresh.Add(which.Id);
         var state = own?.State ?? DefaultState;
+        if (together)
+        {
+            if (_engine.PreparePlugin(strip, false, _pluginPath(), own?.Id ?? InstrumentId, state.Length == 0 ? null : state) is { } trouble)
+                Trouble(trouble);
+            else if (own is null)
+                _unread.Add(strip);
+            return;
+        }
         if (_engine.LoadPlugin(strip, false, _pluginPath(), own?.Id ?? InstrumentId, state.Length == 0 ? null : state) is { } problem)
             Trouble(problem);
         else if (own is null)

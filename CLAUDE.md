@@ -481,7 +481,14 @@ patch is CalmSynth's to undo, in its tree. A part that leaves the
 score, as by an undo or Delete Track, keeps its settings in the mix,
 with its plugins' states read from them as it went, and gets them
 back with its strip if it returns. `Mixer.Reconcile` makes the
-engine's strips match after every change.
+engine's strips match after every change. The plugins of the strips
+it makes, all of them as a file opens, are made one by one and
+started together (`IEngine.PreparePlugin`, `StartPlugins`; Rory, 11
+December 2026), each on a thread of its own in CalmDAW, since a
+plugin builds its patch as it starts: 24 tracks of CalmSynth's
+heaviest patch open in 137 ms where they took 2 seconds, most of
+that from CalmSynth building a patch faster (its
+docs/engine/performance.md, section 11) and the rest from this.
 
 Every track's instrument is a CalmSynth. It starts with the patch
 built into the program, `MusicEditor\saw.calmsynth` (a saw through a

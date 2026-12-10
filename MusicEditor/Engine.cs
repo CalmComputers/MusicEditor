@@ -47,6 +47,20 @@ public interface IEngine : IDisposable
     /// the state it was saved with. Null, or why it could not be.</summary>
     string? LoadPlugin(int strip, bool effect, string path, string id, byte[]? state);
     void ClearPlugin(int strip, bool effect);
+
+    /// <summary>Makes a plugin for a strip as <see cref="LoadPlugin"/>
+    /// does, and does not start it: it is on no strip and has built
+    /// nothing until <see cref="StartPlugins"/>. For several loaded at
+    /// once, as when a file is opened (Rory, 11 December 2026). Null, or
+    /// why it could not be made.</summary>
+    string? PreparePlugin(int strip, bool effect, string path, string id, byte[]? state);
+
+    /// <summary>Starts every plugin prepared, as many at once as the
+    /// machine has processors, and puts each on its strip; returns when
+    /// all are done. A plugin builds its patch as it starts, which is
+    /// most of the time a project takes to open. What went wrong, each
+    /// reason once; none where nothing did.</summary>
+    IReadOnlyList<string> StartPlugins();
     byte[]? PluginState(int strip, bool effect);
 
     /// <summary>Loads a state into the plugin that is on a strip, which
@@ -188,6 +202,8 @@ public sealed unsafe class CalmDawEngine : IEngine
     [DllImport(Lib)] private static extern int calmdaw_set_live(IntPtr daw, int strip);
     [DllImport(Lib)] private static extern void calmdaw_set_quick_monitoring(IntPtr daw, int on);
     [DllImport(Lib)] private static extern int calmdaw_plugin_load(IntPtr daw, int strip, int slot, byte* path, byte* id, byte* state, nuint length);
+    [DllImport(Lib)] private static extern int calmdaw_plugin_prepare(IntPtr daw, int strip, int slot, byte* path, byte* id, byte* state, nuint length);
+    [DllImport(Lib)] private static extern int calmdaw_plugins_start(IntPtr daw);
     [DllImport(Lib)] private static extern int calmdaw_plugin_clear(IntPtr daw, int strip, int slot);
     [DllImport(Lib)] private static extern int calmdaw_plugin_state(IntPtr daw, int strip, int slot, byte** bytes, nuint* length);
     [DllImport(Lib)] private static extern int calmdaw_plugin_set_state(IntPtr daw, int strip, int slot, byte* state, nuint length);
@@ -309,6 +325,15 @@ public sealed unsafe class CalmDawEngine : IEngine
     }
 
     public void ClearPlugin(int strip, bool effect) => calmdaw_plugin_clear(_daw, strip, effect ? 1 : 0);
+
+    public string? PreparePlugin(int strip, bool effect, string path, string id, byte[]? state)
+    {
+        fixed (byte* p = Utf8(path), i = Utf8(id), s = state)
+            return Done(calmdaw_plugin_prepare(_daw, strip, effect ? 1 : 0, p, i, s, (nuint)(state?.Length ?? 0)));
+    }
+
+    public IReadOnlyList<string> StartPlugins() =>
+        calmdaw_plugins_start(_daw) == 0 ? Array.Empty<string>() : Error().Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
     public byte[]? PluginState(int strip, bool effect)
     {
@@ -493,6 +518,8 @@ public sealed class SilentEngine : IEngine
     public void SetQuickMonitoring(bool on) { }
     public string? LoadPlugin(int strip, bool effect, string path, string id, byte[]? state) => "No sound engine";
     public void ClearPlugin(int strip, bool effect) { }
+    public string? PreparePlugin(int strip, bool effect, string path, string id, byte[]? state) => "No sound engine";
+    public IReadOnlyList<string> StartPlugins() => Array.Empty<string>();
     public byte[]? PluginState(int strip, bool effect) => null;
     public bool SetPluginState(int strip, bool effect, byte[] state) => false;
     public void SetStripName(int strip, string name) { }

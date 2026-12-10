@@ -138,6 +138,11 @@ public sealed class RecordingEngine : IEngine
     }
 
     public void ClearPlugin(int strip, bool effect) => Plugins.Remove((strip, effect));
+
+    public string? PreparePlugin(int strip, bool effect, string path, string id, byte[]? state) =>
+        LoadPlugin(strip, effect, path, id, state);
+
+    public IReadOnlyList<string> StartPlugins() => Array.Empty<string>();
     public byte[]? PluginState(int strip, bool effect) => Plugins.TryGetValue((strip, effect), out var plugin) ? plugin.State : null;
 
     public bool SetPluginState(int strip, bool effect, byte[] state)
