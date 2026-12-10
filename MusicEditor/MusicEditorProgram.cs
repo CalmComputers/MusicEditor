@@ -1961,7 +1961,7 @@ public static class MusicEditorProgram
                 output.SelectedIndex = Chosen();
                 // Which input of the bus it goes to, beside where it goes (Rory, 10 December
                 // 2026): the bus's own, or a sidechain of its effect. There only for a bus.
-                var input = new ListBox(dialog, "Input", new[] { "Input", "Sidechain 1", "Sidechain 2", "Sidechain 3" });
+                var input = new ListBox(dialog, "Destination", new[] { "Input", "Sidechain 1", "Sidechain 2", "Sidechain 3" });
                 void ShowInput()
                 {
                     input.Hidden = Now().Output < 0;

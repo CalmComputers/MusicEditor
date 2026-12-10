@@ -1827,12 +1827,12 @@ public sealed class DawTests : IDisposable
             ui.Press("tab");
         // To the master there is only the one input, and no list of them.
         ui.Press("tab");
-        Assert.DoesNotContain(ui.Spoken(), said => said.StartsWith("Input list"));
+        Assert.DoesNotContain(ui.Spoken(), said => said.StartsWith("Destination list"));
         ui.Press("shift+tab");
         ui.Press("down");
         ui.Expect("Bus 1");
         ui.Press("tab");
-        ui.Expect("Input list Input");
+        ui.Expect("Destination list Input");
         _engine.Asked.Clear();
         ui.Press("down");
         ui.Expect("Sidechain 1");
