@@ -543,7 +543,8 @@ public sealed class Playback
     {
         if (_performance.BeatOf(from) is not { } beat)
             return false;
-        if (!recording && !_performance.Notes.Any(n => n.Start >= beat - 1e-9))
+        // A note the place is part way through is something to play: it is struck there.
+        if (!recording && !_performance.Notes.Any(n => n.Start + n.Length > beat + 1e-9))
             return false;
         ReleaseAuditions();
         _recording = recording;
@@ -553,6 +554,23 @@ public sealed class Playback
     }
 
     private double _from;
+
+    /// <summary>While the piece plays, goes on from another place, at
+    /// once (Rory, 11 December 2026): the first time its bar comes up.
+    /// What was sounding and is part way through there sounds on, what
+    /// is not is let go, and what is part way through there and was not
+    /// sounding is struck (CalmDAW's <c>jump</c>). The metronome clicks
+    /// on from there. A recording is not moved, nor is anything for a
+    /// place past the last bar. False where nothing was done.</summary>
+    public bool Jump(Score score, Pos to)
+    {
+        if (!Playing || _recording || _performance.BeatOf(to) is not { } beat)
+            return false;
+        _from = beat;
+        _engine.Jump(beat);
+        Click(score);
+        return true;
+    }
 
     /// <summary>Gives the engine the metronome's clicks for what is
     /// playing, as <see cref="Metronome"/> and <see cref="ClickDivisions"/>

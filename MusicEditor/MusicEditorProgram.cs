@@ -587,6 +587,12 @@ public static class MusicEditorProgram
             }
         }
 
+        /// <summary>The session's version and the cursor's place as the
+        /// ticker last saw them: a place that has moved under the same
+        /// version is a move of the cursor and no edit.</summary>
+        private long _seenVersion = -1;
+        private Pos _seenPos;
+
         private void Pulse()
         {
             // A plugin's own state changing, as its patch being edited in
@@ -602,6 +608,13 @@ public static class MusicEditorProgram
             // changed, and the engine is told nothing else.
             else if ((_mixer.StripOfPart(_session.Track.Part) ?? -1) is var live && live != _liveStrip)
                 _engine.SetLive(_liveStrip = live);
+            // The cursor moved while the piece plays, with nothing changed and in the same
+            // timeline: the playing goes there (Rory, 11 December 2026). A note typed moves the
+            // cursor too, and is a change, so the playing stays where it is.
+            var seen = _session.Version + _session.View;
+            if (seen == _seenVersion && _session.Pos != _seenPos)
+                _playback.Jump(_session.Score, _session.Pos);
+            (_seenVersion, _seenPos) = (seen, _session.Pos);
             _playback.Follow(_session.Score, _session.Pos);
             AfterLoads();
             PlaceTrees();

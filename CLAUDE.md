@@ -404,9 +404,35 @@ instance's ticker sees the session's version has moved and gives the
 engine each part's notes again (`Playback.Sync`), playing or not, so
 an edit made while playing is heard. Playing is then only "from this
 beat": the first time the cursor's measure comes up. It stops at the
-end of the last bar. `Playback.Playhead` is the measure and beat
-being heard, from the engine's own clock less how late the mix and the
-device are, and Control+Shift+J says it while something plays.
+end of the last bar.
+
+Playing, stopping and moving (Rory, 11 December 2026; CalmDAW's guide
+says how the engine does each):
+
+- Played from part way through a note, the note is struck there, as
+  hard as it is written, and is something to play from: "Nothing to
+  play from here" is said only where nothing sounds from there on. A
+  recording's count-in does not strike them.
+- Stopped, the notes of the piece are let go and die away as their
+  instruments have it, and what the engine had rendered ahead fades
+  into that over 8 milliseconds where it was once cut off. A key held
+  by hand sounds on.
+- The cursor moved while the piece plays takes the playing with it,
+  at once (`Playback.Jump`, the engine's `Jump`): by any move, in the
+  timeline or an automation lane, Jump included. A note that was
+  sounding and is still being played at the new place sounds on, one
+  that is not is let go, and one the new place is part way through is
+  struck. The ticker sees the move (`_seenPos`, `_seenVersion`): the
+  cursor's place changed with the session's version and timeline the
+  same. So a note typed, which moves the cursor and is a change, is
+  no jump, nor is an undo, nor going into a section. A recording is
+  not moved, and a move to the double barline, which is past the last
+  bar, leaves the playing where it is. The place is the first time
+  its bar comes up, as for Space.
+
+`Playback.Playhead` is the measure and beat being heard, from the
+engine's own clock less how late the mix and the device are, and
+Control+Shift+J says it while something plays.
 
 A note is sounded as it is typed and as the cursor lands on it (a
 setting), on the current track's strip, which is the engine's live

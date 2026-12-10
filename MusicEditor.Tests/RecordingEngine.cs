@@ -189,6 +189,34 @@ public sealed class RecordingEngine : IEngine
         _startedAt = _now();
         Playing = true;
         Asked.Add($"play {beat:0.###} {countIn:0.###}");
+        // What the beat is part way through is struck there, as the real engine strikes it.
+        if (countIn <= 0)
+            foreach (var (strip, note) in Through(beat))
+                Sent.Add((strip, note.Pitch));
+        Emit();
+    }
+
+    private List<(int Strip, EngineNote Note)> Through(double beat) =>
+        _notes.SelectMany(n => n.Value.Select(note => (n.Key, note)))
+            .Where(n => n.note.Start < beat - 1e-6 && n.note.Start + n.note.Length > beat + 1e-6)
+            .OrderBy(n => n.note.Start).ToList();
+
+    /// <summary>Goes on from another beat: what that beat is part way
+    /// through and the beat left was not is struck.</summary>
+    public void Jump(double beat)
+    {
+        if (!Playing)
+            return;
+        Emit();
+        var sounding = Through(Beat);
+        Asked.Add($"jump {beat:0.###}");
+        foreach (var (strip, note) in Through(beat).Where(n => !sounding.Contains(n)))
+            Sent.Add((strip, note.Pitch));
+        _queue = _notes.SelectMany(n => n.Value.Select(note => (note.Start, n.Key, note.Pitch)))
+            .Where(n => n.Start >= beat - 1e-6).OrderBy(n => n.Start).ToList();
+        _next = 0;
+        _origin = beat;
+        _startedAt = _now();
         Emit();
     }
 

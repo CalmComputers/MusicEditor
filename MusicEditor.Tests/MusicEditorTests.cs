@@ -568,11 +568,63 @@ public sealed class MusicEditorTests
         Assert.Equal(new[] { 62 }, _midi.TakeNotesOn());
         ui.Wait(500);
         Assert.Equal(new[] { 64 }, _midi.TakeNotesOn());
-        // Space again stops; with nothing ahead it says so.
+        // The cursor moved while it plays takes the playing with it: to the last beat, which
+        // has nothing in it, and on to the end, where it stops. With nothing ahead Space says so.
         Keys(ui, "ctrl+end");
+        ui.Wait(10);
+        Assert.Contains("jump 3", _midi.Asked);
         ui.Wait(1000);
         ui.Press("space");
         ui.Expect("Nothing to play from here");
+    }
+
+    /// <summary>Playing from part way through a note strikes it there,
+    /// and a move of the cursor while the piece plays is a jump of the
+    /// playing: what is sounding and is still being played there sounds
+    /// on, and what the new place is part way through is struck (Rory,
+    /// 11 December 2026).</summary>
+    [Fact]
+    public void PlayingStartsPartWayThroughANoteAndFollowsTheCursor()
+    {
+        using var ui = Start();
+        // A whole note, then four quarters in the second bar.
+        Keys(ui, "1", "c", "4", "d", "e", "f", "g", "ctrl+home", "alt+right");
+        ui.Wait(10);
+        ui.Spoken();
+        _midi.TakeNotesOn();
+        ui.Press("space");
+        Assert.Equal(new[] { 60 }, _midi.TakeNotesOn());
+        // Further into the same note: it sounds on, and is not struck again.
+        ui.Press("alt+right");
+        ui.Wait(10);
+        Assert.Contains("jump 2", _midi.Asked);
+        Assert.Empty(_midi.TakeNotesOn());
+        // To the same beat of the next bar: the note that starts there is struck. Then to the
+        // bar's start, and the playing goes on from there.
+        ui.Press("pagedown");
+        ui.Wait(10);
+        Assert.Contains("jump 6", _midi.Asked);
+        Assert.Equal(new[] { 65 }, _midi.TakeNotesOn());
+        ui.Press("home");
+        ui.Wait(10);
+        Assert.Equal(new[] { 62 }, _midi.TakeNotesOn());
+        ui.Wait(510);
+        Assert.Equal(new[] { 64 }, _midi.TakeNotesOn());
+        // Back into the whole note: it is struck where the cursor is.
+        ui.Press("pageup");
+        ui.Wait(10);
+        Assert.Equal(new[] { 60 }, _midi.TakeNotesOn());
+        // The double barline is past the last bar, and nowhere to play from. A note typed there
+        // moves the cursor and is no jump either: the playing stays where it is.
+        var jumps = _midi.Asked.Count(a => a.StartsWith("jump"));
+        ui.Press("ctrl+end");
+        ui.Wait(10);
+        ui.Press("a");
+        ui.Wait(10);
+        Assert.Equal(jumps, _midi.Asked.Count(a => a.StartsWith("jump")));
+        Assert.True(_midi.Playing);
+        ui.Press("space");
+        Assert.False(_midi.Playing);
     }
 
     [Fact]
