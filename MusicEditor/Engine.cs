@@ -48,6 +48,11 @@ public interface IEngine : IDisposable
     string? LoadPlugin(int strip, bool effect, string path, string id, byte[]? state);
     void ClearPlugin(int strip, bool effect);
     byte[]? PluginState(int strip, bool effect);
+
+    /// <summary>Loads a state into the plugin that is on a strip, which
+    /// goes on sounding: another plugin's of its kind, where two tracks
+    /// have the same instrument. False where it could not be.</summary>
+    bool SetPluginState(int strip, bool effect, byte[] state);
     void SetStripName(int strip, string name);
 
     /// <summary>An automation lane of a strip, in place of the one it
@@ -185,6 +190,7 @@ public sealed unsafe class CalmDawEngine : IEngine
     [DllImport(Lib)] private static extern int calmdaw_plugin_load(IntPtr daw, int strip, int slot, byte* path, byte* id, byte* state, nuint length);
     [DllImport(Lib)] private static extern int calmdaw_plugin_clear(IntPtr daw, int strip, int slot);
     [DllImport(Lib)] private static extern int calmdaw_plugin_state(IntPtr daw, int strip, int slot, byte** bytes, nuint* length);
+    [DllImport(Lib)] private static extern int calmdaw_plugin_set_state(IntPtr daw, int strip, int slot, byte* state, nuint length);
     [DllImport(Lib)] private static extern void calmdaw_bytes_free(byte* bytes, nuint length);
     [DllImport(Lib)] private static extern void calmdaw_strip_name(IntPtr daw, int strip, byte* name);
     [DllImport(Lib)] private static extern int calmdaw_tick(IntPtr daw);
@@ -313,6 +319,12 @@ public sealed unsafe class CalmDawEngine : IEngine
         var state = new ReadOnlySpan<byte>(bytes, (int)length).ToArray();
         calmdaw_bytes_free(bytes, length);
         return state;
+    }
+
+    public bool SetPluginState(int strip, bool effect, byte[] state)
+    {
+        fixed (byte* s = state)
+            return calmdaw_plugin_set_state(_daw, strip, effect ? 1 : 0, s, (nuint)state.Length) == 0;
     }
 
     public void SetStripName(int strip, string name)
@@ -482,6 +494,7 @@ public sealed class SilentEngine : IEngine
     public string? LoadPlugin(int strip, bool effect, string path, string id, byte[]? state) => "No sound engine";
     public void ClearPlugin(int strip, bool effect) { }
     public byte[]? PluginState(int strip, bool effect) => null;
+    public bool SetPluginState(int strip, bool effect, byte[] state) => false;
     public void SetStripName(int strip, string name) { }
     public void SetLane(int strip, int target, uint param, IReadOnlyList<(double Beat, double Value, int Shape)> points) { }
     public (uint Id, double Min, double Max)? FindParam(int strip, bool effect, string name) => null;

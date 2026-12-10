@@ -100,6 +100,13 @@ public class StripSetting
     public PluginSetting? Instrument { get; set; }
     public PluginSetting? Effect { get; set; }
 
+    /// <summary>The part whose instrument this part's is the same as
+    /// (Rory, 11 December 2026), by its number: the two have one patch
+    /// between them, each in a CalmSynth of its own, and a change to
+    /// either is a change to both for as long as this says so. In a
+    /// file it is the part's place among the score's parts.</summary>
+    public int? Follows { get; set; }
+
     /// <summary>The bus the strip's output goes to; -1 is the master,
     /// and -2 nowhere but its sends.</summary>
     public int Output { get; set; } = -1;
@@ -119,7 +126,7 @@ public class StripSetting
     {
         (other.Db, other.Pan, other.Mute, other.Solo, other.Output, other.Bypass) = (Db, Pan, Mute, Solo, Output, Bypass);
         other.OutputPort = OutputPort;
-        (other.Instrument, other.Effect) = (Instrument, Effect);
+        (other.Instrument, other.Effect, other.Follows) = (Instrument, Effect, Follows);
         other.Sends = Sends.Select(s => new SendSetting { Bus = s.Bus, Port = s.Port, Db = s.Db }).ToList();
         other.Lanes = Lanes.Select(l => l.Clone()).ToList();
     }
@@ -127,6 +134,7 @@ public class StripSetting
     public bool SameAs(StripSetting other) =>
         Db == other.Db && Pan == other.Pan && Mute == other.Mute && Solo == other.Solo && Output == other.Output
         && OutputPort == other.OutputPort && Bypass == other.Bypass && ReferenceEquals(Instrument, other.Instrument) && ReferenceEquals(Effect, other.Effect)
+        && Follows == other.Follows
         && Sends.Count == other.Sends.Count
         && Sends.All(s => other.Sends.Any(o => o.Bus == s.Bus && o.Port == s.Port && o.Db == s.Db))
         && Lanes.Count == other.Lanes.Count && Lanes.Zip(other.Lanes).All(l => l.First.SameAs(l.Second));
@@ -274,7 +282,7 @@ public sealed class Mixer
     /// <summary>A saved state's patch with its name taken out, which the
     /// track gives it: two states with the same patch come out the same.
     /// A state that cannot be read so comes out as itself.</summary>
-    private static string Patch(byte[]? state)
+    internal static string Patch(byte[]? state)
     {
         if (state is null)
             return "";
@@ -348,8 +356,11 @@ public sealed class Mixer
         _partStrips.Clear();
         _busStrips.Clear();
         _bypassed.Clear();
+        _seen.Clear();
+        _again.Clear();
         _engine.ClearPlugin(0, effect: true);
         Mix = mix;
+        Links++;
         Apply(StripRef.Master, 0, fresh: true);
     }
 
@@ -385,6 +396,7 @@ public sealed class Mixer
         }
         foreach (var strip in made)
             Apply(strip, StripOf(strip)!.Value, fresh: true);
+        Links++;
         // Routing last, once every strip a send might name is there.
         foreach (var strip in made)
             Route(strip);
@@ -423,6 +435,8 @@ public sealed class Mixer
     private void LoadInstrument(StripRef which, int strip, PluginSetting? own)
     {
         BeforeLoad?.Invoke(which, false);
+        // One of several that are the same instrument is made the same again.
+        _again.Add(which.Id);
         var state = own?.State ?? DefaultState;
         if (_engine.LoadPlugin(strip, false, _pluginPath(), own?.Id ?? InstrumentId, state.Length == 0 ? null : state) is { } problem)
             Trouble(problem);
@@ -627,6 +641,8 @@ public sealed class Mixer
             var (now, then, strip) = (Setting(which), Then(which), StripOf(which)!.Value);
             if (!now.SameAs(then))
                 changed.Add(which);
+            if (now.Follows != then.Follows)
+                _again.Add(which.Id);
             foreach (var effect in new[] { false, true })
             {
                 var (here, there) = effect ? (now.Effect, then.Effect) : (now.Instrument, then.Instrument);
@@ -655,6 +671,7 @@ public sealed class Mixer
             }
         }
         Mix = target;
+        Links++;
         // Buses come and go, and a strip made anew is set as it is made.
         Reconcile(score);
         foreach (var which in changed.Where(w => StripOf(w) is not null))
@@ -705,11 +722,138 @@ public sealed class Mixer
     public void SetInstrument(StripRef which, byte[]? state)
     {
         var setting = Setting(which);
+        // An instrument of its own is no longer another part's.
+        setting.Follows = null;
+        Links++;
         // With none, the instrument every track starts with, which is no setting.
         setting.Instrument = state is null ? null : new PluginSetting { Id = InstrumentId, State = state };
         if (StripOf(which) is { } strip)
             LoadInstrument(which, strip, setting.Instrument);
         Touch();
+    }
+
+    // -- Parts that are the same instrument --
+
+    /// <summary>Counts every change to which parts are the same
+    /// instrument and which have strips, for the program to tell
+    /// CalmSynth's controller whose requests go where.</summary>
+    public long Links { get; private set; }
+
+    /// <summary>Each part's patch as it was when the parts it is the same
+    /// as were last looked at, so that the one that changed is known.</summary>
+    private readonly Dictionary<int, string> _seen = new();
+
+    /// <summary>Parts to be made the same as their fellows again from a
+    /// saved state: one whose instrument was just made, or which has just
+    /// become another's.</summary>
+    private readonly HashSet<int> _again = new();
+
+    /// <summary>The part a part's instrument is in the end the same as:
+    /// itself, where it is no other's.</summary>
+    public int Root(int part)
+    {
+        for (var steps = 0; steps < 64 && Mix.Parts.TryGetValue(part, out var setting) && setting.Follows is { } leader
+                            && leader != part; steps++)
+            part = leader;
+        return part;
+    }
+
+    /// <summary>The parts that are the same instrument as a part, itself
+    /// among them where there are any others: those with strips. A part
+    /// whose leader has left the score is by itself until it comes back.</summary>
+    public List<int> Same(int part)
+    {
+        var root = Root(part);
+        if (!_partStrips.ContainsKey(root) || !_partStrips.ContainsKey(part))
+            return new List<int>();
+        var same = _partStrips.Keys.Where(p => Root(p) == root).OrderBy(p => p == root ? 0 : 1).ThenBy(p => p).ToList();
+        return same.Count > 1 ? same : new List<int>();
+    }
+
+    /// <summary>Makes a part's instrument the same as another's (Rory, 11
+    /// December 2026): a CalmSynth of its own, with that part's patch as
+    /// it is now, and from then on what is done to either patch is done
+    /// to both. CalmSynth's controller sends each change made in a tree
+    /// to the others as it is made (the program's doing, from
+    /// <see cref="Same"/>); <see cref="Follow"/> gives every one the
+    /// same saved state to begin with, and again should they come apart.</summary>
+    public void SetSame(StripRef which, int leader)
+    {
+        var root = Root(leader);
+        if (!which.IsPart || root == which.Id)
+            return;
+        var state = (StripOfPart(root) is { } strip ? _engine.PluginState(strip, effect: false) : null)
+            ?? Setting(StripRef.Part(root)).Instrument?.State;
+        SetInstrument(which, state);
+        Setting(which).Follows = root;
+        _again.Add(which.Id);
+        Links++;
+    }
+
+    /// <summary>Gives a part its instrument to itself, as it is: no longer
+    /// the same as any other's. Where others were the same as it, they
+    /// stay the same as each other.</summary>
+    public void SetApart(StripRef which)
+    {
+        var heirs = Mix.Parts.Where(p => p.Value.Follows == which.Id && p.Key != which.Id).Select(p => p.Key).OrderBy(p => p).ToList();
+        foreach (var heir in heirs)
+            Setting(StripRef.Part(heir)).Follows = heir == heirs[0] ? Setting(which).Follows : heirs[0];
+        Setting(which).Follows = null;
+        Capture(which);
+        Links++;
+        Touch();
+    }
+
+    /// <summary>Keeps the parts that are the same instrument the same.
+    /// Each has a CalmSynth of its own, and the changes made in the tree
+    /// of one are sent to the others one by one, which is quick and cuts
+    /// no note off; that needs a module to have the same number in each,
+    /// which patches loaded from one saved state have. So parts newly the
+    /// same are each given the state of the part they are the same as,
+    /// that part too. And with <paramref name="settled"/>, said once the
+    /// plugins have been quiet a while after a change, parts whose
+    /// patches are no longer the same, as after something that could not
+    /// be sent on, are each given the state of the one that changed:
+    /// the one the player is in (<paramref name="prefer"/>) before any
+    /// other. A patch so given starts its sounding notes afresh.</summary>
+    public void Follow(bool settled, Func<int, bool>? prefer = null)
+    {
+        if (!settled && _again.Count == 0)
+            return;
+        var roots = _partStrips.Keys.Select(Root).Distinct().ToList();
+        var grouped = new HashSet<int>();
+        foreach (var root in roots)
+        {
+            var members = Same(root);
+            if (members.Count == 0)
+                continue;
+            grouped.UnionWith(members);
+            var patches = members.ToDictionary(m => m, m => Patch(_engine.PluginState(_partStrips[m], effect: false)));
+            var again = members.Any(_again.Contains);
+            var source = root;
+            if (!again)
+            {
+                if (!settled || patches.Values.Distinct().Count() == 1)
+                {
+                    if (settled)
+                        foreach (var member in members)
+                            _seen[member] = patches[member];
+                    continue;
+                }
+                var changed = members.Where(m => _seen.TryGetValue(m, out var seen) && seen != patches[m]).ToList();
+                source = changed.FirstOrDefault(m => prefer?.Invoke(m) == true, changed.Count > 0 ? changed[0] : root);
+            }
+            if (_engine.PluginState(_partStrips[source], effect: false) is not { } state)
+                continue;
+            foreach (var member in members)
+            {
+                _engine.SetPluginState(_partStrips[member], false, state);
+                _seen[member] = Patch(_engine.PluginState(_partStrips[member], effect: false));
+            }
+        }
+        _again.Clear();
+        foreach (var gone in _seen.Keys.Where(p => !grouped.Contains(p)).ToList())
+            _seen.Remove(gone);
     }
 
     /// <summary>Reads a strip's plugins' states into its settings.</summary>
@@ -777,7 +921,11 @@ public sealed class Mixer
         for (var i = 0; i < parts.Count; i++)
         {
             Keep(StripRef.Part(parts[i]), $"part{i + 1}");
-            saved.Parts[i] = Setting(StripRef.Part(parts[i]));
+            // A file numbers the parts as they come, and so the part one is the same as.
+            var kept = new StripSetting();
+            Setting(StripRef.Part(parts[i])).CopyTo(kept);
+            kept.Follows = kept.Follows is { } leader && parts.IndexOf(leader) is var at and >= 0 ? at : null;
+            saved.Parts[i] = kept;
         }
         foreach (var bus in Mix.Buses)
             Keep(StripRef.Bus(bus.Id), $"bus{bus.Id}");
@@ -789,7 +937,7 @@ public sealed class Mixer
     }
 
     private static bool IsPlain(StripSetting s) =>
-        s.Db == 0 && s.Pan == 0 && !s.Mute && !s.Solo && !s.Bypass && s.Instrument is null && s.Effect is null && s.Output == -1
+        s.Db == 0 && s.Pan == 0 && !s.Mute && !s.Solo && !s.Bypass && s.Instrument is null && s.Effect is null && s.Follows is null && s.Output == -1
         && s.Sends.Count == 0 && s.Lanes.All(l => l.Points.Count == 0);
 
     private static bool IsPlain(Mix mix) =>

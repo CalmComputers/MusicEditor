@@ -139,6 +139,25 @@ public sealed class RecordingEngine : IEngine
 
     public void ClearPlugin(int strip, bool effect) => Plugins.Remove((strip, effect));
     public byte[]? PluginState(int strip, bool effect) => Plugins.TryGetValue((strip, effect), out var plugin) ? plugin.State : null;
+
+    public bool SetPluginState(int strip, bool effect, byte[] state)
+    {
+        if (!Plugins.TryGetValue((strip, effect), out var plugin))
+            return false;
+        Plugins[(strip, effect)] = (plugin.Id, state);
+        return true;
+    }
+
+    /// <summary>A plugin's patch was changed, as in its tree: its state
+    /// is another, and the next tick says a state has changed.</summary>
+    public void EditPlugin(int strip, byte[] state)
+    {
+        Plugins[(strip, false)] = (Plugins[(strip, false)].Id, state);
+        _edited = true;
+    }
+
+    private bool _edited;
+
     public void SetStripName(int strip, string name) { }
 
     /// <summary>The lanes as last set, by strip, target and parameter.</summary>
@@ -245,7 +264,8 @@ public sealed class RecordingEngine : IEngine
     public bool Tick()
     {
         Emit();
-        return false;
+        (var edited, _edited) = (_edited, false);
+        return edited;
     }
 
     public string? Bounce(string path, double from, double to, double tail)

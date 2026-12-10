@@ -529,6 +529,35 @@ name, and the appearance, then OK and Cancel.
   an appearance is changed and the patch kept. Another chosen is put
   on in its place (`Mixer.SetInstrument`), and is one step of undo
   with the rest.
+- Where there is another track, the list ends with one line for
+  each, "Same as Bass, shares the patch of Bass: ..." (Rory, 11
+  December 2026; the idea was Claude's the day before). The track is
+  then the same instrument as that one: a CalmSynth of its own on a
+  strip of its own, so its own notes, level, pan, effect and one line
+  of a mono patch, and one patch between the two, a change to either
+  being a change to both, from whichever tree. It is
+  `StripSetting.Follows`, the part it is the same as, and so a step
+  of undo and kept in the file (by the part's place among the parts).
+  A track that is the same as another has "Current sound, ..., the
+  same as Bass" first in its list and then "Own copy", which keeps
+  the sound and ends the sharing (`Mixer.SetApart`); any preset
+  chosen for it ends it too, while one chosen for the track it is the
+  same as is chosen for both. Mixer Status says "same instrument as
+  Bass". A track whose other has been deleted keeps what it has.
+  How they are kept the same (`KeepSame`, `Mixer.Follow`): CalmSynth's
+  controller sends each request a tree makes to the other instances
+  too (`EmbeddedController.Mirror`; Rory's way, in place of giving
+  each the other's whole state at every change, which starts its
+  sounding notes afresh). A request names modules by number, which
+  are the same in two instances only where both loaded one saved
+  state, so when tracks become the same, and when their instruments
+  are made as a file opens, each is given the state of the one they
+  are the same as, that one too (`IEngine.SetPluginState`, CalmDAW's
+  `calmdaw_plugin_set_state`). And half a second after the plugins
+  last said a patch changed, the patches are compared, and where they
+  differ each is given the state of the one that changed, the one the
+  user is in before any other: for whatever was not sent on or went
+  differently, as an undo in a tree with a longer history.
 - The appearance is what the part is written as (`Appearances`, in
   place of General MIDI's 128, which is a list of sounds): its name
   and abbreviation for print, its clef, a second staff where it is

@@ -597,7 +597,8 @@ public static class MusicEditorProgram
         {
             // A plugin's own state changing, as its patch being edited in
             // CalmSynth, is a change to save.
-            if (_engine.Tick())
+            var patched = _engine.Tick();
+            if (patched)
             {
                 _mixer.Touch();
                 UpdateTaskName();
@@ -616,6 +617,7 @@ public static class MusicEditorProgram
             if (seen == _seenVersion && _session.Moves != _seenMoves)
                 _playback.Jump(_session.Score, _session.Pos);
             (_seenVersion, _seenMoves) = (seen, _session.Moves);
+            KeepSame(patched);
             _playback.Follow(_session.Score, _session.Pos);
             AfterLoads();
             PlaceTrees();
@@ -2276,6 +2278,8 @@ public static class MusicEditorProgram
                 said.Add("soloed");
             if (strip.IsPart)
                 said.Add(Appearances.NameOf(_session.Score.Tracks.First(t => t.Part == strip.Id)));
+            if (strip.IsPart && SameAs(strip.Id) is { Length: > 0 } same)
+                said.Add($"same instrument as {same}");
             if (setting.Effect is not null)
                 said.Add(setting.Bypass ? "effect bypassed" : "effect");
             if (!strip.IsMaster && setting.Output != -1)
@@ -2340,6 +2344,50 @@ public static class MusicEditorProgram
         };
 
         private const string KeepSound = "Current sound, keeps this track's instrument as it is";
+
+        /// <summary>What a part is called: its instrument's name.</summary>
+        private string PartCalled(int part) =>
+            _session.Score.Tracks.FirstOrDefault(t => t.Part == part) is { } track
+                ? track.PartName.Length > 0 ? track.PartName : track.Name : "";
+
+        /// <summary>The names of the tracks whose instrument a part's is
+        /// the same as, "Bass and Lead"; empty where it is its own.</summary>
+        private string SameAs(int part) =>
+            string.Join(" and ", _mixer.Same(part).Where(p => p != part).Select(PartCalled));
+
+        /// <summary>What <see cref="Mixer.Links"/> was when CalmSynth's
+        /// controller was last told which instances are the same.</summary>
+        private long _links = -1;
+
+        /// <summary>When a plugin last said its patch had changed, until
+        /// the parts that are the same instrument have been looked at.</summary>
+        private double? _patchChanged;
+
+        /// <summary>Keeps the tracks that are the same instrument the same
+        /// (Rory, 11 December 2026). CalmSynth's controller is told which
+        /// instances they are, and sends what is done in the tree of one
+        /// to the others as it is done (<c>EmbeddedController.Mirror</c>):
+        /// Rory's way, each change by itself, where giving each the
+        /// other's whole state would start its sounding notes afresh at
+        /// every one. The whole state is for the start, and for patches
+        /// found no longer the same half a second after the last change.</summary>
+        private void KeepSame(bool changed)
+        {
+            var now = _app.PreciseNow.TotalMilliseconds;
+            if (_mixer.Links != _links)
+            {
+                _links = _mixer.Links;
+                foreach (var track in _session.Root.Tracks.DistinctBy(t => t.Part))
+                    _controller?.Mirror(Tag(StripRef.Part(track.Part), false),
+                        _mixer.Same(track.Part).Where(p => p != track.Part).Select(p => Tag(StripRef.Part(p), false)).ToList());
+            }
+            if (changed)
+                _patchChanged = now;
+            var settled = _patchChanged is { } since && now - since > 500;
+            if (settled)
+                _patchChanged = null;
+            _mixer.Follow(settled, part => _controller?.Focused(Tag(StripRef.Part(part), false)) == true);
+        }
 
         /// <summary>What is still to be asked of an instrument's
         /// CalmSynth, which connects a moment after it is made: by its
@@ -2428,24 +2476,40 @@ public static class MusicEditorProgram
                     || Appearances.All.Any(a => a.Name == bare || a.Name == name);
             }
 
+            // What the list offers: the sound the track has; that sound to itself, where it
+            // is the same as another track's; the presets; and each other track's instrument,
+            // to be the same as (Rory, 11 December 2026).
+            var entries = new List<(string Text, Preset? Preset, int? Same, bool Apart)>();
+            var shared = existing is null ? "" : SameAs(existing.Part);
+            if (keeps)
+                entries.Add((shared.Length > 0 ? $"{KeepSound}, the same as {shared}" : KeepSound, null, null, false));
+            if (keeps && shared.Length > 0)
+                entries.Add(($"Own copy, keeps the sound and stops sharing its patch with {shared}", null, null, true));
+            entries.AddRange(Presets.Select(p => ($"{p.Name}, {p.Description}", (Preset?)p, (int?)null, false)));
+            if (what != InstrumentFor.NewProject)
+                foreach (var part in score.Tracks.Select(t => t.Part).Distinct()
+                             .Where(p => existing is null || _mixer.Root(p) != _mixer.Root(existing.Part)))
+                    entries.Add(($"Same as {PartCalled(part)}, shares the patch of {PartCalled(part)}: each track has its own notes, "
+                        + "level and effect, and a change to the patch from either track changes both", null, part, false));
             var dialog = _app.OpenDialog();
-            var list = new ListBox(dialog, "Instrument",
-                (keeps ? new[] { KeepSound } : Array.Empty<string>()).Concat(Presets.Select(p => $"{p.Name}, {p.Description}")).ToList());
+            var list = new ListBox(dialog, "Instrument", entries.Select(e => e.Text).ToList());
             var box = new EditBox(dialog, "Name");
             var appearances = new ListBox(dialog, "Appearance", Appearances.All.Select(a => a.Name).ToList());
             var ok = new Button(dialog, "OK");
             var cancel = new Button(dialog, "Cancel");
 
-            Preset? Chosen() => list.SelectedIndex - (keeps ? 1 : 0) is var index and >= 0 ? Presets[index] : null;
+            (string Text, Preset? Preset, int? Same, bool Apart) Entry() => entries[Math.Clamp(list.SelectedIndex, 0, entries.Count - 1)];
+            Preset? Chosen() => Entry().Preset;
             int Usual() =>
                 Chosen() is { } preset ? Math.Max(0, Appearances.All.ToList().FindIndex(a => a.Id == preset.Appearance))
-                    : Math.Max(0, Appearances.All.ToList().FindIndex(a => a.Id == existing?.Instrument));
+                    : Math.Max(0, Appearances.All.ToList().FindIndex(a =>
+                        a.Id == (Entry().Same is { } like ? score.Tracks.First(t => t.Part == like).Instrument : existing?.Instrument)));
             var picked = false;
             var syncing = true;
             appearances.SelectedIndex = Usual();
             syncing = false;
             string Auto() => picked ? Numbered(Appearances.All[Math.Max(0, appearances.SelectedIndex)].Name)
-                : Chosen() is { } preset ? Numbered(preset.Name) : was;
+                : Chosen() is { } preset ? Numbered(preset.Name) : Entry().Same is { } like ? Numbered(PartCalled(like)) : was;
             var named = what == InstrumentFor.NewTrack || Given(was);
             var auto = what == InstrumentFor.Track ? was : Auto();
             box.Text = auto;
@@ -2481,6 +2545,7 @@ public static class MusicEditorProgram
                     return;
                 }
                 var preset = Chosen();
+                var entry = Entry();
                 var appearance = Appearances.All[Math.Max(0, appearances.SelectedIndex)];
                 dialog.Close();
                 FromDialog(() => Change(what == InstrumentFor.NewTrack ? "new track" : "instrument", name, () =>
@@ -2518,6 +2583,10 @@ public static class MusicEditorProgram
                         }
                     }
                     Appearances.Apply(now, part, appearance);
+                    if (entry.Same is { } leader)
+                        _mixer.SetSame(StripRef.Part(part), leader);
+                    else if (entry.Apart)
+                        _mixer.SetApart(StripRef.Part(part));
                     if (preset is null)
                         return;
                     _mixer.SetInstrument(StripRef.Part(part), preset.State());

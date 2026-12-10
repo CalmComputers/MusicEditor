@@ -1974,6 +1974,75 @@ public sealed class DawTests : IDisposable
         ui.Expect("Only a track has an instrument");
     }
 
+    /// <summary>A track can be made the same instrument as another: it
+    /// starts with that track's patch, and from then on a change to
+    /// either patch is a change to both, until it is given its own copy.</summary>
+    [Fact]
+    public void ATrackCanBeTheSameInstrumentAsAnother()
+    {
+        var path = Path.Combine(_folder, "same.musicxml");
+        File.WriteAllText(path, MusicXml.Write(Score.New()));
+        using var ui = Start(path);
+        var first = _engine.Strips.Keys.Single();
+        ui.Wait(10);
+        ui.Spoken();
+        Keys(ui, "ctrl+t", "end");
+        ui.Expect("Same as Track 1, shares the patch of Track 1: each track has its own notes, level and effect, "
+            + "and a change to the patch from either track changes both");
+        ui.Press("tab");
+        ui.Expect("Name edit selected Track 1 2");
+        ui.Press("enter");
+        ui.Wait(20);
+        var second = _engine.Strips.Keys.Single(s => s != first && !_engine.Strips[s]);
+        Assert.Equal(_engine.Plugins[(first, false)].State, _engine.Plugins[(second, false)].State);
+        // A patch found changed half a second after its plugin said so is given to the other,
+        // whichever of the two it was.
+        _engine.EditPlugin(first, new byte[] { 7, 7 });
+        ui.Wait(10);
+        ui.Wait(600);
+        Assert.Equal(new byte[] { 7, 7 }, _engine.Plugins[(second, false)].State);
+        _engine.EditPlugin(second, new byte[] { 8 });
+        ui.Wait(10);
+        ui.Wait(600);
+        Assert.Equal(new byte[] { 8 }, _engine.Plugins[(first, false)].State);
+        ui.Spoken();
+        ui.Press("alt+shift+i");
+        Assert.Contains("same instrument as Track 1", ui.Spoken().Single());
+        // Its own copy: the sound it has, and no longer the other's.
+        ui.Press("ctrl+i");
+        ui.Expect("Instrument list Current sound, keeps this track's instrument as it is, the same as Track 1");
+        ui.Press("down");
+        ui.Expect("Own copy, keeps the sound and stops sharing its patch with Track 1");
+        ui.Press("enter");
+        ui.Wait(20);
+        _engine.EditPlugin(first, new byte[] { 9 });
+        ui.Wait(10);
+        ui.Wait(600);
+        Assert.Equal(new byte[] { 8 }, _engine.Plugins[(second, false)].State);
+        // Undone, it is the same as the other again, as that now is.
+        ui.Press("ctrl+z");
+        ui.Wait(20);
+        Assert.Equal(new byte[] { 9 }, _engine.Plugins[(second, false)].State);
+    }
+
+    /// <summary>Which part a part is the same instrument as is kept in a
+    /// file by the parts' places in the score.</summary>
+    [Fact]
+    public void TheSameInstrumentIsKeptInAFile()
+    {
+        var score = Score.New();
+        score.Tracks[0].Part = 3;
+        score.Tracks.Add(new Track { Name = "Two", Part = 5 });
+        var mixer = new Mixer(_engine, () => "");
+        mixer.Reconcile(score);
+        mixer.SetSame(StripRef.Part(5), 3);
+        mixer.Follow(settled: false);
+        Assert.Equal(new[] { 3, 5 }, mixer.Same(5));
+        var back = Mixer.Read(mixer.Save(score));
+        Assert.Equal(0, back.Parts[1].Follows);
+        Assert.Null(back.Parts[0].Follows);
+    }
+
     /// <summary>A new project asks what its first track is; Escape
     /// leaves the keyboard, and nothing to save either way.</summary>
     [Fact]
@@ -2632,6 +2701,57 @@ public sealed class DawTests : IDisposable
         LetItConnect();
         ui.Press("tab");
         Assert.StartsWith("Effect tree view ", ui.Spoken().Single());
+    }
+
+    /// <summary>Two tracks that are the same instrument, the whole way:
+    /// CalmDAW, two CalmSynths, and the controller. A value nudged in the
+    /// tree of one is nudged in the other's patch by the same request
+    /// sent to both, well before the half second after which a patch
+    /// found different would be given whole. Passes having done nothing
+    /// where the library or the plugin has not been built.</summary>
+    [Fact]
+    public void AChangeInOneTreeIsMadeInThePatchThatIsTheSame()
+    {
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "calmdaw.dll"))
+            || !File.Exists(Path.Combine(AppContext.BaseDirectory, "clap", "CalmSynth.clap")))
+            return;
+        CalmDawEngine? engine = null;
+        using var ui = new ShellTestUi(MusicEditorProgram.Create(_ => engine = new CalmDawEngine(48000.0), asks: false));
+        ui.Spawn(MusicEditorProgram.ProgramName);
+        void Let(int ticks)
+        {
+            for (var i = 0; i < ticks; i++)
+            {
+                Thread.Sleep(20);
+                ui.Wait(25);
+            }
+        }
+        Let(100);
+        Keys(ui, "ctrl+t", "end", "enter");
+        Let(100);
+        var strips = Enumerable.Range(1, 8).Where(s => engine!.PluginState(s, false) is not null).ToList();
+        Assert.Equal(2, strips.Count);
+        string Patch(int strip) => Mixer.Patch(engine!.PluginState(strip, false));
+        var before = Patch(strips[0]);
+        Assert.Equal(before, Patch(strips[1]));
+        // The new track's tree: into it until Control+Up changes something.
+        ui.Press("alt+i");
+        Assert.StartsWith("Instrument tree view ", ui.Spoken().Last());
+        var changed = false;
+        var heard = new List<string>();
+        for (var line = 0; line < 40 && !changed; line++)
+        {
+            // Right opens a line and then goes into it; down is the next line.
+            ui.Press(line % 3 == 2 ? "down" : "right");
+            heard.AddRange(ui.Spoken());
+            ui.Press("ctrl+up");
+            Let(10);
+            heard.AddRange(ui.Spoken());
+            changed = Patch(strips[1]) != before;
+        }
+        Assert.True(changed, "no line of the tree could be nudged: " + string.Join(" | ", heard));
+        Let(2);
+        Assert.Equal(Patch(strips[1]), Patch(strips[0]));
     }
 
     /// <summary>The instrument every track starts with, in the real
