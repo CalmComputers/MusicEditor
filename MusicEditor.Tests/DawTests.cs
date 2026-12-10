@@ -1811,6 +1811,44 @@ public sealed class DawTests : IDisposable
         Assert.Equal(new[] { "v1 bar 1 0 1/8 60", "v1 bar 1 1/8 1/16 60" }, Written(MusicXml.Read(File.ReadAllText(path))));
     }
 
+    /// <summary>In the Mixer dialog, beside where a strip's output goes is
+    /// which input of the bus it goes to: its own, or a sidechain of its
+    /// effect (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void AStripsOutputGoesToAnInputOfABus()
+    {
+        using var ui = Start();
+        var track = _engine.Strips.Keys.Single();
+        Keys(ui, "ctrl+b", "enter");
+        var bus = _engine.Strips.Single(s => s.Value).Key;
+        Keys(ui, "alt+l", "alt+p");
+        // To the output, a few sliders and boxes on.
+        for (var i = 0; i < 12 && !ui.Spoken().Any(said => said.StartsWith("Output list")); i++)
+            ui.Press("tab");
+        // To the master there is only the one input, and no list of them.
+        ui.Press("tab");
+        Assert.DoesNotContain(ui.Spoken(), said => said.StartsWith("Input list"));
+        ui.Press("shift+tab");
+        ui.Press("down");
+        ui.Expect("Bus 1");
+        ui.Press("tab");
+        ui.Expect("Input list Input");
+        _engine.Asked.Clear();
+        ui.Press("down");
+        ui.Expect("Sidechain 1");
+        // To the engine, no output and all of it sent to the bus's sidechain.
+        Assert.Contains($"output {track} -1", _engine.Asked);
+        Assert.Contains($"send {track} {bus} 1 1", _engine.Asked);
+        ui.Press("escape");
+        ui.Press("alt+shift+i");
+        ui.Expect("Track 1: 0 dB, centre, Keyboard, to Bus 1 sidechain 1");
+        // One step of undo puts it back on the bus's own input.
+        ui.Press("ctrl+z");
+        ui.Press("alt+shift+i");
+        ui.Expect("Track 1: 0 dB, centre, Keyboard, to Bus 1");
+        Assert.Equal($"output {track} {bus}", _engine.Asked.Last(asked => asked.StartsWith($"output {track} ")));
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

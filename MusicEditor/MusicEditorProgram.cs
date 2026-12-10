@@ -1959,6 +1959,16 @@ public static class MusicEditorProgram
                     : Math.Max(0, buses.FindIndex(b => b.Id == Now().Output) + 1);
                 var output = new ListBox(dialog, "Output", options);
                 output.SelectedIndex = Chosen();
+                // Which input of the bus it goes to, beside where it goes (Rory, 10 December
+                // 2026): the bus's own, or a sidechain of its effect. There only for a bus.
+                var input = new ListBox(dialog, "Input", new[] { "Input", "Sidechain 1", "Sidechain 2", "Sidechain 3" });
+                void ShowInput()
+                {
+                    input.Hidden = Now().Output < 0;
+                    if (input.SelectedIndex != Now().OutputPort)
+                        input.SelectedIndex = Now().OutputPort;
+                }
+                ShowInput();
                 output.Changed += () =>
                 {
                     var chosen = output.SelectedIndex;
@@ -1975,11 +1985,29 @@ public static class MusicEditorProgram
                         _app.Announce("Can't send a strip to itself");
                         output.SelectedIndex = Chosen();
                     }
+                    ShowInput();
+                };
+                input.Changed += () =>
+                {
+                    var chosen = input.SelectedIndex;
+                    if (chosen < 0 || chosen == Now().OutputPort || Now().Output < 0)
+                        return;
+                    _session.Remember("output", aside: true);
+                    Now().OutputPort = chosen;
+                    _mixer.Changed(strip, routing: true);
+                    UpdateTaskName();
+                    if (Now().OutputPort != chosen)
+                    {
+                        _app.Announce("Can't send a strip to itself");
+                        output.SelectedIndex = Chosen();
+                        ShowInput();
+                    }
                 };
                 shows.Add(() =>
                 {
                     if (output.SelectedIndex != Chosen())
                         output.SelectedIndex = Chosen();
+                    ShowInput();
                 });
             }
             foreach (var (bus, port) in Now().Sends.Select(send => (send.Bus, send.Port)).ToList())
@@ -2228,7 +2256,8 @@ public static class MusicEditorProgram
             if (setting.Effect is not null)
                 said.Add(setting.Bypass ? "effect bypassed" : "effect");
             if (!strip.IsMaster && setting.Output != -1)
-                said.Add(setting.Output == -2 ? "to nothing" : $"to {StripName(StripRef.Bus(setting.Output))}");
+                said.Add(setting.Output == -2 ? "to nothing" : $"to {StripName(StripRef.Bus(setting.Output))}"
+                    + (setting.OutputPort > 0 ? " " + Mixer.PortNames[setting.OutputPort] : ""));
             foreach (var send in setting.Sends)
                 said.Add($"sends to {StripName(StripRef.Bus(send.Bus))}{(send.Port > 0 ? " " + Mixer.PortNames[send.Port] : "")} at {Mixer.Db(send.Db)}");
             _app.Announce($"{StripName(strip)}: {string.Join(", ", said)}");

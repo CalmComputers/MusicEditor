@@ -743,6 +743,12 @@ So Delete Track run from the palette deletes the bus the list is on. The list is
   lists' and the timeline's are, and not a command. Where there is no
   tree, on a bus or before the instrument has connected, it does
   nothing.
+- A strip's output goes to the master, a bus, or nothing, and to a
+  bus by one of its inputs: its own, or a sidechain of its effect
+  (`StripSetting.OutputPort`; Rory, 10 December 2026). The Mixer
+  dialog has the inputs as a list beside the output's, there only for
+  a bus. To the engine a sidechain is no output and a send of all of
+  it to that input, a send being after the fader (`Mixer.Route`).
 - Mixer (Alt+P, as OSARA has a track's parameters) is the strip as a
   dialog of sliders: level, pan, mute, solo, bypass, where its output
   goes, and each send's level. It has no heading: the strip is the

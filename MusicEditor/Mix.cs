@@ -103,6 +103,11 @@ public class StripSetting
     /// <summary>The bus the strip's output goes to; -1 is the master,
     /// and -2 nowhere but its sends.</summary>
     public int Output { get; set; } = -1;
+
+    /// <summary>Which input of the bus its output goes to: 0 the bus's
+    /// own, 1 to 3 the sidechains of its effect (Rory, 10 December
+    /// 2026). To the master, or to nothing, there is only the one.</summary>
+    public int OutputPort { get; set; }
     public List<SendSetting> Sends { get; set; } = new();
     public List<LaneSetting> Lanes { get; set; } = new();
 
@@ -113,6 +118,7 @@ public class StripSetting
     public void CopyTo(StripSetting other)
     {
         (other.Db, other.Pan, other.Mute, other.Solo, other.Output, other.Bypass) = (Db, Pan, Mute, Solo, Output, Bypass);
+        other.OutputPort = OutputPort;
         (other.Instrument, other.Effect) = (Instrument, Effect);
         other.Sends = Sends.Select(s => new SendSetting { Bus = s.Bus, Port = s.Port, Db = s.Db }).ToList();
         other.Lanes = Lanes.Select(l => l.Clone()).ToList();
@@ -120,7 +126,7 @@ public class StripSetting
 
     public bool SameAs(StripSetting other) =>
         Db == other.Db && Pan == other.Pan && Mute == other.Mute && Solo == other.Solo && Output == other.Output
-        && Bypass == other.Bypass && ReferenceEquals(Instrument, other.Instrument) && ReferenceEquals(Effect, other.Effect)
+        && OutputPort == other.OutputPort && Bypass == other.Bypass && ReferenceEquals(Instrument, other.Instrument) && ReferenceEquals(Effect, other.Effect)
         && Sends.Count == other.Sends.Count
         && Sends.All(s => other.Sends.Any(o => o.Bus == s.Bus && o.Port == s.Port && o.Db == s.Db))
         && Lanes.Count == other.Lanes.Count && Lanes.Zip(other.Lanes).All(l => l.First.SameAs(l.Second));
@@ -436,24 +442,39 @@ public sealed class Mixer
         if (which.IsMaster || StripOf(which) is not { } strip)
             return;
         var setting = Setting(which);
+        if (setting.Output < 0 || !_busStrips.ContainsKey(setting.Output))
+            setting.OutputPort = 0;
+        // An output to a bus's sidechain is, to the engine, no output and a send of all of
+        // it there: a send is after the fader, so it is the same sound.
+        var sidechained = setting.OutputPort is > 0 and < 4;
         var to = setting.Output switch
         {
             -1 => 0,
             -2 => -1,
+            _ when sidechained => -1,
             var bus => _busStrips.TryGetValue(bus, out var s) ? s : 0,
         };
-        if (_engine.SetOutput(strip, to) is not null)
+        void ToMaster()
         {
             // What would make a strip hear itself goes to the master instead.
-            setting.Output = -1;
+            (setting.Output, setting.OutputPort, sidechained) = (-1, 0, false);
             _engine.SetOutput(strip, 0);
         }
+        if (_engine.SetOutput(strip, to) is not null)
+            ToMaster();
         foreach (var bus in _busStrips)
             for (var port = 0; port < 4; port++)
             {
                 var send = setting.Sends.FirstOrDefault(s => s.Bus == bus.Key && s.Port == port);
-                if (bus.Value != strip)
+                if (bus.Value == strip)
+                    continue;
+                var whole = sidechained && bus.Key == setting.Output && port == setting.OutputPort;
+                var gain = (send is null ? 0 : Gain(send.Db)) + (whole ? 1 : 0);
+                if (_engine.SetSend(strip, bus.Value, port, gain) is not null && whole)
+                {
+                    ToMaster();
                     _engine.SetSend(strip, bus.Value, port, send is null ? 0 : Gain(send.Db));
+                }
             }
     }
 
