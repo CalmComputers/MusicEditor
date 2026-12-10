@@ -2063,13 +2063,17 @@ public static class MusicEditorProgram
         /// <summary>The rows of the computer's keyboard as a piano's keys,
         /// as REAPER's virtual keyboard has them: Z to M the white keys of
         /// one octave with S, D, G, H, J its black keys, and Q to P with
-        /// the digits above the octave over it.</summary>
+        /// the digits above the octave over it. Each row carries on to its
+        /// right-hand end (Rory, 11 December 2026): the lower to Slash, an
+        /// E, with Semicolon the black key before it, and the upper to the
+        /// right bracket, a G, with Equals the black key between the
+        /// brackets.</summary>
         private static readonly (char Key, int Semitone)[] ComputerKeys =
         {
             ('z', 0), ('s', 1), ('x', 2), ('d', 3), ('c', 4), ('v', 5), ('g', 6), ('b', 7), ('h', 8), ('n', 9), ('j', 10),
-            ('m', 11), (',', 12), ('l', 13), ('.', 14),
+            ('m', 11), (',', 12), ('l', 13), ('.', 14), (';', 15), ('/', 16),
             ('q', 12), ('2', 13), ('w', 14), ('3', 15), ('e', 16), ('r', 17), ('5', 18), ('t', 19), ('6', 20), ('y', 21),
-            ('7', 22), ('u', 23), ('i', 24), ('9', 25), ('o', 26), ('0', 27), ('p', 28),
+            ('7', 22), ('u', 23), ('i', 24), ('9', 25), ('o', 26), ('0', 27), ('p', 28), ('[', 29), ('=', 30), (']', 31),
         };
 
         private readonly List<KeyEvent> _computerKeys = new();
@@ -2099,7 +2103,7 @@ public static class MusicEditorProgram
             var keys = new CustomWidget(dialog, "Keyboard")
             {
                 KeyHelp = "Z plays the centre note, and Z to M the white keys up from it where it is a C, with the keys above "
-                    + "the row its black keys; Q to P are the octave above. Left and Right move an octave, Up and Down set "
+                    + "the row its black keys, on to Slash; Q to the right bracket are the octave above and on. Left and Right move an octave, Up and Down set "
                     + "the velocity. Control with the right and left brackets are the instrument's next and previous patch. "
                     + "F9 records, Space plays, Escape closes.",
             };

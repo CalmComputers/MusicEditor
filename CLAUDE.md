@@ -869,7 +869,10 @@ from the computer's, for as long as its dialog is open: Z plays the
 centre note, middle C until it is moved, and from a C, Z to M are the
 white keys of an octave with S, D, G, H, J its black keys, and Q to P
 with the digits the octave above, each sounding for as long as it is
-held. Left and Right move it an octave and Up and Down set how hard it
+held. Each row carries on to its right-hand end (Rory, 11 December
+2026): the lower through Comma, L, Period, Semicolon to Slash, the E
+of the octave above, and the upper through the left bracket, Equals
+and the right bracket to the G an octave and a half above Q. Left and Right move it an octave and Up and Down set how hard it
 strikes; Control with the right and left brackets are the
 instrument's next and previous patch, passed on to CalmSynth
 (`EmbeddedController.StepPatch`). Its dialog is the keyboard, the centre note, and the track's

@@ -1102,6 +1102,13 @@ public sealed class DawTests : IDisposable
         ui.Down(KeyCombo.Plain(Key.Char('q')));
         ui.Up(KeyCombo.Plain(Key.Char('q')));
         Assert.Equal(new[] { 60, 72 }, _engine.TakeNotesOn());
+        // The rows carry on to their right-hand ends: Semicolon and Slash, then the brackets with Equals between.
+        foreach (var c in ";/[=]")
+        {
+            ui.Down(KeyCombo.Plain(Key.Char(c)));
+            ui.Up(KeyCombo.Plain(Key.Char(c)));
+        }
+        Assert.Equal(new[] { 75, 76, 89, 90, 91 }, _engine.TakeNotesOn());
         ui.Press("right");
         ui.Expect("C 5");
         ui.Press("left");
