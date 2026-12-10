@@ -238,6 +238,11 @@ heard in place of the reading.
   notes overlap", which it starts on, slurs a note that was played
   into the one after it, or was slurred already, and takes the slur
   off one that was not. "Every note" slurs every note into the next.
+  "None" (Rory, 10 December 2026) takes every slur off, and lets a
+  note that was played into the next, or all but, go
+  `Playback.Parted`, 0.01 of a beat, before that is struck: as close
+  as notes can be and not be held together. A note written past the
+  next, in a voice of its own, is left sounding over it.
   When a played note is let go is `Note.Release`: after where the
   note after it is struck, where one starts as it ends, and
   otherwise after as long as it is written from its own strike

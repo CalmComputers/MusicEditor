@@ -2032,8 +2032,9 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     /// <summary>What Quantize does about notes that run into the next:
     /// nothing; keeps those that did running into it and those that did
-    /// not short of it; or runs every note into the next.</summary>
-    public enum QuantizeSlurs { Keep, Overlapping, All }
+    /// not short of it; runs every note into the next; or parts every
+    /// note from the next, where it is written no further than it.</summary>
+    public enum QuantizeSlurs { Keep, Overlapping, All, None }
 
     /// <summary>Brings notes to the grid: each one's start is rounded to
     /// it within its bar, from where it is struck (for a note played in,
@@ -2166,6 +2167,20 @@ public sealed class TimelineView : Widget, ICommandOwner
                 note.Slurred = true;
                 if (lengths && note.Length < later.Start - note.Start)
                     note.Length = later.Start - note.Start;
+            }
+            // No slurs (Rory, 10 December 2026: "put the notes just close enough
+            // together that they wouldn't"): no note is slurred, and one that was
+            // played into the next, or all but, is let go just short of where
+            // that is struck. Where it is written past the next, in a voice of
+            // its own, it is meant to sound over it, and does.
+            if (slurs == QuantizeSlurs.None)
+            {
+                note.Slurred = false;
+                if (note.Sounds is { } sounds
+                    && notes.Where(n => n.Start > note.Start).Select(n => (Fraction?)n.Start).Min() is { } struck
+                    && note.Length <= struck - note.Start
+                    && (struck - note.Start).ToDouble() * 4 - Playback.Parted is var apart && sounds > apart)
+                    note.Sounds = apart;
             }
         }
         if (notes.All(n => n.Start == n.Was && n.Length == n.WasLength && n.Late == 0 && n.Slurred == n.WasSlurred

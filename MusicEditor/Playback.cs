@@ -144,6 +144,11 @@ public sealed class Playback
     /// <summary>How far into the note after it a slurred note is held, in beats.</summary>
     public const double Slurred = 0.03;
 
+    /// <summary>How far short of the note after it a note is let go that
+    /// Quantize parts from it, in beats: 5 milliseconds at 120 beats a
+    /// minute, which no instrument takes for held into it.</summary>
+    public const double Parted = 0.01;
+
     /// <summary>The MIDI channel a part has in a file, for another
     /// program that plays it by MIDI: its place in the score, stepping
     /// over channel 10, which is drums.</summary>

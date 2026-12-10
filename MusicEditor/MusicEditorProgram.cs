@@ -1573,8 +1573,8 @@ public static class MusicEditorProgram
             var dialog = _app.OpenDialog();
             var what = new ListBox(dialog, "Quantize", new[] { "Position", "Position and length" });
             what.SelectedIndex = Math.Clamp(_settings.QuantizeWhat, 0, 1);
-            var legato = new ListBox(dialog, "Slurs", new[] { "Keep as they are", "Where notes overlap", "Every note" });
-            legato.SelectedIndex = Math.Clamp(_settings.QuantizeSlurs, 0, 2);
+            var legato = new ListBox(dialog, "Slurs", new[] { "Keep as they are", "Where notes overlap", "Every note", "None" });
+            legato.SelectedIndex = Math.Clamp(_settings.QuantizeSlurs, 0, 3);
             var ok = new Button(dialog, "OK");
             var cancel = new Button(dialog, "Cancel");
             ok.Activated += () =>
@@ -2962,7 +2962,7 @@ public sealed class MusicEditorSettings
     /// <summary>What Quantize brings to the grid, 0 where notes start and
     /// 1 that and their lengths; and what it does about notes that run
     /// into the next, 0 keeps the slurs there are, 1 slurs where notes
-    /// overlap, 2 slurs every note: as last chosen.</summary>
+    /// overlap, 2 slurs every note, 3 slurs none: as last chosen.</summary>
     public int QuantizeWhat { get; set; }
     public int QuantizeSlurs { get; set; } = 1;
 

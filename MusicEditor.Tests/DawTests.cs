@@ -771,6 +771,42 @@ public sealed class DawTests : IDisposable
     }
 
     [Fact]
+    public void QuantizeWithNoSlursLetsEachNoteGoJustShortOfTheNext()
+    {
+        _engine.Keyboard = true;
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        ui.Press("f9");
+        ui.Wait(2100);
+        // A C held until just after the E is down, the E let go a hair before
+        // the G, and the G well before the end.
+        _engine.Keys.Add(new KeyEvent(0.02, 60, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(1.08, 60, 0, true));
+        _engine.Keys.Add(new KeyEvent(1.03, 64, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(2.005, 64, 0, true));
+        _engine.Keys.Add(new KeyEvent(2.01, 67, 0.8f, true));
+        _engine.Keys.Add(new KeyEvent(2.5, 67, 0, true));
+        ui.Wait(1900);
+        ui.Press("f9");
+        ui.Expect("Recorded 3 notes");
+        Keys(ui, "ctrl+a", "q", "tab", "end");
+        ui.Expect("None");
+        ui.Press("enter");
+        ui.Wait(10);
+        var played = _engine.NotesOf(strip);
+        Assert.Equal(new[] { 0.0, 1.0, 2.0 }, played.Select(n => n.Start));
+        // Each of the first two ends a hundredth of a beat before the next is struck;
+        // the last, with nothing after it, is as it was played.
+        Assert.Equal(0.99, played[0].Length, 6);
+        Assert.Equal(0.99, played[1].Length, 6);
+        Assert.Equal(0.49, played[2].Length, 6);
+        Keys(ui, "ctrl+home");
+        ui.Expect("C 4 quarter");
+        ui.Press("right");
+        ui.Expect("E 4 quarter");
+    }
+
+    [Fact]
     public void ANoteIsWrittenUpToTheNextWhereItWasPlayedUpToIt()
     {
         // Quarters on a sixteenth grid, each let go a little before the next,
@@ -2319,7 +2355,7 @@ public sealed class DawTests : IDisposable
         ui.Wait(10);
         Assert.Equal(new[] { (0.0, 0.6), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
         // Legato throughout slurs each note into the next: held a little into it, so the two are down at once.
-        Keys(ui, "ctrl+a", "q", "tab", "end", "enter");
+        Keys(ui, "ctrl+a", "q", "tab", "end", "up", "enter");
         ui.Wait(10);
         Assert.Equal(new[] { (0.0, 1.03), (1.0, 1.2) }, _engine.NotesOf(strip).Select(n => (n.Start, Math.Round(n.Length, 6))));
         // As it was played: the C was let go before the E, so it stops short of it again.
@@ -2332,7 +2368,7 @@ public sealed class DawTests : IDisposable
         Assert.Equal(new[] { 0.0, 1.0 }, _engine.NotesOf(strip).Select(n => n.Start));
         Assert.All(_engine.NotesOf(strip), n => Assert.InRange(n.Length, 0.9, 1.0));
         // And legato throughout is still a note held into the next.
-        Keys(ui, "ctrl+a", "q", "tab", "end", "enter");
+        Keys(ui, "ctrl+a", "q", "tab", "end", "up", "enter");
         ui.Wait(10);
         Assert.Equal(1.03, _engine.NotesOf(strip)[0].Length, 6);
         // Both go to the file and come back.
