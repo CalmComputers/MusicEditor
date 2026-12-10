@@ -1707,7 +1707,7 @@ public sealed class DawTests : IDisposable
         ui.Press("tab");
         ui.Expect("Loops when played on its own check box checked");
         ui.Press("enter");
-        ui.Expect("timeline bar 1, empty, 4 beats and 1 bar alt l");
+        ui.Expect("timeline bar 1, empty, 2 bars alt l");
         // Its end says how long it is, whatever is in this track.
         ui.Press("ctrl+end");
         ui.Press("right");

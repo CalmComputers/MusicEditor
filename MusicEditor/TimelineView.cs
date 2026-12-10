@@ -362,8 +362,13 @@ public sealed class TimelineView : Widget, ICommandOwner
                         for (var bar = pos.Bar + 1; bar < Score.Bars.Count && Track.Measures[bar].Count == 0
                              && Score.InstanceAt(Track, bar) is null; bar++)
                             empty++;
-                    parts.Add($"empty, {Words.Beats(gap.End - pos.Offset, time)}"
-                        + (empty == 0 ? "" : empty == 1 ? " and 1 bar" : $" and {empty} bars"));
+                    // A whole empty bar with more after it is counted with them: "empty, 4
+                    // bars", and not "4 beats and 3 bars", which reads as a bar of some
+                    // other length (Rory, 10 December 2026).
+                    var whole = empty > 0 && pos.Offset.IsZero;
+                    parts.Add(whole ? $"empty, {empty + 1} bars"
+                        : $"empty, {Words.Beats(gap.End - pos.Offset, time)}"
+                            + (empty == 0 ? "" : empty == 1 ? " and 1 bar" : $" and {empty} bars"));
                     break;
                 }
             case At.InSection { Instance: var instance }:

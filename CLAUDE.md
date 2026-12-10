@@ -593,7 +593,8 @@ empty bars and rests past the new end go. A section's double barline
 says its length, "double barline, 3 bars and 2 beats", whichever
 track the user is on; and anywhere, empty space that runs to the end
 of its bar says the empty bars after it too, "empty, 2 beats and 3
-bars", since those are passed over. A section that goes round does
+bars", since those are passed over; from the start of a bar it is
+all bars, "empty, 4 bars". A section that goes round does
 not grow by being played into: a key struck just before a barline is
 written on the bar played next (`Recorder.Quantise`), which at a
 section's end is its first bar, and a take begun at its double
