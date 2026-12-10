@@ -167,7 +167,14 @@ public sealed class RecordingEngine : IEngine
 
     public double? ParamValue(int strip, bool effect, uint id) => 0.5;
 
-    public void SetNotes(int strip, IReadOnlyList<EngineNote> notes) => _notes[strip] = notes;
+    /// <summary>Each strip given its notes, in the order they were given.</summary>
+    public List<int> NotesGiven { get; } = new();
+
+    public void SetNotes(int strip, IReadOnlyList<EngineNote> notes)
+    {
+        _notes[strip] = notes;
+        NotesGiven.Add(strip);
+    }
     public void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points) => _tempo = points.Count == 0 ? new() { (0, 120) } : points.ToList();
     public void SetBars(IReadOnlyList<(double Start, double Length)> bars) { }
     public void SetClicks(IReadOnlyList<(double Beat, int Kind)> clicks) => Clicks = clicks.ToList();

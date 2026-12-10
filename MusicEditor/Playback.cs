@@ -463,13 +463,25 @@ public sealed class Playback
     public void Sync(Score score, Func<int, int?> stripOf, int loops = 1)
     {
         _performance = Perform(score, loops);
+        var strips = new HashSet<int>();
         foreach (var part in score.Tracks.Select(t => t.Part).Distinct())
         {
             if (stripOf(part) is not { } strip)
                 continue;
-            _engine.SetNotes(strip, _performance.Notes.Where(n => n.Part == part)
-                .Select(n => new EngineNote(n.Start, n.Length, n.Pitch, n.Velocity)).ToList());
+            strips.Add(strip);
+            var notes = _performance.Notes.Where(n => n.Part == part)
+                .Select(n => new EngineNote(n.Start, n.Length, n.Pitch, n.Velocity)).ToList();
+            // Only a strip whose notes have changed is given them again: given notes while it
+            // plays, the engine lets go every note the strip is sounding, so a change to one
+            // track, or none at all, cut every track's notes off (Rory, 10 December 2026: "when
+            // moving between tracks, when recording or playing, audio goes crackly and odd").
+            if (_sentNotes.TryGetValue(strip, out var sent) && sent.SequenceEqual(notes))
+                continue;
+            _sentNotes[strip] = notes;
+            _engine.SetNotes(strip, notes);
         }
+        foreach (var gone in _sentNotes.Keys.Where(strip => !strips.Contains(strip)).ToList())
+            _sentNotes.Remove(gone);
         // The tempo and the bars only when they have changed: setting them
         // holds the engine's rendering up for a moment, which notes do not.
         var bars = _performance.Bars.Select(b => (b.Start, b.Length)).ToList();
@@ -478,6 +490,9 @@ public sealed class Playback
         if (_sentBars is null || !_sentBars.SequenceEqual(bars))
             _engine.SetBars(_sentBars = bars);
     }
+
+    /// <summary>The notes each strip was last given.</summary>
+    private readonly Dictionary<int, List<EngineNote>> _sentNotes = new();
 
     private double _located = double.NaN;
 

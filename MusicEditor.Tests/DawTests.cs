@@ -1849,6 +1849,34 @@ public sealed class DawTests : IDisposable
         Assert.Equal($"output {track} {bus}", _engine.Asked.Last(asked => asked.StartsWith($"output {track} ")));
     }
 
+    /// <summary>Going to another track gives the engine no notes, only the
+    /// strip to play by hand; and a change to one track gives it that
+    /// track's notes alone. Given notes while it plays, the engine lets
+    /// go everything the strip is sounding (Rory, 10 December 2026).</summary>
+    [Fact]
+    public void AnotherTrackOrAChangeToOneGivesTheEngineNoMoreThanItNeeds()
+    {
+        using var ui = Start();
+        var first = _engine.Strips.Keys.Single();
+        Keys(ui, "c", "d", "ctrl+t", "enter", "e");
+        ui.Wait(10);
+        var second = _engine.Strips.Keys.Max();
+        Assert.Equal(second, _engine.Live);
+        _engine.NotesGiven.Clear();
+        // To the first track and back.
+        Keys(ui, "alt+t", "up");
+        ui.Wait(10);
+        Assert.Equal(first, _engine.Live);
+        ui.Press("down");
+        ui.Wait(10);
+        Assert.Equal(second, _engine.Live);
+        Assert.Empty(_engine.NotesGiven);
+        // A note typed in the second is the second's to hear of.
+        Keys(ui, "alt+l", "f");
+        ui.Wait(10);
+        Assert.Equal(new[] { second }, _engine.NotesGiven);
+    }
+
     /// <summary>Control+I is the same dialog for the track that is
     /// there: its sound is kept unless another is chosen, and given a
     /// transposing appearance its notes are written again and sound as

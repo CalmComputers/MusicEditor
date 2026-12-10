@@ -596,9 +596,12 @@ public static class MusicEditorProgram
                 _mixer.Touch();
                 UpdateTaskName();
             }
-            if (_session.Version + _session.View != _syncedVersion
-                || (_mixer.StripOfPart(_session.Track.Part) ?? -1) != _liveStrip)
+            if (_session.Version + _session.View != _syncedVersion)
                 Sync();
+            // Another track is only another strip to play by hand: nothing of the score has
+            // changed, and the engine is told nothing else.
+            else if ((_mixer.StripOfPart(_session.Track.Part) ?? -1) is var live && live != _liveStrip)
+                _engine.SetLive(_liveStrip = live);
             _playback.Follow(_session.Score, _session.Pos);
             AfterLoads();
             PlaceTrees();

@@ -743,6 +743,13 @@ So Delete Track run from the palette deletes the bus the list is on. The list is
   lists' and the timeline's are, and not a command. Where there is no
   tree, on a bus or before the instrument has connected, it does
   nothing.
+- The engine is told no more than has changed (Rory, 10 December
+  2026): going to another track is only another strip to play by
+  hand (`SetLive`), and `Playback.Sync` gives a strip its notes
+  again only where they are not the ones it was last given. Given
+  notes while it plays, CalmDAW lets go every note the strip is
+  sounding (`set_notes`), so until then a move between tracks, which
+  gave every strip its notes again, cut every sounding note off.
 - A strip's output goes to the master, a bus, or nothing, and to a
   bus by one of its inputs: its own, or a sidechain of its effect
   (`StripSetting.OutputPort`; Rory, 10 December 2026). The Mixer
