@@ -419,8 +419,14 @@ public sealed class AudioView : Widget
             Say(statements.Count == 0 ? "No statements" : direction > 0 ? "Last statement" : "First statement");
             return;
         }
+        var to = direction > 0 ? places.Min() : places.Max();
+        // Back towards where the selection began, the place left is let go, and is what is said.
+        var left = selecting && _anchor is { } began && (cursor - began) * direction < Fraction.Zero
+            && _binding.Audio() is { } audio ? Describe(audio) : null;
         _anchor = selecting ? _anchor ?? cursor : null;
-        GoTo(direction > 0 ? places.Min() : places.Max());
+        GoTo(to);
+        if (left is not null)
+            Say(left.EndsWith(" selected") ? left[..^" selected".Length] + " unselected" : left + " unselected");
     }
 
     private void ToEnd(bool last)

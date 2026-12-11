@@ -1501,10 +1501,10 @@ public sealed class DawTests : IDisposable
         // Selecting one thing sounds it, as landing on it does.
         _engine.TakeNotesOn();
         ui.Press("shift+right");
-        ui.Expect("C 4, E 4, G 4 quarter selected");
-        Assert.Equal(new[] { 60, 64, 67 }, _engine.TakeNotesOn().OrderBy(k => k));
+        ui.Expect("F 4 quarter selected");
+        Assert.Equal(new[] { 65 }, _engine.TakeNotesOn().OrderBy(k => k));
         // A stretch of them is not played through.
-        ui.Press("shift+end");
+        ui.Press("ctrl+a");
         ui.Spoken();
         Assert.Empty(_engine.TakeNotesOn());
         settings.ChordNames = (int)ChordNaming.Jazz;
@@ -2269,6 +2269,11 @@ public sealed class DawTests : IDisposable
         ui.Expect("quarter");
         ui.Press("p");
         ui.Expect("bar 2 beat 2");
+        // Shift with Left takes in the point it lands on, and back again lets it go.
+        ui.Press("shift+left");
+        ui.Expect("bar 1 beat 1, minus 5 dB, slow start selected");
+        ui.Press("shift+right");
+        ui.Expect("bar 1 beat 1, minus 5 dB, slow start unselected");
         ui.Press("ctrl+a");
         ui.Expect("2 points selected");
         ui.Press("ctrl+c");

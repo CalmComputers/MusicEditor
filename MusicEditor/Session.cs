@@ -163,18 +163,24 @@ public sealed class Session
     }
 
     /// <summary>What is selected: every element of the track that starts
-    /// in the selection, in order.</summary>
-    public List<(int Bar, Element Element)> Selected()
+    /// in the selection, in order, the one at each end of it too (Rory,
+    /// 12 December 2026: what the cursor is on is selected, and a move
+    /// with Shift takes in what it lands on).</summary>
+    public List<(int Bar, Element Element)> Selected() =>
+        HasSelection ? Spanning() : new List<(int, Element)>();
+
+    /// <summary>The elements that start from where a selection was
+    /// begun to the cursor, both ends taken in; with none begun, what
+    /// starts at the cursor.</summary>
+    public List<(int Bar, Element Element)> Spanning()
     {
         var found = new List<(int, Element)>();
-        if (!HasSelection)
-            return found;
         var (start, end) = Range;
         var barStart = Fraction.Zero;
-        for (var bar = 0; bar < Score.Bars.Count && barStart < end; bar++)
+        for (var bar = 0; bar < Score.Bars.Count && barStart <= end; bar++)
         {
             foreach (var element in Track.Measures[bar])
-                if (barStart + element.Offset >= start && barStart + element.Offset < end)
+                if (barStart + element.Offset >= start && barStart + element.Offset <= end)
                     found.Add((bar, element));
             barStart += Score.BarLength(bar);
         }

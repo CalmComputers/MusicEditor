@@ -130,6 +130,11 @@ public sealed class AudioTests : IDisposable
         // Selecting reads each place it takes in, with "selected" after it.
         ui.Press("shift+right");
         ui.Expect("bar 2 beat 1, rate 0, linear, resync selected");
+        // Back towards where it began, the place left is let go.
+        ui.Press("shift+left");
+        ui.Expect("bar 2 beat 1, rate 0, linear, resync unselected");
+        ui.Press("shift+right");
+        ui.Expect("bar 2 beat 1, rate 0, linear, resync selected");
         // Enter on statements is on the first one's own box, the list a Shift+Tab back.
         ui.Press("enter");
         ui.Expect("Rate edit selected 0");

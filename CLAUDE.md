@@ -266,7 +266,7 @@ heard in place of the reading.
 - Repeats. Control+R makes the bars the selection touches, or with
   none the bar the cursor is in, a repeat ("Repeat, bars 2 to 4"). It
   is the bars', so every track's, and a selection that ends on a
-  barline does not take in the bar after. Doing it again over a
+  barline does not take in the bar after, unless it took in what starts there. Doing it again over a
   repeat that is there replaces it: that is how its range is changed.
   The signs are read with the bar ("bar 2, repeat start", "bar 4,
   repeat end"). Shift+Q goes to the first bar of the repeat the cursor is
@@ -276,13 +276,22 @@ heard in place of the reading.
   inside it is put back on the copy's first bar, so it sounds as it
   did. A repeat with numbered endings is not expanded yet. Remove
   Repeat (no key) takes the signs off and leaves the music.
-- Shift with a move selects, from where the cursor was to where the
-  move goes: Left and Right, Page Up and Page Down, Home and End (End
-  to the barline), with Control the piece's ends, and Control+A the
-  whole track. Each says what it took in or let go ("D 4 quarter
-  selected", "3 notes unselected"). A selection is a stretch of time
-  in the one track (`Session.Anchor` to the cursor), and holds every
-  element that starts in it; any move without Shift ends it. With a
+- Shift with a move selects (Rory, 12 December 2026): what the
+  cursor is on is selected, unsaid, and the move takes in what it
+  lands on and whatever it passes, which is what is said, "D 4
+  quarter selected", "3 notes selected"; a move back towards where
+  the selection began lets go what it leaves, "D 4 quarter
+  unselected". Left and Right, Page Up and Page Down, Home and End
+  (End to the bar's last place, as End goes), with Control the
+  piece's ends, and Control+A the whole track, which is counted
+  whole. A selection is a stretch of time in the one track
+  (`Session.Anchor` to the cursor), and holds every element that
+  starts in it, at either end too (`Session.Spanning`; until that
+  day the element at its later end was not in it, and Shift+Right
+  read the note it left). Any move without Shift ends it. The
+  audio editor and the automation lanes say theirs the same way:
+  the place or point landed on with "selected" after it, and going
+  back, the one left with "unselected". With a
   selection, the pitch changes act on every note in it, Nudge Later
   and Earlier move it whole, and Delete empties it.
 - Control+C, X, and V copy, cut, and paste the selection, or with

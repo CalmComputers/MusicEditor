@@ -762,40 +762,40 @@ public sealed class TimelineView : Widget, ICommandOwner
             }
         if (input.Is(KeyCombo.WithShift(Key.PageDown)))
         {
-            Extend(MeasureAway(1));
+            Extend(MeasureAway(1), 1);
             return true;
         }
         if (input.Is(KeyCombo.WithShift(Key.PageUp)))
         {
-            Extend(MeasureAway(-1));
+            Extend(MeasureAway(-1), -1);
             return true;
         }
         switch (input.Kind)
         {
             case InputKind.SelectRight:
-                Extend(CursorStop(1));
+                Extend(CursorStop(1), 1);
                 return true;
             case InputKind.SelectLeft:
-                Extend(CursorStop(-1));
+                Extend(CursorStop(-1), -1);
                 return true;
             case InputKind.SelectToLineStart:
-                Extend(new Pos(_session.Pos.Bar, Fraction.Zero));
+                Extend(new Pos(_session.Pos.Bar, Fraction.Zero), -1);
                 return true;
             case InputKind.SelectToLineEnd:
-                Extend(_session.Pos.Bar + 1 >= Score.Bars.Count
-                    ? new Pos(Score.Bars.Count, Fraction.Zero)
-                    : new Pos(_session.Pos.Bar + 1, Fraction.Zero));
+                // To the bar's last place, as End goes, which is taken in.
+                Extend(_session.Pos.Bar >= Score.Bars.Count ? _session.Pos
+                    : new Pos(_session.Pos.Bar, Score.Stops(Track, _session.Pos.Bar)[^1]), 1);
                 return true;
             case InputKind.SelectToDocStart:
-                Extend(new Pos(0, Fraction.Zero));
+                Extend(new Pos(0, Fraction.Zero), -1);
                 return true;
             case InputKind.SelectToDocEnd:
-                Extend(new Pos(Score.Bars.Count, Fraction.Zero));
+                Extend(new Pos(Score.Bars.Count, Fraction.Zero), 1);
                 return true;
             case InputKind.SelectAll:
                 Leave();
                 _session.Pos = new Pos(0, Fraction.Zero);
-                Extend(new Pos(Score.Bars.Count, Fraction.Zero));
+                Extend(new Pos(Score.Bars.Count, Fraction.Zero), 1, all: true);
                 return true;
             case InputKind.Copy:
                 Copy(cut: false);
@@ -1034,8 +1034,11 @@ public sealed class TimelineView : Widget, ICommandOwner
             var (low, high) = _session.Range;
             first = Score.Locate(low).Bar;
             var to = Score.Locate(high);
-            // A selection that ends on a barline does not take in the bar after.
-            last = to.Offset.IsZero && to.Bar > first ? to.Bar - 1 : to.Bar;
+            // A selection that ends on a barline does not take in the bar after,
+            // unless it took in what starts there.
+            var onBarline = to.Offset.IsZero && to.Bar > first
+                && _session.Selected().All(t => t.Bar != to.Bar);
+            last = onBarline ? to.Bar - 1 : to.Bar;
         }
         last = Math.Min(last, bars - 1);
         if (first >= bars)
@@ -1163,15 +1166,18 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     // -- Selecting --
 
-    /// <summary>Shift with a move: the selection grows or shrinks to
-    /// where the move goes, and what it took in or let go is said, as a
-    /// text editor says the character.</summary>
-    private void Extend(Pos? to)
+    /// <summary>Shift with a move (Rory, 12 December 2026): what the
+    /// cursor is on is selected, without its being said, and the move
+    /// takes in what it lands on and whatever is passed on the way,
+    /// which is what is said, "D 4 quarter selected"; a move back
+    /// towards where the selection began lets go what it leaves, "D 4
+    /// quarter unselected". Either way round.</summary>
+    private void Extend(Pos? to, int direction, bool all = false)
     {
         if (to is not { } target)
         {
             _session.Moved();
-            AnnounceBoundary(Boundary.Right);
+            AnnounceBoundary(direction < 0 ? Boundary.Left : Boundary.Right);
             return;
         }
         var from = _session.Pos;
@@ -1181,46 +1187,34 @@ public sealed class TimelineView : Widget, ICommandOwner
             return;
         }
         Settle();
+        var before = _session.Spanning();
         _session.Anchor ??= from;
         var anchor = Score.Absolute(_session.Anchor.Value);
         var a = Score.Absolute(from);
         var b = Score.Absolute(target);
-        var growing = Distance(b, anchor) > Distance(a, anchor);
         _session.Pos = target;
-        // What lies between where the cursor was and where it is now.
-        var (low, high) = a <= b ? (a, b) : (b, a);
-        var crossed = Spanned(low, high);
+        var after = _session.Spanning();
+        var taken = after.Where(t => before.All(o => !ReferenceEquals(o.Element, t.Element))).ToList();
+        var let = before.Where(t => after.All(o => !ReferenceEquals(o.Element, t.Element))).ToList();
+        var growing = taken.Count > 0 || (let.Count == 0 && Distance(b, anchor) > Distance(a, anchor));
+        // Everything, asked for, is counted whole.
+        var changed = all ? after : taken.Count > 0 ? taken : let;
         string what;
-        if (crossed.Count == 1)
-            what = Named(crossed[0].Element, crossed[0].Bar);
-        else if (crossed.Count == 0)
-            what = "empty, " + Words.Beats(high - low, Score.TimeAt(Math.Min(from.Bar, target.Bar)));
+        if (changed.Count == 1)
+            what = Named(changed[0].Element, changed[0].Bar);
+        else if (changed.Count == 0)
+            what = "empty, " + Words.Beats(Distance(a, b), Score.TimeAt(Math.Min(Math.Min(from.Bar, target.Bar), Score.Bars.Count - 1)));
         else
-            what = Count(crossed.Select(c => c.Element));
+            what = Count(changed.Select(c => c.Element));
         Refresh();
         Say($"{what} {(growing ? "selected" : "unselected")}");
         // What is said of is heard, as it is when it is landed on: the one note
         // or chord at a place, and not a stretch of them, each of which is short.
-        if (crossed.Count == 1 && !crossed[0].Element.IsRest && SoundsMoves?.Invoke() == true)
-            Hear(crossed[0].Bar, crossed[0].Element);
+        if (changed.Count == 1 && !changed[0].Element.IsRest && SoundsMoves?.Invoke() == true)
+            Hear(changed[0].Bar, changed[0].Element);
     }
 
     private static Fraction Distance(Fraction a, Fraction b) => a >= b ? a - b : b - a;
-
-    /// <summary>The track's elements that start in a stretch of time.</summary>
-    private List<(int Bar, Element Element)> Spanned(Fraction start, Fraction end)
-    {
-        var found = new List<(int, Element)>();
-        var barStart = Fraction.Zero;
-        for (var bar = 0; bar < Score.Bars.Count && barStart < end; bar++)
-        {
-            foreach (var element in Track.Measures[bar])
-                if (barStart + element.Offset >= start && barStart + element.Offset < end)
-                    found.Add((bar, element));
-            barStart += Score.BarLength(bar);
-        }
-        return found;
-    }
 
     private static string Count(IEnumerable<Element> elements)
     {
@@ -1265,7 +1259,10 @@ public sealed class TimelineView : Widget, ICommandOwner
             taken = _session.Selected();
             var (low, high) = _session.Range;
             start = Score.Locate(low);
+            // As far as the end of what starts at its end, which is taken in.
             span = high - low;
+            if (taken.Count > 0 && taken[^1] is var (lastBar, lastElement))
+                span = Fraction.Max(span, Score.Absolute(new Pos(lastBar, lastElement.Offset)) + lastElement.Duration - low);
         }
         else
         {

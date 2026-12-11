@@ -714,23 +714,36 @@ public sealed class MusicEditorTests
     {
         using var ui = Start();
         Keys(ui, "c", "d", "e", "f", "ctrl+home");
-        ui.Press("shift+right");
-        ui.Expect("C 4 quarter selected");
+        // What the cursor is on is selected, unsaid; a move takes in what it lands on.
         ui.Press("shift+right");
         ui.Expect("D 4 quarter selected");
+        ui.Press("shift+right");
+        ui.Expect("E 4 quarter selected");
         ui.Press("shift+left");
-        ui.Expect("D 4 quarter unselected");
+        ui.Expect("E 4 quarter unselected");
         ui.Press("shift+end");
-        ui.Expect("3 notes selected");
+        ui.Expect("2 notes selected");
         ui.Press("ctrl+a");
         ui.Expect("4 notes selected");
+        // The other way round is the same.
+        Keys(ui, "ctrl+home", "right", "right");
+        ui.Press("shift+left");
+        ui.Expect("D 4 quarter selected");
+        ui.Press("shift+left");
+        ui.Expect("C 4 quarter selected");
+        ui.Press("ctrl+c");
+        ui.Expect("Copied 3 notes");
+        ui.Press("shift+right");
+        ui.Expect("C 4 quarter unselected");
+        ui.Press("ctrl+c");
+        ui.Expect("Copied 2 notes");
     }
 
     [Fact]
     public void CopyCutAndPasteCarryNotesAsTheyAre()
     {
         using var ui = Start();
-        Keys(ui, "c", "d", "e", "f", "ctrl+home", "shift+right", "shift+right");
+        Keys(ui, "c", "d", "e", "f", "ctrl+home", "shift+right");
         ui.Press("ctrl+c");
         ui.Expect("Copied 2 notes");
         Keys(ui, "ctrl+end");
@@ -741,7 +754,7 @@ public sealed class MusicEditorTests
         ui.Press("left");
         ui.Expect("C 4 quarter");
         // Cut leaves empty space where the notes were.
-        Keys(ui, "ctrl+home", "shift+right");
+        Keys(ui, "ctrl+home");
         ui.Press("ctrl+x");
         ui.Expect("Cut 1 note");
         ui.Press("home");

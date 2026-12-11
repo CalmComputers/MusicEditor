@@ -140,7 +140,7 @@ public sealed class EnvelopeView : Widget
         var cursor = Cursor;
         if (points.FirstOrDefault(p => At(p) == cursor) is { } point)
             return $"{where}, {binding.Say(point.Value)}, {Shapes[Math.Clamp(point.Shape, 0, 3)]}"
-                + (Selected(points).Count > 1 && Selected(points).Contains(point) ? ", selected" : "");
+                + (_anchor is not null ? " selected" : "");
         return $"{where}, {binding.Say(ValueAt(points, cursor) ?? 0)}, no point";
     }
 
@@ -255,8 +255,12 @@ public sealed class EnvelopeView : Widget
             Say(points.Count == 0 ? "No points" : direction > 0 ? "Last point" : "First point");
             return;
         }
+        // Back towards where the selection began, the point left is let go, and is what is said.
+        var left = selecting && _anchor is { } began && (cursor - began) * direction < Fraction.Zero ? Describe(binding) : null;
         _anchor = selecting ? _anchor ?? cursor : null;
         GoTo(At(to));
+        if (left is not null)
+            Say(left.EndsWith(" selected") ? left[..^" selected".Length] + " unselected" : left + " unselected");
     }
 
     private void ToEnd(LaneBinding binding, bool last)
