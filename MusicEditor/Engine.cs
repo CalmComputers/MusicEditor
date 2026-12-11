@@ -116,6 +116,23 @@ public interface IEngine : IDisposable
     /// as a sampler's sample is. Null where it cannot be.</summary>
     (float[] Samples, double Rate)? Compile(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements);
 
+    /// <summary>What is heard so many seconds into a sound read through
+    /// statements, for saying it: nothing is made or played. Null where
+    /// there is no engine to ask.</summary>
+    AudioProbe? Probe(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements, double at);
+
+    /// <summary>The whole of a sound read through statements, as the
+    /// stretches of the file it is made of in the order they are heard.</summary>
+    IReadOnlyList<AudioStretch>? Outline(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements);
+
+    /// <summary>Plays frames, left and right in turn, on their own and
+    /// at once, past the mixer: an audio item heard alone. Whatever was
+    /// being heard this way stops first.</summary>
+    void Audition(float[] samples, double rate);
+
+    /// <summary>Stops what <see cref="Audition"/> is playing; whether anything was.</summary>
+    bool StopAudition();
+
     /// <summary>Waits until every sound asked for is on its track.</summary>
     void SettleClips();
 
@@ -176,6 +193,20 @@ public interface IEngine : IDisposable
     IReadOnlyList<KeyEvent> TakeKeys();
 }
 
+/// <summary>What is heard at one time of an audio item (CalmDAW's
+/// <c>Probe</c>): where in the file it is read from, in seconds, no
+/// number for silence; the rate its statements give; how fast and which
+/// way the place in the file is moving, less than nothing backwards; the
+/// gain; which time through a play of how many, 0 of 0 outside one; and
+/// how long the whole lasts as heard.</summary>
+public readonly record struct AudioProbe(double File, double Rate, double Moving, double Gain, int Pass, int Times, double Length);
+
+/// <summary>A stretch of what is heard that is one stretch of the file:
+/// from <c>At</c> until <c>Until</c>, in seconds heard, the file
+/// <c>From</c> to <c>To</c>, which is before it where it is backwards;
+/// no number for silence.</summary>
+public readonly record struct AudioStretch(double At, double Until, double From, double To);
+
 /// <summary>CalmDAW, the native engine, heard through the shell's sound
 /// device: SRUI is handed the engine's own read function, so nothing of
 /// this program runs on the audio thread.</summary>
@@ -224,6 +255,19 @@ public sealed unsafe class CalmDawEngine : IEngine
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct CProbe
+    {
+        public double File, Rate, Moving, Gain, Length;
+        public int Pass, Times;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CStretch
+    {
+        public double At, Until, From, To;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct CKey
     {
         public double Beat;
@@ -263,6 +307,8 @@ public sealed unsafe class CalmDawEngine : IEngine
     [DllImport(Lib)] private static extern int calmdaw_sound_load(IntPtr daw, byte* path, double* seconds);
     [DllImport(Lib)] private static extern int calmdaw_sound_new(IntPtr daw, double rate, int channels, float* samples, nuint frames);
     [DllImport(Lib)] private static extern int calmdaw_sound_compile(IntPtr daw, int sound, CStatement* statements, nuint count, nuint* frames, double* rate);
+    [DllImport(Lib)] private static extern int calmdaw_sound_probe(IntPtr daw, int sound, CStatement* statements, nuint count, double at, CProbe* found);
+    [DllImport(Lib)] private static extern long calmdaw_sound_outline(IntPtr daw, int sound, CStatement* statements, nuint count, CStretch* stretches, nuint room);
     [DllImport(Lib)] private static extern long calmdaw_sound_frames(IntPtr daw, int sound, float* samples, nuint room);
     [DllImport(Lib)] private static extern void calmdaw_sound_free(IntPtr daw, int sound);
     [DllImport(Lib)] private static extern int calmdaw_clip_set(IntPtr daw, int strip, uint clip, int sound, double beat, CStatement* statements, nuint count);
@@ -498,6 +544,94 @@ public sealed unsafe class CalmDawEngine : IEngine
         return (samples, rate);
     }
 
+    private static CStatement[] Raw(IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) =>
+        statements.Select(s => new CStatement { At = s.At, Kind = s.Kind, Value = s.Value, Shape = s.Shape, From = s.From, To = s.To, Flags = s.Flags }).ToArray();
+
+    public AudioProbe? Probe(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements, double at)
+    {
+        var raw = Raw(statements);
+        CProbe found;
+        fixed (CStatement* s = raw)
+            if (calmdaw_sound_probe(_daw, sound, s, (nuint)raw.Length, at, &found) < 0)
+                return null;
+        return new AudioProbe(found.File, found.Rate, found.Moving, found.Gain, found.Pass, found.Times, found.Length);
+    }
+
+    public IReadOnlyList<AudioStretch>? Outline(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements)
+    {
+        var raw = Raw(statements);
+        var found = new CStretch[256];
+        long count;
+        fixed (CStatement* s = raw)
+        fixed (CStretch* to = found)
+            count = calmdaw_sound_outline(_daw, sound, s, (nuint)raw.Length, to, (nuint)found.Length);
+        return count < 0 ? null : found.Take((int)Math.Min(count, found.Length)).Select(f => new AudioStretch(f.At, f.Until, f.From, f.To)).ToList();
+    }
+
+    /// <summary>What is being auditioned, and the file it is played from:
+    /// the device plays a file, so nothing of this program runs on its thread.</summary>
+    private Sound? _audition;
+    private string? _auditionFile;
+
+    public void Audition(float[] samples, double rate)
+    {
+        StopAudition();
+        if (_audio is null || samples.Length < 2)
+            return;
+        var path = Path.Combine(Path.GetTempPath(), $"musiceditor-audition-{Guid.NewGuid():N}.wav");
+        using (var writer = new BinaryWriter(File.Create(path)))
+        {
+            var bytes = samples.Length * sizeof(float);
+            writer.Write("RIFF"u8);
+            writer.Write(36 + bytes);
+            writer.Write("WAVEfmt "u8);
+            writer.Write(16);
+            // 32-bit floats, two channels.
+            writer.Write((short)3);
+            writer.Write((short)2);
+            writer.Write((int)Math.Round(rate));
+            writer.Write((int)Math.Round(rate) * 8);
+            writer.Write((short)8);
+            writer.Write((short)32);
+            writer.Write("data"u8);
+            writer.Write(bytes);
+            writer.Write(MemoryMarshal.AsBytes(samples.AsSpan()));
+        }
+        try
+        {
+            _audition = _audio.CreateSound();
+            _audition.Load(path);
+            _audition.Play();
+            _auditionFile = path;
+        }
+        catch (AudioException)
+        {
+            _audition?.Dispose();
+            _audition = null;
+            File.Delete(path);
+        }
+    }
+
+    public bool StopAudition()
+    {
+        var was = _audition is { IsLoaded: true, IsPlaying: true };
+        _audition?.Dispose();
+        _audition = null;
+        if (_auditionFile is { } file)
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch (IOException)
+            {
+                // Still held by the device: it is in the temporary folder, and goes with it.
+            }
+            _auditionFile = null;
+        }
+        return was;
+    }
+
     public void RemoveClip(int strip, int clip) => calmdaw_clip_remove(_daw, strip, (uint)clip);
 
     public void SettleClips() => calmdaw_clips_settle(_daw);
@@ -598,6 +732,7 @@ public sealed unsafe class CalmDawEngine : IEngine
     /// before the engine it asks is gone.</summary>
     public void Dispose()
     {
+        StopAudition();
         _sound?.Dispose();
         _sound = null;
         if (_daw != IntPtr.Zero)
@@ -647,6 +782,10 @@ public sealed class SilentEngine : IEngine
     public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) { }
     public int? NewSound(float[] samples, int channels, double rate) => null;
     public (float[] Samples, double Rate)? Compile(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) => null;
+    public AudioProbe? Probe(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements, double at) => null;
+    public IReadOnlyList<AudioStretch>? Outline(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) => null;
+    public void Audition(float[] samples, double rate) { }
+    public bool StopAudition() => false;
     public void RemoveClip(int strip, int clip) { }
     public void SettleClips() { }
     public double? ClipSeconds(int strip, int clip) => null;

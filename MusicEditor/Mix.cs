@@ -87,12 +87,16 @@ public sealed class LaneSetting
 /// the next of its kind by its shape. A play plays a stretch from
 /// somewhere else, so many times: what is heard between two places, or
 /// the file as it is there. A reverse lasts until the end that follows
-/// it. A resync puts the sound where it would have been had nothing
-/// been done. CalmDAW's engine\src\audio.rs says exactly what each does.</summary>
+/// it. The file (Rory, 12 December 2026) says where in the file the
+/// sound is read from, to its end or to a place in it, past which is
+/// silence: it is what trims and cuts, and every item has one. A resync
+/// puts the sound where it would have been had nothing been done since
+/// the file was last said. CalmDAW's engine\src\audio.rs says exactly
+/// what each does.</summary>
 public sealed class AudioStatement
 {
-    public const int Volume = 0, Rate = 1, Reverse = 2, Play = 3, End = 4, Resync = 5;
-    public static readonly string[] Kinds = { "Volume", "Rate", "Reverse", "Play", "End", "Resync" };
+    public const int Volume = 0, Rate = 1, Reverse = 2, Play = 3, End = 4, Resync = 5, File = 6;
+    public static readonly string[] Kinds = { "Volume", "Rate", "Reverse", "Play", "End", "Resync", "File" };
 
     public int Kind { get; set; }
 
@@ -109,12 +113,18 @@ public sealed class AudioStatement
     public int Shape { get; set; } = 1;
 
     /// <summary>A play's stretch: where it starts and where it ends,
-    /// in seconds as the statement's own place is.</summary>
+    /// in seconds as the statement's own place is. The file's are
+    /// seconds of the file itself, whatever the tempo.</summary>
     public double From { get; set; }
     public double To { get; set; }
 
-    /// <summary>A play of the file with no end: the sound goes on from there.</summary>
+    /// <summary>The file with no end: it is read to its own.</summary>
     public bool Open { get; set; }
+
+    /// <summary>What was heard does not give way to what this brings
+    /// over CalmDAW's 4 milliseconds: it is cut, there (Rory, 12
+    /// December 2026). A play's, a resync's, the file's.</summary>
+    public bool Sudden { get; set; }
     public bool Backwards { get; set; }
 
     /// <summary>A play of the file as it is, and not as it is heard.</summary>
@@ -129,28 +139,49 @@ public sealed class AudioStatement
     [JsonIgnore]
     public bool Valued => Kind is Volume or Rate or Play;
 
+    /// <summary>Whether it changes what is read, and so can cut.</summary>
+    [JsonIgnore]
+    public bool Joins => Kind is Play or Resync or File;
+
+    /// <summary>The file from its start, to its end, said where the
+    /// audio starts: what every item has until something is done to it.</summary>
+    [JsonIgnore]
+    public bool Whole => Kind == File && Seconds == 0 && From == 0 && Open && !Sudden;
+
+    public static AudioStatement TheFile() => new() { Kind = File, Open = true };
+
+    /// <summary>How the engine is told of a play backwards, of the file
+    /// as it is, and of a cut.</summary>
+    [JsonIgnore]
+    public int Flags => (Backwards ? 1 : 0) | (Original || Open ? 2 : 0) | (Sudden && Joins ? 4 : 0);
+
     public AudioStatement Clone() => (AudioStatement)MemberwiseClone();
 
     /// <summary>Takes what another statement is, and stays where it is.</summary>
     public void Take(AudioStatement other)
     {
         (Kind, Value, Shape, Open, Backwards, Original) = (other.Kind, other.Value, other.Shape, other.Open, other.Backwards, other.Original);
-        (From, To) = (other.From, other.To);
+        (From, To, Sudden) = (other.From, other.To, other.Sudden);
     }
 
     public bool SameAs(AudioStatement other) =>
         Kind == other.Kind && Seconds == other.Seconds && Value == other.Value && Shape == other.Shape
-        && From == other.From && To == other.To && Open == other.Open && Backwards == other.Backwards && Original == other.Original;
+        && From == other.From && To == other.To && Open == other.Open && Backwards == other.Backwards && Original == other.Original
+        && Sudden == other.Sudden;
 
     /// <summary>A rate as it is said and typed: "1", "0.5".</summary>
     public static string RateText(double rate) => rate.ToString("0.###", CultureInfo.InvariantCulture);
 
     /// <summary>The statement in words: "volume minus 6 dB, linear",
     /// "rate 0.5, hold", "play bar 1 beat 1 to bar 1 beat 2, 3 times",
-    /// "resync".</summary>
+    /// "resync", "file from 0.5 s to 3 s"; one that cuts says so after,
+    /// "resync, no crossfade".</summary>
     /// <param name="where">A place, as seconds from the audio's start, in words.</param>
-    public string Said(Func<double, string> where) => Kind switch
+    public string Said(Func<double, string> where) => Words(where) + (Sudden && Joins ? ", no crossfade" : "");
+
+    private string Words(Func<double, string> where) => Kind switch
     {
+        File => $"file from {AudioView.SecondsText(From)}" + (Open ? "" : $" to {AudioView.SecondsText(To)}"),
         Volume => $"volume {Mixer.Db(Value)}, {EnvelopeView.Shapes[Math.Clamp(Shape, 0, 3)]}",
         Rate => $"rate {RateText(Value)}, {EnvelopeView.Shapes[Math.Clamp(Shape, 0, 3)]}",
         Play when Open => $"play the file from {where(From)}",
@@ -321,6 +352,50 @@ public sealed class AudioSetting
 
     [JsonIgnore]
     public Fraction Offset => new(Num, Den);
+
+    /// <summary>Whether nothing is done to the sound: it is its file.</summary>
+    [JsonIgnore]
+    public bool Plain => Statements.All(s => s.Whole);
+
+    /// <summary>Every item says its file somewhere (Rory, 12 December
+    /// 2026): one that does not is given the whole of it, where it
+    /// starts. A play of the file with no end, as the file was first
+    /// said, is the file.</summary>
+    public void Ensure()
+    {
+        foreach (var statement in Statements.Where(s => s.Kind == AudioStatement.Play && s.Open))
+            (statement.Kind, statement.Value) = (AudioStatement.File, 0);
+        if (!Statements.Any(s => s.Kind == AudioStatement.File))
+            Statements.Insert(0, AudioStatement.TheFile());
+    }
+
+    /// <summary>Moves the statements from one of the list on, as far as
+    /// the next that says the file, by so many seconds heard: what
+    /// follows the file being said goes with the sound it was put on
+    /// when that sound is heard earlier or later (Rory, 12 December
+    /// 2026), a trim or a cut being a change to where everything after
+    /// it is. None goes before <paramref name="floor"/>, where the file
+    /// is said: what was on sound now cut away is left there. A play
+    /// of what is heard from there on goes too.</summary>
+    /// <param name="heard">A statement's seconds as seconds heard from
+    /// where the audio starts, and <paramref name="unheard"/> back.</param>
+    /// <param name="was">Where the file was said before, as a statement's seconds.</param>
+    public void Shift(int first, double by, double floor, double was, Func<double, double> heard, Func<double, double> unheard,
+        ICollection<AudioStatement>? leave = null)
+    {
+        if (by == 0)
+            return;
+        double Moved(double seconds) => unheard(Math.Max(heard(floor), heard(seconds) + by));
+        for (var i = Math.Max(first, 0); i < Statements.Count && Statements[i].Kind != AudioStatement.File; i++)
+        {
+            var statement = Statements[i];
+            if (leave?.Contains(statement) == true)
+                continue;
+            if (statement.Kind == AudioStatement.Play && !statement.Original && statement.From >= was)
+                (statement.From, statement.To) = (Moved(statement.From), Moved(statement.To));
+            statement.Seconds = Moved(statement.Seconds);
+        }
+    }
 
     public AudioSetting Clone() => new()
     {
@@ -1014,12 +1089,7 @@ public sealed class Mixer
                 // the tempo, half a beat each from there, by the tempo as it is played.
                 double After(double seconds) => !audio.Synced ? Math.Max(0, seconds)
                     : Math.Max(0, SecondsAt(Math.Max(0, start + seconds * 2)) - SecondsAt(start));
-                var statements = audio.Statements
-                    .Select(s => (At: After(s.Seconds), s.Kind,
-                        Value: s.Kind == AudioStatement.Volume ? Gain(s.Value) : s.Value, s.Shape,
-                        From: After(s.From), To: s.Open ? double.NaN : After(s.To),
-                        Flags: (s.Backwards ? 1 : 0) | (s.Original || s.Open ? 2 : 0)))
-                    .OrderBy(s => s.At).ToList();
+                var statements = Asked(audio, After);
                 wanted.Add((strip, audio.Id));
                 _placed.Add((strip, audio.Id, SecondsAt(start), sound.Seconds));
                 var asked = string.Join('|', statements.Select(s => FormattableString.Invariant($"{s.At:R} {s.Kind} {s.Value:R} {s.Shape} {s.From:R} {s.To:R} {s.Flags}"))
@@ -1035,6 +1105,20 @@ public sealed class Mixer
             _clipsSent.Remove(gone);
         }
     }
+
+    /// <summary>An item's statements as the engine is given them: each
+    /// when it is, in seconds heard from where the audio starts, which
+    /// <paramref name="after"/> makes of a statement's own seconds; a
+    /// volume as a gain; a play's stretch in seconds heard too, and the
+    /// file's in the file's own.</summary>
+    public static List<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> Asked(
+        AudioSetting audio, Func<double, double> after) =>
+        audio.Statements
+            .Select(s => (At: after(s.Seconds), s.Kind,
+                Value: s.Kind == AudioStatement.Volume ? (double)Gain(s.Value) : s.Value, s.Shape,
+                From: s.Kind == AudioStatement.File ? Math.Max(0, s.From) : after(s.From),
+                To: s.Open ? double.NaN : s.Kind == AudioStatement.File ? s.To : after(s.To), s.Flags))
+            .OrderBy(s => s.At).ToList();
 
     /// <summary>The audio the engine was last given: its strip, its
     /// number, the second it starts on and how long its file lasts; and

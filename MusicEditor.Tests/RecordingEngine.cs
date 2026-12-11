@@ -224,8 +224,39 @@ public sealed class RecordingEngine : IEngine
         return Sounds.Count;
     }
 
-    public (float[] Samples, double Rate)? Compile(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) =>
-        (new float[4], 48000);
+    public (float[] Samples, double Rate)? Compile(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements)
+    {
+        _compiledWith = statements.Count;
+        // Eight seconds at a rate a test can count in.
+        return (new float[2 * 8 * 100], 100);
+    }
+
+    /// <summary>A probe is of a sound read straight through, whatever
+    /// its statements: the file is where it is heard, and lasts 8 seconds.</summary>
+    public AudioProbe? Probe(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements, double at) =>
+        new AudioProbe(at < 8 ? at : double.NaN, 1, 1, 1, 0, 0, 8);
+
+    public IReadOnlyList<AudioStretch>? Outline(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) =>
+        new[] { new AudioStretch(0, 8, 0, 8) };
+
+    /// <summary>What was auditioned, each as how many statements it was
+    /// read through; and whether one is being heard.</summary>
+    public List<int> Auditions { get; } = new();
+    public bool Auditioning { get; private set; }
+    private int _compiledWith;
+
+    public void Audition(float[] samples, double rate)
+    {
+        Auditions.Add(_compiledWith);
+        Auditioning = true;
+    }
+
+    public bool StopAudition()
+    {
+        var was = Auditioning;
+        Auditioning = false;
+        return was;
+    }
 
     public void RemoveClip(int strip, int clip) => Clips.Remove((strip, clip));
     public void SettleClips() { }

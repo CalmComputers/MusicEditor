@@ -535,6 +535,15 @@ public static class MusicEditorProgram
                         .Where(s => s.Path is not null && File.Exists(s.Path))
                         .Select(s => new AudioRow(null, part, s.Module, Path.GetFileNameWithoutExtension(s.Name), s.Path)))
                     .ToList();
+                // Another sample opened in a sampler is the one its statements are then of
+                // (Rory, 12 December 2026): the item is the sampler's, whatever it plays.
+                foreach (var (part, audio) in _mixer.Audio().Where(a => a.Audio.Module is not null).ToList())
+                    if (_samplerRows.FirstOrDefault(r => r.Part == part && r.Module == (uint)audio.Module!.Value) is { Path: { } path } row
+                        && !string.Equals(path, audio.File, StringComparison.OrdinalIgnoreCase))
+                    {
+                        (audio.File, audio.Name, audio.Kept) = (path, row.Name, "");
+                        _mixer.Touch();
+                    }
             }
             var rows = AudioRows();
             var names = rows.Select(AudioName).ToList();
@@ -565,6 +574,7 @@ public static class MusicEditorProgram
             {
                 Id = _mixer.NextAudio(), Name = row.Name, File = row.Path, Module = (int)row.Module, Synced = false,
             };
+            audio.Ensure();
             if (_mixer.Seconds(audio) is null)
             {
                 _app.Announce(_mixer.Problems.LastOrDefault() ?? $"Couldn't read {row.Name}");
@@ -602,11 +612,7 @@ public static class MusicEditorProgram
                 // With the tempo, a statement's seconds are where the piece's tempo has them from its start.
                 double After(double seconds) => audio is { Synced: true }
                     ? clock.SecondsAt(clock.Place(true, Fraction.Zero, Math.Max(0, seconds))) : Math.Max(0, seconds);
-                var statements = (audio?.Statements ?? new List<AudioStatement>())
-                    .Select(s => (At: After(s.Seconds), s.Kind, Value: s.Kind == AudioStatement.Volume ? (double)Mixer.Gain(s.Value) : s.Value,
-                        s.Shape, From: After(s.From), To: s.Open ? double.NaN : After(s.To),
-                        Flags: (s.Backwards ? 1 : 0) | (s.Original || s.Open ? 2 : 0)))
-                    .OrderBy(s => s.At).ToList();
+                var statements = audio is null || audio.Plain ? new() : Mixer.Asked(audio, After);
                 var key = FormattableString.Invariant($"{_controller.Connection(tag)}|{file}|")
                     + string.Join('|', statements.Select(s => FormattableString.Invariant($"{s.At:R} {s.Kind} {s.Value:R} {s.Shape} {s.From:R} {s.To:R} {s.Flags}")));
                 var edited = statements.Count > 0;
@@ -665,6 +671,7 @@ public static class MusicEditorProgram
                     Id = _mixer.NextAudio(), Name = Path.GetFileNameWithoutExtension(picked), File = picked,
                     Bar = pos.Bar, Num = pos.Offset.Num, Den = pos.Offset.Den, Section = scope,
                 };
+                audio.Ensure();
                 if (_mixer.Seconds(audio) is not { } seconds)
                 {
                     _app.Announce(_mixer.Problems.LastOrDefault() ?? $"Couldn't read {Path.GetFileName(picked)}");
@@ -727,11 +734,20 @@ public static class MusicEditorProgram
                 Audio = () => AudioOf(id)?.Audio,
                 Place = seconds => AudioPlace(id, seconds),
                 Seconds = at => AudioSeconds(id, at),
+                Heard = seconds => AudioHeard(id, seconds),
+                Unheard = heard => AudioOf(id)?.Audio is { } now
+                    ? new AudioClock(_session.Score).Seconds(now.Synced, AudioStart(now), new AudioClock(_session.Score).Place(false, AudioStart(now), heard)) : heard,
+                InTimeline = audio.Module is null,
                 Turn = () => TurnAudioTime(id),
                 Remember = what => _session.Remember(what, aside: true),
                 Changed = AudioChanged,
-                AskNew = AskStatements,
-                AskChange = (statement, take) => AskStatement(statement, () => take(statement), null, last: true),
+                Ask = AskStatements,
+                Probe = heard => AudioOf(id)?.Audio is { } now && _mixer.SoundOf(now.File) is { } sound
+                    ? _engine.Probe(sound, Mixer.Asked(now, seconds => Math.Max(0, AudioHeard(id, seconds))), heard) : null,
+                Outline = () => AudioOf(id)?.Audio is { } now && _mixer.SoundOf(now.File) is { } sound
+                    ? _engine.Outline(sound, Mixer.Asked(now, seconds => Math.Max(0, AudioHeard(id, seconds)))) : null,
+                Audition = (from, raw) => AuditionAudio(id, from, raw),
+                StopAudition = _engine.StopAudition,
             });
             // A sample's file is its sampler's to name; what is kept as a file is a track's audio.
             if (audio.Module is null)
@@ -742,6 +758,7 @@ public static class MusicEditorProgram
             dialog.Dismissed += () =>
             {
                 _audioView = null;
+                _engine.StopAudition();
                 dialog.Close();
             };
             _audioView = view;
@@ -762,6 +779,42 @@ public static class MusicEditorProgram
         private double AudioSeconds(int id, Fraction at) => AudioOf(id)?.Audio is { } audio
             ? new AudioClock(_session.Score).Seconds(audio.Synced, AudioStart(audio), at) : 0;
 
+        /// <summary>A statement's seconds as seconds heard from where its
+        /// audio starts: themselves, but where they follow the tempo.</summary>
+        private double AudioHeard(int id, double seconds)
+        {
+            if (AudioOf(id)?.Audio is not { } audio)
+                return seconds;
+            var (clock, start) = (new AudioClock(_session.Score), AudioStart(audio));
+            return clock.Seconds(false, start, clock.Place(audio.Synced, start, seconds));
+        }
+
+        /// <summary>Plays an audio item alone, past the mixer, from so many
+        /// seconds heard into it (Rory, 12 December 2026): as its
+        /// statements make it, or with <paramref name="raw"/> its file as
+        /// it is, from where in it is being read there.</summary>
+        private void AuditionAudio(int id, double from, bool raw)
+        {
+            if (AudioOf(id)?.Audio is not { } audio || _mixer.SoundOf(audio.File) is not { } sound)
+                return;
+            var statements = Mixer.Asked(audio, seconds => Math.Max(0, AudioHeard(id, seconds)));
+            if (raw)
+            {
+                if (_engine.Probe(sound, statements, from) is { } probe && double.IsFinite(probe.File))
+                    from = probe.File;
+                statements = new();
+            }
+            if (_engine.Compile(sound, statements) is not var (samples, rate))
+                return;
+            var skip = 2 * (long)Math.Round(from * rate);
+            if (skip >= samples.Length)
+            {
+                _app.Announce("Nothing to play from here");
+                return;
+            }
+            _engine.Audition(skip <= 0 ? samples : samples[(int)skip..], rate);
+        }
+
         /// <summary>T in the audio editor: the item's statements follow
         /// the tempo, or stay so many seconds in (Rory, 11 December
         /// 2026). Each stays where it is now heard; what changes is where
@@ -776,7 +829,12 @@ public static class MusicEditorProgram
             var (clock, start) = (new AudioClock(_session.Score), AudioStart(audio));
             double Turned(double seconds) => clock.Seconds(!audio.Synced, start, clock.Place(audio.Synced, start, seconds));
             foreach (var statement in audio.Statements)
-                (statement.Seconds, statement.From, statement.To) = (Turned(statement.Seconds), Turned(statement.From), Turned(statement.To));
+            {
+                // The file's stretch is of the file, in its own seconds, whatever the tempo.
+                if (statement.Kind != AudioStatement.File)
+                    (statement.From, statement.To) = (Turned(statement.From), Turned(statement.To));
+                statement.Seconds = Turned(statement.Seconds);
+            }
             audio.Synced = !audio.Synced;
             AudioChanged();
             _app.Announce(audio.Synced ? "Bars: statements follow the tempo" : "Seconds: statements stay where they are whatever the tempo");
@@ -823,169 +881,236 @@ public static class MusicEditorProgram
             return new Pos(bar, (beats - Fraction.One) * _session.Score.TimeAt(Math.Min(bar, _session.Score.Bars.Count - 1)).Beat);
         }
 
-        /// <summary>Which statements to put in where the cursor is: a
-        /// list of the kinds, each checked with Space, and Shift with Up
-        /// and Down to move one earlier or later, since those chosen are
-        /// done in the list's order (Rory, 11 December 2026: a reverse
-        /// and a play at one place mean two things, by which is first).
-        /// With none checked it is the one the list is on. Each that has
-        /// anything to ask is then asked in its turn.</summary>
-        private void AskStatements(Func<List<AudioStatement>, string?> take)
+        private static double? ParseSeconds(string text) =>
+            double.TryParse(text.Trim().TrimEnd('s', ' '), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? seconds : null;
+
+        private static string SecondsTyped(double seconds) =>
+            Math.Round(seconds, 3).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>The boxes of one play in the statements dialog.</summary>
+        private sealed record PlayBoxes(EditBox From, EditBox To, EditBox Times, CheckBox Backwards, CheckBox Original, CheckBox Crossfade)
+        {
+            public Widget[] All => new Widget[] { From, To, Times, Backwards, Original, Crossfade };
+        }
+
+        /// <summary>The most plays one place is asked for.</summary>
+        private const int MostPlays = 8;
+
+        /// <summary>What the statements at the cursor's place are to be
+        /// (Rory, 12 December 2026): one dialog, a list of the kinds with
+        /// those that are there checked, and after it the boxes of each
+        /// kind that is checked, a Tab on, there only while it is. Space
+        /// checks a kind and unchecks it, which takes its statement away.
+        /// A play can be several: a slider says how many, and each has
+        /// its boxes. Shift with Up and Down move a kind earlier and
+        /// later, since those at one place are done in the list's order
+        /// (a reverse and a play at one place mean two things, by which
+        /// is first); the order is kept for the next time, those that
+        /// are there coming first as they are. With nothing there and
+        /// none checked, it is the kind the list is on, as it starts.
+        /// Opened on statements, it is on the first one's own box, the
+        /// list a Shift+Tab back.</summary>
+        private void AskStatements(AudioAsk ask)
         {
             var dialog = _app.OpenDialog();
-            var order = _statementOrder;
+            var here = ask.Here;
+            var order = here.Select(s => s.Kind).Distinct().Concat(_statementOrder.Where(k => here.All(s => s.Kind != k))).ToList();
             var list = new ListBox(dialog, "Statements", order.Select(k => AudioStatement.Kinds[k]).ToList(),
                 numbered: true, multiSelect: true, toggleWithSpace: true);
+            for (var i = 0; i < order.Count; i++)
+                if (here.Any(s => s.Kind == order[i]))
+                    list.SetChecked(i, true);
             list.SelectedIndex = 0;
+            bool Checked(int kind) => list.IsChecked(order.IndexOf(kind));
+            AudioStatement? Was(int kind) => here.FirstOrDefault(s => s.Kind == kind);
+
+            // A play starts as the grid unit before the cursor, once: a stutter's first step.
+            var cursor = _session.Score.Absolute(_session.Pos);
+            var before = Fraction.Max(Fraction.Zero, cursor - _timeline.CurrentDuration);
+            var stutter = new AudioStatement
+            {
+                Kind = AudioStatement.Play, Value = 1, From = AudioSeconds(_editing, before), To = AudioSeconds(_editing, cursor),
+            };
+            var boxes = new Dictionary<int, Widget[]>();
+            EditBox? volume = null, rate = null, fileFrom = null, fileTo = null;
+            ListBox? volumeCurve = null, rateCurve = null;
+            CheckBox? resync = null, fileCrossfade = null;
+            Slider? plays = null;
+            var playBoxes = new List<PlayBoxes>();
+            ListBox Curve(string name, int kind)
+            {
+                var curve = new ListBox(dialog, name, EnvelopeView.Shapes);
+                curve.SelectedIndex = Math.Clamp(Was(kind)?.Shape ?? 1, 0, 3);
+                return curve;
+            }
+            // In the list's order, which is the order Tab goes through them.
+            foreach (var kind in order)
+                switch (kind)
+                {
+                    case AudioStatement.Volume:
+                        volume = new EditBox(dialog, "Volume") { Text = Mixer.Db(Was(kind)?.Value ?? 0) };
+                        boxes[kind] = new Widget[] { volume, volumeCurve = Curve("Volume curve to the next", kind) };
+                        break;
+                    case AudioStatement.Rate:
+                        rate = new EditBox(dialog, "Rate") { Text = AudioStatement.RateText(Was(kind)?.Value ?? 1) };
+                        boxes[kind] = new Widget[] { rate, rateCurve = Curve("Rate curve to the next", kind) };
+                        break;
+                    case AudioStatement.Play:
+                        var there = here.Where(s => s.Kind == kind).Take(MostPlays).ToList();
+                        plays = new Slider(dialog, "Plays", Math.Max(1, there.Count), 1, MostPlays, 1, 1);
+                        boxes[kind] = new Widget[] { plays };
+                        for (var i = 0; i < MostPlays; i++)
+                        {
+                            var play = i < there.Count ? there[i] : stutter;
+                            playBoxes.Add(new PlayBoxes(
+                                new EditBox(dialog, i == 0 ? "Play, from" : $"Play {i + 1}, from") { Text = StretchText(play.From) },
+                                new EditBox(dialog, "To") { Text = StretchText(play.To) },
+                                new EditBox(dialog, "Times") { Text = play.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) },
+                                new CheckBox(dialog, "Backwards", play.Backwards),
+                                new CheckBox(dialog, "The file as it is, not as it is heard", play.Original),
+                                new CheckBox(dialog, "Crossfade", !play.Sudden)));
+                        }
+                        break;
+                    case AudioStatement.Resync:
+                        resync = new CheckBox(dialog, "Resync crossfade", Was(kind)?.Sudden != true);
+                        boxes[kind] = new Widget[] { resync };
+                        break;
+                    case AudioStatement.File:
+                        fileFrom = new EditBox(dialog, "File, from second") { Text = SecondsTyped(Was(kind)?.From ?? ask.FileFrom) };
+                        fileTo = new EditBox(dialog, "To second, or empty for its end") { Text = Was(kind) is { Open: false } ends ? SecondsTyped(ends.To) : "" };
+                        fileCrossfade = new CheckBox(dialog, "File crossfade", Was(kind)?.Sudden != true);
+                        boxes[kind] = new Widget[] { fileFrom, fileTo, fileCrossfade };
+                        break;
+                }
+            // Only the boxes of the kinds that are checked are there.
+            void Show()
+            {
+                static void Hide(Widget widget, bool hidden)
+                {
+                    if (widget.Hidden != hidden)
+                        widget.Hidden = hidden;
+                }
+                foreach (var (kind, widgets) in boxes)
+                    foreach (var widget in widgets)
+                        Hide(widget, !Checked(kind));
+                for (var i = 0; i < playBoxes.Count; i++)
+                    foreach (var widget in playBoxes[i].All)
+                        Hide(widget, !Checked(AudioStatement.Play) || i >= (int)plays!.Number);
+            }
+            list.ItemToggled += (_, _) => Show();
+            if (plays is not null)
+                plays.Changed += Show;
+            Show();
             void Move(int by)
             {
                 var (at, to) = (list.SelectedIndex, list.SelectedIndex + by);
                 if (at < 0 || to < 0 || to >= order.Count)
                     return;
-                var were = Enumerable.Range(0, order.Count).Where(list.IsChecked).Select(i => order[i]).ToHashSet();
+                var were = order.Where(Checked).ToHashSet();
                 (order[at], order[to]) = (order[to], order[at]);
+                _statementOrder.Clear();
+                _statementOrder.AddRange(order);
                 list.SetItems(order.Select(k => AudioStatement.Kinds[k]).ToList());
                 for (var i = 0; i < order.Count; i++)
                     if (were.Contains(order[i]))
                         list.SetChecked(i, true);
-                // Which the list reads, with where it now is: "Volume 2 of 6".
+                // Which the list reads, with where it now is: "Volume 2 of 7".
                 list.SelectedIndex = to;
+                Show();
             }
             list.BindKey(KeyCombo.WithShift(Key.Up), KeyPhase.Press, () => Move(-1));
             list.BindKey(KeyCombo.WithShift(Key.Down), KeyPhase.Press, () => Move(1));
             var ok = new Button(dialog, "OK");
             ok.Activated += () =>
             {
-                var chosen = Enumerable.Range(0, order.Count).Where(list.IsChecked).Select(i => order[i]).ToList();
-                if (chosen.Count == 0 && list.SelectedIndex >= 0)
+                var chosen = order.Where(Checked).ToList();
+                if (chosen.Count == 0 && here.Count == 0 && list.SelectedIndex >= 0)
                     chosen.Add(order[list.SelectedIndex]);
-                dialog.Close();
-                // A play starts as the grid unit before the cursor, once: a stutter's first step.
-                var cursor = _session.Score.Absolute(_session.Pos);
-                var before = Fraction.Max(Fraction.Zero, cursor - _timeline.CurrentDuration);
-                var made = chosen.Select(kind => new AudioStatement
+                var made = new List<AudioStatement>();
+                string? wrong = null;
+                AudioStatement? Curved(int kind, EditBox box, ListBox curve, string otherwise)
                 {
-                    Kind = kind, Value = kind == AudioStatement.Volume ? 0 : 1,
-                    From = AudioSeconds(_editing, before), To = AudioSeconds(_editing, cursor),
-                }).ToList();
-                // Each in its turn, and then all of them at once.
-                string? Next(int at)
+                    if (AudioStatement.Parse(kind, box.Text) is { } value)
+                        return new AudioStatement { Kind = kind, Value = value, Shape = Math.Max(0, curve.SelectedIndex) };
+                    wrong ??= otherwise;
+                    return null;
+                }
+                AudioStatement? Played(PlayBoxes play)
                 {
-                    string? problem = null;
-                    if (at >= made.Count)
-                        FromDialog(() => problem = take(made));
+                    if (AudioStatement.Parse(AudioStatement.Play, play.Times.Text) is not { } times)
+                        wrong ??= "Type how many times, from 1";
+                    else if (ParseStretch(play.From.Text) is not { } from || ParseStretch(play.To.Text) is not { } to)
+                        wrong ??= AudioOf(_editing)?.Audio is { Synced: false } ? "Type seconds, like 1.5"
+                            : "Type a bar, or a bar and a beat, like 5 or 5.3";
+                    else if (to <= from)
+                        wrong ??= "The stretch ends before it starts";
                     else
-                        problem = AskStatement(made[at], () => Next(at + 1), made.Count > 1 ? $"{at + 1} of {made.Count}" : null,
-                            last: !made.Skip(at + 1).Any(later => later.Valued));
-                    return problem;
+                        return new AudioStatement
+                        {
+                            Kind = AudioStatement.Play, Value = times, From = from, To = to, Backwards = play.Backwards.Checked,
+                            Original = play.Original.Checked, Sudden = !play.Crossfade.Checked,
+                        };
+                    return null;
                 }
-                Next(0);
-            };
-            var cancel = new Button(dialog, "Cancel");
-            cancel.Activated += dialog.Close;
-            _app.SetPrimary(ok);
-            _app.SetCancel(cancel);
-            list.Focus();
-            dialog.AnnounceOpened();
-        }
-
-        /// <summary>What one statement is to be, written into it: a
-        /// volume's level or a rate's and the curve to the next; a play's
-        /// stretch, how many times, and whether backwards or of the file
-        /// as it is. One with nothing to ask is passed straight on. What
-        /// comes after gives back null, or why the statement cannot be,
-        /// which is said and leaves it being asked.</summary>
-        /// <param name="which">Which of several being asked it is, "2 of 3".</param>
-        /// <param name="last">Nothing is asked after it: what comes after
-        /// is done while it is still open, and a refusal leaves it so.</param>
-        private string? AskStatement(AudioStatement statement, Func<string?> then, string? which, bool last)
-        {
-            if (!statement.Valued)
-                return then();
-            var kind = statement.Kind;
-            var name = AudioStatement.Kinds[kind] + (which is null ? "" : $", {which}");
-            var dialog = _app.OpenDialog();
-            EditBox? from = null, to = null;
-            CheckBox? backwards = null, original = null;
-            ListBox? shape = null;
-            EditBox value;
-            if (kind == AudioStatement.Play)
-            {
-                from = new EditBox(dialog, $"{name}, from") { Text = StretchText(statement.From) };
-                to = new EditBox(dialog, "To") { Text = statement.Open ? "" : StretchText(statement.To) };
-                value = new EditBox(dialog, "Times") { Text = statement.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) };
-                backwards = new CheckBox(dialog, "Backwards", statement.Backwards);
-                original = new CheckBox(dialog, "The file as it is, not as it is heard", statement.Original || statement.Open);
-            }
-            else
-            {
-                value = new EditBox(dialog, name)
+                AudioStatement? Filed()
                 {
-                    Text = kind == AudioStatement.Volume ? Mixer.Db(statement.Value) : AudioStatement.RateText(statement.Value),
-                };
-                shape = new ListBox(dialog, "Curve to the next", EnvelopeView.Shapes);
-                shape.SelectedIndex = Math.Clamp(statement.Shape, 0, 3);
-            }
-            var ok = new Button(dialog, "OK");
-            ok.Activated += () =>
-            {
-                if (AudioStatement.Parse(kind, value.Text) is not { } parsed)
-                {
-                    _app.Announce(kind switch
+                    var open = fileTo!.Text.Trim().Length == 0;
+                    if (ParseSeconds(fileFrom!.Text) is not { } from || from < 0 || (!open && ParseSeconds(fileTo.Text) is null))
+                        wrong ??= "Type seconds of the file, like 1.5";
+                    else if (!open && ParseSeconds(fileTo.Text)!.Value <= from)
+                        wrong ??= "The file ends before it starts";
+                    else
+                        return new AudioStatement
+                        {
+                            Kind = AudioStatement.File, From = from, To = open ? from : ParseSeconds(fileTo.Text)!.Value, Open = open,
+                            Sudden = !fileCrossfade!.Checked,
+                        };
+                    return null;
+                }
+                foreach (var kind in chosen)
+                    switch (kind)
                     {
-                        AudioStatement.Volume => "Type a level in dB, like minus 6, or off",
-                        AudioStatement.Rate => "Type a rate from 0 to 16, like 0.5, or semitones, like minus 12 st",
-                        _ => "Type how many times, from 1",
-                    });
+                        case AudioStatement.Volume:
+                            if (Curved(kind, volume!, volumeCurve!, "Type a level in dB, like minus 6, or off") is { } level)
+                                made.Add(level);
+                            break;
+                        case AudioStatement.Rate:
+                            if (Curved(kind, rate!, rateCurve!, "Type a rate from 0 to 16, like 0.5, or semitones, like minus 12 st") is { } speed)
+                                made.Add(speed);
+                            break;
+                        case AudioStatement.Play:
+                            foreach (var play in playBoxes.Take((int)plays!.Number))
+                                if (Played(play) is { } played)
+                                    made.Add(played);
+                            break;
+                        case AudioStatement.File:
+                            if (Filed() is { } filed)
+                                made.Add(filed);
+                            break;
+                        default:
+                            made.Add(new AudioStatement { Kind = kind, Value = 1, Sudden = kind == AudioStatement.Resync && !resync!.Checked });
+                            break;
+                    }
+                if (wrong is null)
+                    FromDialog(() => wrong = ask.Take(made));
+                if (wrong is not null)
+                {
+                    _app.Announce(wrong);
                     return;
                 }
-                if (kind == AudioStatement.Play)
-                {
-                    var open = to!.Text.Trim().Length == 0;
-                    if (ParseStretch(from!.Text) is not { } start || (!open && ParseStretch(to.Text) is null))
-                    {
-                        _app.Announce(AudioOf(_editing)?.Audio is { Synced: false } ? "Type seconds, like 1.5"
-                            : "Type a bar, or a bar and a beat, like 5 or 5.3");
-                        return;
-                    }
-                    var end = open ? start : ParseStretch(to.Text)!.Value;
-                    if (open && !original!.Checked)
-                    {
-                        _app.Announce("Type where the stretch ends; only the file as it is can be played with no end");
-                        return;
-                    }
-                    if (!open && end <= start)
-                    {
-                        _app.Announce("The stretch ends before it starts");
-                        return;
-                    }
-                    (statement.From, statement.To, statement.Open) = (start, end, open);
-                    (statement.Backwards, statement.Original) = (backwards!.Checked && !open, original!.Checked);
-                }
-                else
-                    statement.Shape = Math.Max(0, shape!.SelectedIndex);
-                statement.Value = parsed;
-                if (last)
-                {
-                    if (then() is { } problem)
-                    {
-                        _app.Announce(problem);
-                        return;
-                    }
-                    dialog.Close();
-                    return;
-                }
-                // Closed first, so that what is asked next is on top of the editor and not of this.
                 dialog.Close();
-                then();
             };
             var cancel = new Button(dialog, "Cancel");
             cancel.Activated += dialog.Close;
             _app.SetPrimary(ok);
             _app.SetCancel(cancel);
-            (from ?? value).Focus();
+            // On statements, the first one's own box; the list is a Shift+Tab back.
+            Widget first = list;
+            if (!ask.ToList && here.Select(s => s.Kind).FirstOrDefault(k => k == AudioStatement.Play || boxes.ContainsKey(k), -1) is >= 0 and var on)
+                first = on == AudioStatement.Play ? playBoxes[0].From : boxes[on][0];
+            first.Focus();
             dialog.AnnounceOpened();
-            return null;
         }
 
         /// <summary>Keeps an audio item as its statements make it: what
@@ -997,7 +1122,7 @@ public static class MusicEditorProgram
         {
             if (AudioOf(id) is not var (part, audio) || _mixer.StripOfPart(part) is not { } strip)
                 return;
-            if (audio.Statements.Count == 0)
+            if (audio.Plain)
             {
                 _app.Announce("No statements to keep");
                 return;
@@ -1021,6 +1146,7 @@ public static class MusicEditorProgram
                 return;
             (now.File, now.Name) = (target, Path.GetFileNameWithoutExtension(target));
             now.Statements.Clear();
+            now.Ensure();
             AudioChanged();
             _audioView?.Refresh();
             _app.Announce($"Kept as {Path.GetFileName(target)}");

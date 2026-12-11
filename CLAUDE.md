@@ -1159,17 +1159,37 @@ plays; the file is not touched.
   where it was. A reverse inside a reverse is forwards again.
 - End ends the reverse last begun and not ended; with none, it stops
   a play. A reverse with no end lasts to the end of the sound.
+- File (Rory, 12 December 2026) says where in the file the sound is
+  read from: from a second of it, to its end or to another second,
+  past which is silence. It is what trims and cuts, and every item
+  has one, put where the audio starts as "file from 0 s"
+  (`AudioSetting.Ensure`); deleted, the last of them is that again.
+  The file from half a second, said half a second in, is the sound
+  with its start gone and the rest where it was, nothing being read
+  before the file is first said; said again further on it is a cut.
+  Its seconds are the file's own, whatever the tempo. What follows a
+  file statement, as far as the next, goes with the sound it was put
+  on (`AudioSetting.Shift`): when the statement is moved, when its
+  From is changed, and when one is put in or taken away, a statement
+  after it is moved so that it is still on what it was on, and one on
+  sound now cut away is left where the file is said. That is worked
+  out as though nothing but the file statements changed where the
+  sound is.
 - Resync puts the sound where it would have been had nothing been
-  done, stops a play, and the rate is 1 from it. The rate before it
+  done since the file was last said, stops a play, and the rate is 1
+  from it. The rate before it
   does not make its way there: it stays what it was until the resync
   (until Rory found it, a rate of 0 before a later resync climbed
   back up to it). Rory's tape stop: rate 1 on the last beat of a bar,
   rate 0, or 0.5 for a gentler one, at the next bar, and a resync
   there or later.
-- Statements at one place are done in the order they are in, and each
-  is read with which it is, "resync, 2 of 2".
+- Statements at one place are done in the order they are in, and are
+  read in it.
 - Where what is read changes, by any of these, what was heard gives
-  way to what is over 4 milliseconds, so nothing clicks.
+  way to what is over 4 milliseconds, so nothing clicks. A play, a
+  resync and the file each have a Crossfade box, checked to begin
+  with (`AudioStatement.Sudden`): unchecked, the statement cuts,
+  there, and is read "resync, no crossfade".
 
 The Audio list is a Tab on from the sections list, there once the
 project has audio, and reached by Alt+A, its own shortcut: every
@@ -1182,30 +1202,60 @@ item's statements (`AudioView`, role "audio", named for the item) and
 one button, and Escape closes it. The cursor is the timeline's, and
 goes to where the audio starts, on its track and in its timeline.
 
-- Left and Right go from statement to statement; Up and Down move the
-  cursor a grid unit, with or without a statement there. Home and End
-  are the first and last.
-- Enter where there is no statement asks which to put in: a list of
-  the kinds, numbered, each checked with Space, and with none checked
-  the one it is on. Shift with Up and Down move a kind earlier and
-  later in it, read with where it now is, "Volume 2 of 6", since
-  those checked go in in the list's order; the order is kept for the
-  next time. Each that has anything to ask is then asked in its turn,
-  "Rate, 1 of 2", and all go in as one step of undo. Shift with Enter
-  does the same where there are statements already, after them.
-- Enter on a statement changes it: a volume's level or a rate's with
-  the curve to the next; a play's stretch, typed as places are in
-  Jump, "1.1" to "1 1.25", how many times, backwards, and "The file
-  as it is, not as it is heard", with which To may be left empty. A
-  new play starts as the grid unit before the cursor, once.
-- Control and Shift with Up and Down move a statement earlier and
-  later among those at its place, saying which it now is.
-- Control with Up and Down nudge a value (a dB, 0.05 of a rate, one
-  time of a play), Shift with them turn a curve's shape, P and Shift+P move a
-  statement by the grid.
-- Shift with Left and Right selects, Control+A all; Delete, Control+C,
-  X and V. The clipboard is every audio item's.
-- The digits set the grid and Backspace asks for it; Space plays.
+- A place with statements is one stop (Rory, 12 December 2026),
+  read as all of them in the order they are done, "bar 2 beat 1, rate
+  0, linear, resync". Left and Right go from place to place; Up and
+  Down move the cursor a grid unit, with or without statements there.
+  Home and End are the first and last.
+- Enter asks what the statements at the cursor's place are to be, in
+  one dialog (`AskStatements`, `AudioAsk`): a list of the kinds,
+  numbered, those that are there checked and first, and after it the
+  boxes of each kind that is checked, a Tab on, there only while it
+  is: a volume's level or a rate's with the curve to the next; a
+  play's stretch, typed as places are in Jump, "1.1" to "1 1.25", how
+  many times, backwards, and "The file as it is, not as it is heard";
+  the file's From and To in seconds, To empty for its end. Space
+  checks a kind, and unchecks it, which takes its statement away. A
+  place can have several plays: a slider, Plays, says how many, eight
+  at most, and each has its boxes. A new play starts as the grid unit
+  before the cursor, once; a new file statement as what is being read
+  there. Shift with Up and Down move a kind earlier and later in the
+  list, read with where it now is, since those at one place are done
+  in the list's order; the order is kept for the next time. With
+  nothing there and none checked, OK puts in the kind the list is on,
+  as it starts. Opened on statements, the dialog is on the first
+  one's own box, the list a Shift+Tab back; Shift with Enter opens it
+  on the list. All of it is one step of undo.
+- Control with Up and Down nudge a value: the volumes among those
+  acted on (a dB), with none the rates (0.05), with none the plays'
+  times. Shift with them turn a curve's shape, P and Shift+P move the
+  statements by the grid.
+- Shift with Left and Right selects, Control+A all, each place read
+  with "selected" after it and no comma; Delete, Control+C, X and V.
+  The clipboard is every audio item's.
+- The digits set the grid and Backspace asks for it. An item kept in
+  seconds has a grid of seconds, a tenth to begin with, which Equals
+  and Dash make longer and shorter, from a millisecond to five
+  seconds.
+- I says what is heard at the cursor, since it cannot be seen: "file
+  3.2 s, rate 0.5, backwards, minus 6 dB, play 2 of 3" - where in the
+  file it is read from, by whatever plays and reverses it is come to,
+  and "Silence", or "After the audio, which ends bar 5 beat 1".
+  Shift+I reads the whole of what is heard, as the stretches of the
+  file it is made of in the order they are heard, a stretch heard
+  again straight after itself said once: "bar 1 beat 1, file 0.5 s to
+  2.5 s. bar 2 beat 1, file 2 s to 2.5 s, 3 times. Ends bar 3 beat
+  1". CalmDAW works both out without making the sound (`IEngine.
+  Probe`, `Outline`, its `audio::probe` and `outline`, a thousand
+  times a second).
+- Space plays the piece, or for a sampler's sample, which is in no
+  timeline, the sample alone. Shift+Space plays the audio alone from
+  the cursor, as its statements make it and past the mixer, and
+  Control+Space its file as it is, from where in it is being read at
+  the cursor (`AuditionAudio`, `IEngine.Audition`: the frames are
+  made, written to a temporary file, and played by the shell's sound
+  device). Any of the three stops what is heard that way, and so
+  does closing the editor.
 - "Keep as a new file" writes what the statements make to a file
   beside the one it was read from, "kick edit 1.wav", and the item is
   then that file with no statements: one step of undo, which goes
@@ -1229,8 +1279,11 @@ docs/engine/state.md, section 10): on every change, and again to an
 instance that takes the place of the one it was given to, as when
 the project is opened (`SyncSamples`). The sampler's file is left
 alone, and is still the sample's as the patch has it; a sample whose
-item is deleted, or has no statements left, is given as its file has
-it. It has no "Keep as a new file". This has no test of its own: the
+item is deleted, or has nothing done to it, is given as its file has
+it. Another sample opened in the sampler is the one the item is then
+of, its statements kept (Rory, 12 December 2026): the item is the
+sampler's, whatever it plays, found by the sampler's sample having
+another path than the item's when the samplers are next looked at. It has no "Keep as a new file". This has no test of its own: the
 tests' engine has no CalmSynth.
 
 A project carries its audio: saved as `.mxl`, each sound file is in
@@ -1239,7 +1292,10 @@ however many items are of it, and on a machine that has not the file
 where it was the audio is that one, written to a folder of the
 user's own (`Mixer.CarriedFolder`, by what it holds).
 
-Not yet: a sampler's sample that the patch carries with no file;
+Not yet: going to the next transient, or to where silence ends, the
+cursor being a place heard and those places of the file; places of
+the file with names, for a play to name; a rate worked out from where
+a stretch is to end; a sampler's sample that the patch carries with no file;
 audio in a
 bar that is repeated starting again each time (it starts the first
 time its bar comes up); a section's audio heard where the section is
