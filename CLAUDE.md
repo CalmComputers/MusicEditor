@@ -1199,7 +1199,11 @@ goes to where the audio starts, on its track and in its timeline.
   back to the first file and its statements. The first file is never
   written over.
 
-Not yet: the samples of a track's sampler in the list; audio in a
+Not yet: the samples of a track's sampler in the list, for which
+CalmSynth now takes a sample in place of the one a sampler is
+playing with no note cut (its docs/engine/state.md, section 10), and
+which wants statements at seconds or a grid of the sample's own, and
+the controller to send what they make; audio in a
 bar that is repeated starting again each time (it starts the first
 time its bar comes up); a section's audio heard where the section is
 put (it is heard in the section's own timeline); audio moved when
