@@ -79,6 +79,130 @@ public sealed class LaneSetting
                                                && p.First.Value == p.Second.Value && p.First.Shape == p.Second.Shape);
 }
 
+/// <summary>A statement of a track's audio (Rory, 11 December 2026):
+/// audio is edited by saying what is done to it and where, and never by
+/// changing its samples. A statement is at a place in the timeline, as
+/// a lane's point is, and is heard there. A volume, in dB, and a rate,
+/// 1 being the sound as it is, are points of curves, each getting to
+/// the next of its kind by its shape; a reverse and a repeat, of so
+/// many times, last until the end that follows them; a resync puts the
+/// sound where it would have been had nothing been done. CalmDAW's
+/// engine\src\audio.rs says exactly what each does.</summary>
+public sealed class AudioStatement
+{
+    public const int Volume = 0, Rate = 1, Reverse = 2, Repeat = 3, End = 4, Resync = 5;
+    public static readonly string[] Kinds = { "Volume", "Rate", "Reverse", "Repeat", "End", "Resync" };
+
+    public int Kind { get; set; }
+    public int Bar { get; set; }
+    public long Num { get; set; }
+    public long Den { get; set; } = 1;
+    public double Value { get; set; }
+    public int Shape { get; set; } = 1;
+
+    [JsonIgnore]
+    public Fraction Offset => new(Num, Den);
+
+    /// <summary>Whether it is a point of a curve, and so has a shape.</summary>
+    [JsonIgnore]
+    public bool Curved => Kind is Volume or Rate;
+
+    /// <summary>Whether it has a value: an end, a reverse and a resync have none.</summary>
+    [JsonIgnore]
+    public bool Valued => Kind is Volume or Rate or Repeat;
+
+    public AudioStatement Clone() => new() { Kind = Kind, Bar = Bar, Num = Num, Den = Den, Value = Value, Shape = Shape };
+
+    public bool SameAs(AudioStatement other) =>
+        Kind == other.Kind && Bar == other.Bar && Offset == other.Offset && Value == other.Value && Shape == other.Shape;
+
+    /// <summary>A rate as it is said and typed: "1", "0.5".</summary>
+    public static string RateText(double rate) => rate.ToString("0.###", CultureInfo.InvariantCulture);
+
+    /// <summary>The statement in words: "volume minus 6 dB, linear",
+    /// "rate 0.5, hold", "repeat 4", "resync".</summary>
+    public string Said() => Kind switch
+    {
+        Volume => $"volume {Mixer.Db(Value)}, {EnvelopeView.Shapes[Math.Clamp(Shape, 0, 3)]}",
+        Rate => $"rate {RateText(Value)}, {EnvelopeView.Shapes[Math.Clamp(Shape, 0, 3)]}",
+        Repeat => $"repeat {Value.ToString("0", CultureInfo.InvariantCulture)}",
+        _ => Kinds[Math.Clamp(Kind, 0, Kinds.Length - 1)].ToLowerInvariant(),
+    };
+
+    /// <summary>A value typed for a kind of statement, or null. A volume
+    /// is dB, "minus 6", "-6 dB", "off"; a rate is "0.5", "50%", or a
+    /// pitch in semitones, "-12 st"; a repeat is how many times.</summary>
+    public static double? Parse(int kind, string text)
+    {
+        text = text.Trim().ToLowerInvariant();
+        double? Number(string from)
+        {
+            var end = 0;
+            while (end < from.Length && (char.IsAsciiDigit(from[end]) || from[end] is '-' or '.' or '+'))
+                end++;
+            return double.TryParse(from[..end], NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? number : null;
+        }
+        switch (kind)
+        {
+            case Volume:
+                if (text.StartsWith("off"))
+                    return -90;
+                var db = text.StartsWith("minus") ? -Number(text[5..].Trim()) : text.StartsWith("plus") ? Number(text[4..].Trim()) : Number(text);
+                return db is { } level ? Math.Clamp(level, -90, 24) : null;
+            case Rate:
+                if (text.StartsWith("rate"))
+                    text = text[4..].Trim();
+                if (Number(text) is not { } rate)
+                    return null;
+                if (text.Contains("st") || text.Contains("semi"))
+                    rate = Math.Pow(2, rate / 12);
+                else if (text.Contains('%'))
+                    rate /= 100;
+                return rate is >= 0 and <= 16 ? rate : null;
+            case Repeat:
+                return Number(text) is { } times && times >= 1 && times <= 4096 ? Math.Round(times) : null;
+            default:
+                return 0;
+        }
+    }
+}
+
+/// <summary>Audio on a track: a sound file, where it starts in the
+/// timeline, and its statements. The file is never changed: what is
+/// heard is the file read through the statements, which CalmDAW works
+/// out again whenever they change. It belongs to a part's strip, and so
+/// is heard through the track's effect, fader and sends, beside its
+/// instrument.</summary>
+public sealed class AudioSetting
+{
+    public int Id { get; set; }
+    public string Name { get; set; } = "";
+
+    /// <summary>The sound file, by its whole path.</summary>
+    public string File { get; set; } = "";
+    public int Bar { get; set; }
+    public long Num { get; set; }
+    public long Den { get; set; } = 1;
+
+    /// <summary>The section whose timeline it is in, by its id; 0 is the piece's own.</summary>
+    public int Section { get; set; }
+    public List<AudioStatement> Statements { get; set; } = new();
+
+    [JsonIgnore]
+    public Fraction Offset => new(Num, Den);
+
+    public AudioSetting Clone() => new()
+    {
+        Id = Id, Name = Name, File = File, Bar = Bar, Num = Num, Den = Den, Section = Section,
+        Statements = Statements.Select(s => s.Clone()).ToList(),
+    };
+
+    public bool SameAs(AudioSetting other) =>
+        Id == other.Id && Name == other.Name && File == other.File && Bar == other.Bar && Offset == other.Offset
+        && Section == other.Section && Statements.Count == other.Statements.Count
+        && Statements.Zip(other.Statements).All(s => s.First.SameAs(s.Second));
+}
+
 /// <summary>One strip of the mixer as it is set: a part's, a bus's, or
 /// the master's.</summary>
 public class StripSetting
@@ -118,6 +242,9 @@ public class StripSetting
     public List<SendSetting> Sends { get; set; } = new();
     public List<LaneSetting> Lanes { get; set; } = new();
 
+    /// <summary>The audio on the track, a part's alone.</summary>
+    public List<AudioSetting> Audio { get; set; } = new();
+
     /// <summary>Copies the settings into another strip's. The plugins
     /// are not copied but shared: a <see cref="PluginSetting"/> is one
     /// plugin as it was once put on a strip, and wherever it is kept, as
@@ -129,6 +256,7 @@ public class StripSetting
         (other.Instrument, other.Effect, other.Follows) = (Instrument, Effect, Follows);
         other.Sends = Sends.Select(s => new SendSetting { Bus = s.Bus, Port = s.Port, Db = s.Db }).ToList();
         other.Lanes = Lanes.Select(l => l.Clone()).ToList();
+        other.Audio = Audio.Select(a => a.Clone()).ToList();
     }
 
     public bool SameAs(StripSetting other) =>
@@ -137,7 +265,8 @@ public class StripSetting
         && Follows == other.Follows
         && Sends.Count == other.Sends.Count
         && Sends.All(s => other.Sends.Any(o => o.Bus == s.Bus && o.Port == s.Port && o.Db == s.Db))
-        && Lanes.Count == other.Lanes.Count && Lanes.Zip(other.Lanes).All(l => l.First.SameAs(l.Second));
+        && Lanes.Count == other.Lanes.Count && Lanes.Zip(other.Lanes).All(l => l.First.SameAs(l.Second))
+        && Audio.Count == other.Audio.Count && Audio.Zip(other.Audio).All(a => a.First.SameAs(a.Second));
 }
 
 public sealed class BusSetting : StripSetting
@@ -360,6 +489,7 @@ public sealed class Mixer
         _again.Clear();
         _fresh.Clear();
         _joined.Clear();
+        _clipsSent.Clear();
         _engine.ClearPlugin(0, effect: true);
         Mix = mix;
         Links++;
@@ -376,6 +506,9 @@ public sealed class Mixer
         foreach (var gone in _partStrips.Keys.Where(p => !parts.Contains(p)).ToList())
         {
             Capture(StripRef.Part(gone));
+            // Its sounds go with its strip.
+            foreach (var clip in _clipsSent.Keys.Where(c => c.Strip == _partStrips[gone]).ToList())
+                _clipsSent.Remove(clip);
             _engine.RemoveStrip(_partStrips[gone]);
             _partStrips.Remove(gone);
         }
@@ -644,6 +777,138 @@ public sealed class Mixer
         _lanesSent.Clear();
         _lanesSent.UnionWith(sent);
     }
+
+    // -- Audio on the tracks --
+
+    /// <summary>The sound files read, each by its path: the number the
+    /// engine knows the sound by and how long it lasts, or why it could
+    /// not be read.</summary>
+    private readonly Dictionary<string, ((int Sound, double Seconds)? Read, string? Problem)> _sounds =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What each sound on each strip was last asked for as, so
+    /// that only one that has changed is worked out again.</summary>
+    private readonly Dictionary<(int Strip, int Clip), string> _clipsSent = new();
+
+    private (int Sound, double Seconds)? Sound(string path)
+    {
+        if (!_sounds.TryGetValue(path, out var known))
+        {
+            var read = _engine.LoadSound(path, out var problem);
+            _sounds[path] = known = (read, problem);
+            if (read is null)
+                Trouble($"Couldn't read {Path.GetFileName(path)}: {problem}");
+        }
+        return known.Read;
+    }
+
+    /// <summary>How many seconds an audio file lasts, as it is in its
+    /// file; null where it cannot be read.</summary>
+    public double? Seconds(AudioSetting audio) => Sound(audio.File)?.Seconds;
+
+    /// <summary>How many seconds a track's audio lasts as it is heard,
+    /// its statements taken; null until the engine has worked it out.</summary>
+    public double? Heard(int part, AudioSetting audio) =>
+        StripOfPart(part) is { } strip ? _engine.ClipSeconds(strip, audio.Id) : null;
+
+    /// <summary>Every audio item of the mix with the part it is on, in
+    /// the order of the parts.</summary>
+    public IEnumerable<(int Part, AudioSetting Audio)> Audio() =>
+        Mix.Parts.OrderBy(p => p.Key).SelectMany(p => p.Value.Audio.Select(a => (p.Key, a)));
+
+    /// <summary>A number no audio of the mix has.</summary>
+    public int NextAudio() => Audio().Select(a => a.Audio.Id).DefaultIfEmpty(0).Max() + 1;
+
+    /// <summary>Gives the engine the audio of the timeline being heard:
+    /// each item on its part's strip, starting where the performance
+    /// first has its bar, with its statements as seconds from there by
+    /// the performance's tempo. Audio runs at its own speed whatever the
+    /// tempo, so a statement at a bar is at the second that bar is heard.
+    /// An item whose bar is not played, or whose file cannot be read, is
+    /// not heard and is kept.</summary>
+    /// <param name="host">The timeline being heard, as it is.</param>
+    public void SyncAudio(Performance performance, Score host)
+    {
+        var section = host.Own?.Id ?? 0;
+        var end = host.Absolute(new Pos(host.Bars.Count, Fraction.Zero));
+        // The seconds a beat of the performance is at.
+        double SecondsAt(double beat)
+        {
+            var (seconds, from, bpm) = (0.0, 0.0, 120.0);
+            foreach (var (at, tempo) in performance.Tempo.OrderBy(t => t.Beat))
+            {
+                if (at >= beat)
+                    break;
+                seconds += (Math.Max(at, 0) - from) * 60 / bpm;
+                (from, bpm) = (Math.Max(at, 0), tempo);
+            }
+            return seconds + (beat - from) * 60 / bpm;
+        }
+        // And the beat a second is at: after the last change of tempo, at that tempo.
+        double BeatAt(double seconds)
+        {
+            var (from, bpm) = (0.0, 120.0);
+            foreach (var (at, tempo) in performance.Tempo.OrderBy(t => t.Beat))
+            {
+                if (SecondsAt(Math.Max(at, 0)) >= seconds)
+                    break;
+                (from, bpm) = (Math.Max(at, 0), tempo);
+            }
+            return from + (seconds - SecondsAt(from)) * bpm / 60;
+        }
+        _placed.Clear();
+        _beatAt = BeatAt;
+        var wanted = new HashSet<(int, int)>();
+        foreach (var (part, strip) in _partStrips)
+            foreach (var audio in Setting(StripRef.Part(part)).Audio.Where(a => a.Section == section))
+            {
+                var first = performance.Bars.FindIndex(b => b.Bar == audio.Bar);
+                // Audio put past the last bar, as at the double barline, starts that far after the end.
+                if ((first < 0 && audio.Bar < host.Bars.Count) || Sound(audio.File) is not { } sound)
+                    continue;
+                var start = first >= 0 ? performance.Bars[first].Start + audio.Offset.ToDouble() * 4
+                    : performance.Length + (host.Absolute(new Pos(audio.Bar, audio.Offset)) - end).ToDouble() * 4;
+                // A statement is heard the first time its bar comes up from where the audio starts.
+                double BeatOf(AudioStatement statement)
+                {
+                    var bar = first < 0 ? -1 : performance.Bars.FindIndex(first, b => b.Bar == statement.Bar);
+                    if (bar >= 0)
+                        return performance.Bars[bar].Start + statement.Offset.ToDouble() * 4;
+                    return statement.Bar >= host.Bars.Count
+                        ? performance.Length + (host.Absolute(new Pos(statement.Bar, statement.Offset)) - end).ToDouble() * 4
+                        : start;
+                }
+                var statements = audio.Statements
+                    .Select(s => (At: Math.Max(0, SecondsAt(BeatOf(s)) - SecondsAt(start)), s.Kind,
+                        Value: s.Kind == AudioStatement.Volume ? Gain(s.Value) : s.Value, s.Shape))
+                    .OrderBy(s => s.At).ToList();
+                wanted.Add((strip, audio.Id));
+                _placed.Add((strip, audio.Id, SecondsAt(start), sound.Seconds));
+                var asked = string.Join('|', statements.Select(s => FormattableString.Invariant($"{s.At:R} {s.Kind} {s.Value:R} {s.Shape}"))
+                    .Prepend(FormattableString.Invariant($"{sound.Sound} {start:R}")));
+                if (_clipsSent.TryGetValue((strip, audio.Id), out var sent) && sent == asked)
+                    continue;
+                _clipsSent[(strip, audio.Id)] = asked;
+                _engine.SetClip(strip, audio.Id, sound.Sound, start, statements);
+            }
+        foreach (var gone in _clipsSent.Keys.Where(c => !wanted.Contains(c)).ToList())
+        {
+            _engine.RemoveClip(gone.Strip, gone.Clip);
+            _clipsSent.Remove(gone);
+        }
+    }
+
+    /// <summary>The audio the engine was last given: its strip, its
+    /// number, the second it starts on and how long its file lasts; and
+    /// the beat of the performance a second is at.</summary>
+    private readonly List<(int Strip, int Clip, double Start, double Seconds)> _placed = new();
+    private Func<double, double>? _beatAt;
+
+    /// <summary>The beat the last of the audio ends on, as it is heard,
+    /// its statements taken: playing goes on to there where it is past
+    /// the last bar. Nothing with no audio.</summary>
+    public double AudioEnd() => _beatAt is null || _placed.Count == 0 ? 0
+        : _placed.Max(p => _beatAt(p.Start + (_engine.ClipSeconds(p.Strip, p.Clip) ?? p.Seconds)));
 
     /// <summary>Puts the mix back as it was kept with a step of undo,
     /// the score being that step's already. A plugin that was on a strip
@@ -987,7 +1252,7 @@ public sealed class Mixer
 
     private static bool IsPlain(StripSetting s) =>
         s.Db == 0 && s.Pan == 0 && !s.Mute && !s.Solo && !s.Bypass && s.Instrument is null && s.Effect is null && s.Follows is null && s.Output == -1
-        && s.Sends.Count == 0 && s.Lanes.All(l => l.Points.Count == 0);
+        && s.Sends.Count == 0 && s.Lanes.All(l => l.Points.Count == 0) && s.Audio.Count == 0;
 
     private static bool IsPlain(Mix mix) =>
         mix.Buses.Count == 0 && IsPlain(mix.Master) && mix.Parts.Values.All(IsPlain);

@@ -544,7 +544,7 @@ public sealed class Playback
         if (_performance.BeatOf(from) is not { } beat)
             return false;
         // A note the place is part way through is something to play: it is struck there.
-        if (!recording && !_performance.Notes.Any(n => n.Start + n.Length > beat + 1e-9))
+        if (!recording && !_performance.Notes.Any(n => n.Start + n.Length > beat + 1e-9) && AudioEnd <= beat + 1e-9)
             return false;
         ReleaseAuditions();
         _recording = recording;
@@ -554,6 +554,11 @@ public sealed class Playback
     }
 
     private double _from;
+
+    /// <summary>The beat the last audio on a track ends on, which may be
+    /// past the last bar: there is something to play until then, and
+    /// playing goes on to there. Nothing where there is no audio.</summary>
+    public double AudioEnd { get; set; }
 
     /// <summary>While the piece plays, goes on from another place, at
     /// once (Rory, 11 December 2026): the first time its bar comes up.
@@ -659,7 +664,7 @@ public sealed class Playback
             _auditionOffs.RemoveAt(i);
         }
         // Recording runs on past the end, into bars not yet written.
-        if (Playing && !_recording && _engine.Beat >= _performance.Length)
+        if (Playing && !_recording && _engine.Beat >= Math.Max(_performance.Length, AudioEnd))
             _engine.Stop();
     }
 }

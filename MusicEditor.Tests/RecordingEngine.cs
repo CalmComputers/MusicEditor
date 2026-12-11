@@ -200,6 +200,34 @@ public sealed class RecordingEngine : IEngine
         _notes[strip] = notes;
         NotesGiven.Add(strip);
     }
+    /// <summary>The sounds read, each the file it was read from: one
+    /// lasts as many seconds as its file has bytes. And the sounds on
+    /// the tracks, each as it was last asked for.</summary>
+    public List<string> Sounds { get; } = new();
+    public Dictionary<(int Strip, int Clip), (int Sound, double Beat, List<(double At, int Kind, double Value, int Shape)> Statements)> Clips { get; } = new();
+
+    public (int Sound, double Seconds)? LoadSound(string path, out string? problem)
+    {
+        problem = File.Exists(path) ? null : "the file is not there";
+        if (problem is not null)
+            return null;
+        Sounds.Add(path);
+        return (Sounds.Count, new FileInfo(path).Length);
+    }
+
+    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape)> statements) =>
+        Clips[(strip, clip)] = (sound, beat, statements.ToList());
+
+    public void RemoveClip(int strip, int clip) => Clips.Remove((strip, clip));
+    public void SettleClips() { }
+    public double? ClipSeconds(int strip, int clip) => Clips.ContainsKey((strip, clip)) ? 1 : null;
+
+    public string? WriteClip(int strip, int clip, string path)
+    {
+        File.WriteAllText(path, "written");
+        return null;
+    }
+
     public void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points) => _tempo = points.Count == 0 ? new() { (0, 120) } : points.ToList();
     public void SetBars(IReadOnlyList<(double Start, double Length)> bars) { }
     public void SetClicks(IReadOnlyList<(double Beat, int Kind)> clicks) => Clicks = clicks.ToList();

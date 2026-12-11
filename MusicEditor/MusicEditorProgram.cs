@@ -35,8 +35,10 @@ public static class MusicEditorProgram
     /// returning null or why it could not; MuseScore when null.</param>
     /// <param name="asks">Whether a new project asks what its first
     /// track is; a test that is about something else says no.</param>
+    /// <param name="audio">Says which sound file Insert Audio puts in,
+    /// or null for none; the file dialog when null.</param>
     public static ProgramDefinition Create(Func<SruiApp, IEngine>? engine = null, FileIndexService? index = null,
-        Func<string, string, string, string?>? render = null, bool asks = true) => new()
+        Func<string, string, string, string?>? render = null, bool asks = true, Func<string?>? audio = null) => new()
     {
         Name = ProgramName,
         Tagline = "Write music in notation by ear",
@@ -46,7 +48,7 @@ public static class MusicEditorProgram
             new Capability.OpensFiles(Extension, PlainExtension),
             new Capability.DeclaresSettings(DeclareSettings),
         },
-        Build = context => _ = new Instance(context, engine ?? StartEngine, index, render ?? MuseScore.Render, asks),
+        Build = context => _ = new Instance(context, engine ?? StartEngine, index, render ?? MuseScore.Render, asks, audio),
     };
 
     /// <summary>CalmDAW, or silence with the reason kept to be said.</summary>
@@ -181,6 +183,8 @@ public static class MusicEditorProgram
         private readonly TimelineView _timeline;
         private readonly ListBox _tracks;
         private readonly ListBox _sections;
+        private readonly ListBox _audio;
+        private readonly Func<string?>? _pickAudio;
         private string? _path;
         private long _savedVersion;
         private long _savedMix;
@@ -198,9 +202,10 @@ public static class MusicEditorProgram
         private readonly bool _asks;
 
         public Instance(ProgramContext context, Func<SruiApp, IEngine> engine, FileIndexService? index,
-            Func<string, string, string, string?> render, bool asks = true)
+            Func<string, string, string, string?> render, bool asks = true, Func<string?>? audio = null)
         {
             _asks = asks;
+            _pickAudio = audio;
             _context = context;
             _app = context.App;
             _engine = engine(_app);
@@ -304,6 +309,17 @@ public static class MusicEditorProgram
                 _timeline.Reset();
             };
             _sections.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteSection);
+            // Every audio item of the project, there once there is one:
+            // Enter opens the one it is on in the audio editor.
+            _audio = new ListBox(_app, "Audio", AudioNames()) { Hidden = true };
+            _audio.BindKey(KeyCombo.Plain(Key.Enter), KeyPhase.Press, () =>
+            {
+                // Once the key is done with: the editor it opens takes Enter too.
+                if (_audio.SelectedIndex >= 0 && _audio.SelectedIndex < _audioRows.Count && _audioRows[_audio.SelectedIndex] is var id)
+                    _app.Post(() => OpenAudio(id));
+            });
+            _audio.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteAudio);
+            _audio.AddShortcut(KeyCombo.WithAlt(Key.Char('a')));
             // The three places of the window, by SRUI's shortcuts, which
             // each reads as its widget's own (Rory, 10 December 2026).
             _tracks.AddShortcut(KeyCombo.WithAlt(Key.Char('t')));
@@ -449,6 +465,245 @@ public static class MusicEditorProgram
             }
         }
 
+        // -- Audio --
+
+        /// <summary>The audio items the list's rows are, by their numbers.</summary>
+        private List<int> _audioRows = new();
+        private AudioView? _audioView;
+
+        /// <summary>The first track of a part, which the part is named by.</summary>
+        private string PartName(int part) =>
+            _session.Root.Tracks.FirstOrDefault(t => t.Part == part) is { } track
+                ? track.PartName.Length > 0 ? track.PartName : track.Name : "no track";
+
+        /// <summary>The list's rows: "kick, Drums, bar 3", and for one in
+        /// a section's timeline the section after it.</summary>
+        private List<string> AudioNames() => _mixer.Audio().Select(a =>
+            $"{a.Audio.Name}, {PartName(a.Part)}, bar {a.Audio.Bar + 1}"
+            + (a.Audio.Section != 0 && _session.Root.Find(a.Audio.Section) is { } section ? $", in {section.Name}" : "")).ToList();
+
+        /// <summary>Keeps the audio list that of the mix, and on the item
+        /// it was on, found again by which it is.</summary>
+        private void SyncAudioList()
+        {
+            var names = AudioNames();
+            var rows = _mixer.Audio().Select(a => a.Audio.Id).ToList();
+            if (_audio.Hidden != (names.Count == 0))
+                _audio.Hidden = names.Count == 0;
+            if (names.SequenceEqual(_audio.Items.Select(i => i.Value ?? "")) && rows.SequenceEqual(_audioRows))
+                return;
+            var on = _audio.SelectedIndex >= 0 && _audio.SelectedIndex < _audioRows.Count ? _audioRows[_audio.SelectedIndex] : -1;
+            _audioRows = rows;
+            _audio.SetItems(names);
+            if (names.Count > 0)
+                _audio.SelectedIndex = Math.Max(0, rows.IndexOf(on));
+        }
+
+        private (int Part, AudioSetting Audio)? AudioOf(int id) =>
+            _mixer.Audio().Where(a => a.Audio.Id == id).Select(a => ((int, AudioSetting)?)a).FirstOrDefault();
+
+        /// <summary>The audio changed: the engine works out again what
+        /// has, and the mix is something to save.</summary>
+        private void AudioChanged()
+        {
+            _mixer.SyncAudio(_playback.Performance, _session.Score);
+            _mixer.Touch();
+            SyncAudioList();
+            UpdateTaskName();
+        }
+
+        private static string Seconds(double seconds) => seconds >= 60
+            ? $"{(int)(seconds / 60)} min {Math.Round(seconds % 60)} s"
+            : $"{seconds.ToString(seconds < 10 ? "0.##" : "0.#", System.Globalization.CultureInfo.InvariantCulture)} s";
+
+        /// <summary>Insert Audio: a sound file on the current track, from
+        /// where the cursor is. It is heard with the track's instrument,
+        /// through its effect and fader.</summary>
+        private void InsertAudio()
+        {
+            var (part, pos, scope) = (_session.Track.Part, _session.Pos, _session.Scope ?? 0);
+            void Add(string? picked)
+            {
+                if (picked is null)
+                    return;
+                _settings.LastAudioFolder = Path.GetDirectoryName(picked) ?? "";
+                var audio = new AudioSetting
+                {
+                    Id = _mixer.NextAudio(), Name = Path.GetFileNameWithoutExtension(picked), File = picked,
+                    Bar = pos.Bar, Num = pos.Offset.Num, Den = pos.Offset.Den, Section = scope,
+                };
+                if (_mixer.Seconds(audio) is not { } seconds)
+                {
+                    _app.Announce(_mixer.Problems.LastOrDefault() ?? $"Couldn't read {Path.GetFileName(picked)}");
+                    _mixer.Problems.Clear();
+                    return;
+                }
+                _session.Remember("insert audio", aside: true);
+                _mixer.Setting(StripRef.Part(part)).Audio.Add(audio);
+                AudioChanged();
+                _app.Announce($"{audio.Name}, {Seconds(seconds)}");
+            }
+            if (_pickAudio is not null)
+                Add(_pickAudio());
+            else
+                _dialogs?.PushOpenFile(FileDialogs.StartFolder(_settings.LastAudioFolder, StartFolder()), Add);
+        }
+
+        /// <summary>Delete in the audio list: the item it is on goes,
+        /// with its statements; its file is left alone.</summary>
+        private void DeleteAudio()
+        {
+            if (_audio.SelectedIndex < 0 || _audio.SelectedIndex >= _audioRows.Count
+                || AudioOf(_audioRows[_audio.SelectedIndex]) is not var (part, audio))
+                return;
+            _session.Remember("delete audio", aside: true);
+            _mixer.Setting(StripRef.Part(part)).Audio.RemoveAll(a => a.Id == audio.Id);
+            AudioChanged();
+            _app.Announce($"Deleted {audio.Name}");
+        }
+
+        /// <summary>The audio editor, on one item: its statements as a
+        /// widget, and a button that keeps what they make as a file of its
+        /// own. The cursor goes to where the audio starts, in its own
+        /// timeline and on its own track. Escape closes it.</summary>
+        private void OpenAudio(int id)
+        {
+            if (AudioOf(id) is not var (part, audio))
+                return;
+            if (audio.Section != (_session.Scope ?? 0))
+            {
+                if (audio.Section != 0 && _session.Root.Find(audio.Section) is not null)
+                    _session.EnterSection(audio.Section, from: null);
+                else
+                    _session.EnterPiece();
+                SyncTracks();
+            }
+            if (_session.Track.Part != part && _session.Score.Tracks.FindIndex(t => t.Part == part) is >= 0 and var track)
+            {
+                _session.TrackIndex = track;
+                SyncTracks();
+            }
+            _session.Pos = new Pos(Math.Min(audio.Bar, _session.Score.Bars.Count), audio.Offset);
+            _timeline.CursorMoved();
+            var dialog = _app.OpenDialog();
+            var view = new AudioView(dialog, _session, _timeline, new AudioBinding
+            {
+                Audio = () => AudioOf(id)?.Audio,
+                Remember = what => _session.Remember(what, aside: true),
+                Changed = AudioChanged,
+                Ask = AskStatement,
+            });
+            var keep = new Button(dialog, "Keep as a new file");
+            keep.Activated += () => KeepAudio(id);
+            dialog.Dismissed += () =>
+            {
+                _audioView = null;
+                dialog.Close();
+            };
+            _audioView = view;
+            view.Focus();
+            dialog.AnnounceOpened();
+        }
+
+        /// <summary>What a statement was last made as, to start the next on.</summary>
+        private int _lastStatement;
+
+        /// <summary>What a statement is to be: its kind, then its value
+        /// where it has one, then for a volume or a rate how the curve
+        /// gets from it to the next.</summary>
+        private void AskStatement(AudioStatement? existing, Action<int, double, int> take)
+        {
+            static string Shown(int kind, double value) => kind switch
+            {
+                AudioStatement.Volume => Mixer.Db(value),
+                AudioStatement.Rate => AudioStatement.RateText(value),
+                AudioStatement.Repeat => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture),
+                _ => "",
+            };
+            static double Usual(int kind) => kind switch { AudioStatement.Volume => 0, AudioStatement.Rate => 1, _ => 2 };
+            var dialog = _app.OpenDialog();
+            var kinds = new ListBox(dialog, "Statement", AudioStatement.Kinds);
+            kinds.SelectedIndex = existing?.Kind ?? _lastStatement;
+            var filled = existing is null ? Shown(kinds.SelectedIndex, Usual(kinds.SelectedIndex)) : Shown(existing.Kind, existing.Value);
+            var value = new EditBox(dialog, "Value") { Text = filled };
+            var shape = new ListBox(dialog, "Curve to the next", EnvelopeView.Shapes);
+            shape.SelectedIndex = Math.Clamp(existing?.Shape ?? 1, 0, 3);
+            // Only what the kind has: a reverse has no value, a repeat no curve.
+            void Show()
+            {
+                var kind = Math.Max(0, kinds.SelectedIndex);
+                value.Hidden = kind is not (AudioStatement.Volume or AudioStatement.Rate or AudioStatement.Repeat);
+                shape.Hidden = kind is not (AudioStatement.Volume or AudioStatement.Rate);
+                // What was put in the box for another kind gives way; what was typed stays.
+                if (value.Text == filled)
+                    value.Text = filled = Shown(kind, existing?.Kind == kind ? existing.Value : Usual(kind));
+            }
+            kinds.Changed += Show;
+            Show();
+            var ok = new Button(dialog, "OK");
+            ok.Activated += () =>
+            {
+                var kind = Math.Max(0, kinds.SelectedIndex);
+                if (AudioStatement.Parse(kind, value.Text) is not { } parsed)
+                {
+                    _app.Announce(kind switch
+                    {
+                        AudioStatement.Volume => "Type a level in dB, like minus 6, or off",
+                        AudioStatement.Rate => "Type a rate from 0 to 16, like 0.5, or semitones, like minus 12 st",
+                        _ => "Type how many times, from 1",
+                    });
+                    return;
+                }
+                _lastStatement = kind;
+                dialog.Close();
+                FromDialog(() => take(kind, parsed, Math.Max(0, shape.SelectedIndex)));
+            };
+            var cancel = new Button(dialog, "Cancel");
+            cancel.Activated += dialog.Close;
+            _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
+            kinds.Focus();
+            dialog.AnnounceOpened();
+        }
+
+        /// <summary>Keeps an audio item as its statements make it: what
+        /// is heard is written to a new file beside the one it was read
+        /// from, which is left as it was, and the item is then that file
+        /// with no statements. One step of undo, which goes back to the
+        /// first file and its statements.</summary>
+        private void KeepAudio(int id)
+        {
+            if (AudioOf(id) is not var (part, audio) || _mixer.StripOfPart(part) is not { } strip)
+                return;
+            if (audio.Statements.Count == 0)
+            {
+                _app.Announce("No statements to keep");
+                return;
+            }
+            _mixer.SyncAudio(_playback.Performance, _session.Score);
+            _engine.SettleClips();
+            var folder = Path.GetDirectoryName(audio.File) ?? "";
+            var stem = Path.GetFileNameWithoutExtension(audio.File);
+            var number = 1;
+            string Target() => Path.Combine(folder, $"{stem} edit {number}.wav");
+            while (File.Exists(Target()))
+                number++;
+            var target = Target();
+            if (_engine.WriteClip(strip, id, target) is { } problem)
+            {
+                _app.Announce($"Couldn't write {Path.GetFileName(target)}: {problem}");
+                return;
+            }
+            _session.Remember("keep audio", aside: true);
+            if (AudioOf(id) is not var (_, now))
+                return;
+            (now.File, now.Name) = (target, Path.GetFileNameWithoutExtension(target));
+            now.Statements.Clear();
+            AudioChanged();
+            _audioView?.Refresh();
+            _app.Announce($"Kept as {Path.GetFileName(target)}");
+        }
+
         // -- Automation --
 
         private void LaneChanged()
@@ -587,6 +842,7 @@ public static class MusicEditorProgram
             // A section on its own goes round and round.
             _playback.Sync(heard, _mixer.StripOfPart, Loops);
             _mixer.SyncLanes(_playback.Performance, heard, _session.Score);
+            _mixer.SyncAudio(_playback.Performance, _session.Score);
             var live = _mixer.StripOfPart(_session.Track.Part) ?? -1;
             if (live != _liveStrip)
                 _engine.SetLive(_liveStrip = live);
@@ -632,6 +888,10 @@ public static class MusicEditorProgram
             AfterLoads();
             PlaceTrees();
             _envelope?.Refresh();
+            SyncAudioList();
+            _audioView?.Refresh();
+            // Audio may run on past the last bar, and is played to its end.
+            _playback.AudioEnd = _session.Scope is null ? _mixer.AudioEnd() : 0;
             var wasPlaying = _playback.Playing;
             _playback.Tick();
             HearKeys();
@@ -872,7 +1132,10 @@ public static class MusicEditorProgram
                 _session.Root.Sections.Remove(section);
                 // Its automation goes with it.
                 foreach (var setting in _mixer.Mix.Parts.Values.Concat(_mixer.Mix.Buses).Append(_mixer.Mix.Master))
+                {
                     setting.Lanes.RemoveAll(l => l.Section == section.Id);
+                    setting.Audio.RemoveAll(a => a.Section == section.Id);
+                }
                 _mixer.Touch();
                 _session.Settle();
                 SyncTracks();
@@ -2853,7 +3116,8 @@ public static class MusicEditorProgram
                 return;
             }
             Sync();
-            if (_playback.Performance.Notes.Count == 0)
+            var audioEnd = _mixer.AudioEnd();
+            if (_playback.Performance.Notes.Count == 0 && audioEnd <= 0)
             {
                 _app.Announce("Nothing to export");
                 return;
@@ -2866,7 +3130,9 @@ public static class MusicEditorProgram
                 if (!Path.GetFileName(picked).Contains('.'))
                     picked += ".wav";
                 _playback.Stop();
-                var (engine, target, length) = (_engine, picked, _playback.Performance.Length);
+                // Every sound as its statements make it, before it is rendered.
+                _engine.SettleClips();
+                var (engine, target, length) = (_engine, picked, Math.Max(_playback.Performance.Length, _mixer.AudioEnd()));
                 _bouncingName = Path.GetFileName(picked);
                 _app.Announce($"Exporting {_bouncingName}");
                 // Three seconds past the last bar, for what rings on. The
@@ -2958,6 +3224,9 @@ public static class MusicEditorProgram
                 "Whether the MIDI keyboard plays, or types notes");
             Add("Quick Monitoring", "Play", null, ToggleQuickMonitoring,
                 "Passes over slow effects on the track being played");
+            Add("Insert Audio", "Tracks", KeyCombo.CtrlShift(Key.Char('a')), InsertAudio,
+                "Puts a sound file on this track from where the cursor is; it is edited in the Audio list, by statements",
+                () => _dialogs is not null || _pickAudio is not null);
             Add("Export Audio", "File", KeyCombo.WithAlt(Key.Char('r')), ExportAudio,
                 "The piece as sound, in a WAV file", () => _dialogs is not null);
 
@@ -3041,6 +3310,9 @@ public sealed class MusicEditorSettings
     public bool SkipSilence { get; set; }
     public string MuseScorePath { get; set; } = "";
     public string LastFolder { get; set; } = "";
+
+    /// <summary>The folder a sound file was last put in from.</summary>
+    public string LastAudioFolder { get; set; } = "";
 
     /// <summary>The MIDI input's name; blank is the first there is.</summary>
     public string MidiInput { get; set; } = "";

@@ -48,6 +48,8 @@ program.
   - `EnvelopeView.cs` - an automation lane as a widget (section 8).
   - `Sections.cs` - sections, the places they are put, and how they
     go to a file (section 9).
+  - `AudioView.cs` - the audio editor: one audio item's statements as
+    a widget (section 10).
   - `NoteSlider.cs` - a slider whose value is a note.
   - `MusicEditorProgram.cs` - the entry point, the definition, the
     instance (files, tracks, the event commands, the dialogs), and
@@ -56,7 +58,7 @@ program.
   harness. `ModelTests` hold the score's rules, `MusicXmlTests` the
   files (and print, on a machine with MuseScore 4), `MusicEditorTests`
   what is heard key by key, and `DawTests` the mixer, the keyboard,
-  and the mix in a file. `RecordingEngine` is an `IEngine` that makes
+  and the mix in a file. `AudioTests` hold audio and its statements. `RecordingEngine` is an `IEngine` that makes
   no sound and writes down what it was asked; it plays in the app's
   time, so a test waits and asks what was heard. One test goes the
   whole way through CalmDAW's library to a WAV file, and one, only
@@ -1088,7 +1090,92 @@ track before it, and one whose section grows moves its track's notes
 through a later section in every track; the points of the bars after
 a place are not moved when its section changes length.
 
-# 10. Build, Test, Publish
+# 10. Audio
+
+Audio on a track, and its editor (Rory, 11 December 2026: REAPER's
+way of editing audio "is too finicky if you're blind"). Audio is
+edited by statements, which say what is done to it and where, and
+never by changing its samples; there is no audio clipboard, the
+statements being meant to be rich enough to do without one. First
+made that day, and to be tried and changed.
+
+An `AudioSetting` is a sound file, by its whole path, and where it
+starts in a timeline, with its statements. It is in the mix, on a
+part's strip (`StripSetting.Audio`), so it is a step of undo, is saved
+in `mix.json`, and is heard beside the track's instrument through its
+effect, fader and sends. It runs at its own speed whatever the tempo.
+Insert Audio (Control+Shift+A) puts a WAV file on the current track
+from where the cursor is, saying its name and length. Audio that runs
+past the last bar is played to its end (`Playback.AudioEnd`), and is
+something to play and to export where there are no notes.
+
+An `AudioStatement` is at a place in the timeline, as a lane's point
+is, and is heard there. CalmDAW's `engine\src\audio.rs` says exactly
+what each does, and works the sound out again, on a thread of its
+own, whenever the statements change (`Mixer.SyncAudio`, which gives
+the engine only what has changed), so an edit is heard as the piece
+plays; the file is not touched.
+
+- Volume, in dB, and Rate, 1 being the sound as it is, are points of
+  curves: each lasts until the next of its kind and gets to it by its
+  shape, as a lane's points do. Before the first of a kind the sound
+  is as it is. A rate is varispeed: 2 is twice as fast and an octave
+  up, 0 stands still. It is typed as "0.5", "50%", or "-12 st".
+- Reverse to End: the stretch is heard backwards, and what follows is
+  where it was.
+- Repeat, of so many times, to End: the stretch is filled with its
+  start, that many times over, each a part of the stretch long (four
+  times over a bar is its first beat four times). What follows carries
+  on from where the last time through left off, so from there the
+  sound is later than it was.
+- End ends a reverse or a repeat. One with no end lasts until the
+  next reverse, repeat or resync, or until the sound runs out.
+- Resync puts the sound where it would have been had nothing been
+  done, and the rate is 1 from it. Rory's example: rate 1 on the last
+  beat of a bar, rate 0 at the next bar, and a resync there, is a
+  tape stop over that beat, after which the sound is in time again.
+- Statements at one place are done in the order they are in.
+- Where the sound is put somewhere else, by any of these, what was
+  heard gives way to what is over 4 milliseconds, so nothing clicks.
+
+The Audio list is a Tab on from the sections list, there once the
+project has audio, and reached by Alt+A, its own shortcut: every
+audio item of the project, "kick, Track 1, bar 3", found by typing
+its name as in any list. Delete takes the item off its track and
+leaves its file. Enter opens the audio editor on it: a dialog of the
+item's statements (`AudioView`, role "audio", named for the item) and
+one button, and Escape closes it. The cursor is the timeline's, and
+goes to where the audio starts, on its track and in its timeline.
+
+- Left and Right go from statement to statement; Up and Down move the
+  cursor a grid unit, with or without a statement there. Home and End
+  are the first and last.
+- Enter changes the statement the cursor is on, or with none there
+  puts one in; Shift with Enter puts another in at the same place,
+  after those there. The dialog is the kind, then its value where it
+  has one, then for a volume or a rate the curve to the next; a new
+  statement starts as the kind the last one was.
+- Control with Up and Down nudge a value (a dB, 0.05 of a rate, one
+  time), Shift with them turn a curve's shape, P and Shift+P move a
+  statement by the grid.
+- Shift with Left and Right selects, Control+A all; Delete, Control+C,
+  X and V. The clipboard is every audio item's.
+- The digits set the grid and Backspace asks for it; Space plays.
+- "Keep as a new file" writes what the statements make to a file
+  beside the one it was read from, "kick edit 1.wav", and the item is
+  then that file with no statements: one step of undo, which goes
+  back to the first file and its statements. The first file is never
+  written over.
+
+Not yet: the samples of a track's sampler in the list; audio in a
+bar that is repeated starting again each time (it starts the first
+time its bar comes up); a section's audio heard where the section is
+put (it is heard in the section's own timeline); audio moved when
+bars are put in before it; files other than WAV; the file carried
+inside the `.mxl`, which names it by its path; a filter box on the
+list.
+
+# 11. Build, Test, Publish
 
 - `dotnet build` - builds the program and, because `Lightspeed.Core`
   is a project reference, whatever of Lightspeed it needs. A Debug
@@ -1112,7 +1199,7 @@ a place are not moved when its section changes length.
 Bump `Version` in `Lightspeed.MusicEditor.csproj` for a release; the
 key (`musiceditor`) never changes.
 
-# 11. Conventions
+# 12. Conventions
 
 - What is said follows REAPER where it has a word: a measure is a
   "bar", and a place is "bar 3 beat 2 50%", the percentage being how

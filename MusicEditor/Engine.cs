@@ -89,6 +89,31 @@ public interface IEngine : IDisposable
     double? ParamValue(int strip, bool effect, uint id);
 
     void SetNotes(int strip, IReadOnlyList<EngineNote> notes);
+
+    /// <summary>Reads a sound file, to put on tracks: the number it is
+    /// then known by and how many seconds it lasts, or null, with why.</summary>
+    (int Sound, double Seconds)? LoadSound(string path, out string? problem);
+
+    /// <summary>A sound on a track, starting on a beat and read through
+    /// its statements, in place of the one the track had by the number
+    /// <paramref name="clip"/>. A statement is when it is, in seconds
+    /// from the sound's start as it is heard; what it is, as
+    /// <see cref="AudioStatement"/> numbers them; its value, a volume's
+    /// being a gain; and its shape, as a lane point's. The track has the
+    /// sound it had until the new one is ready.</summary>
+    void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape)> statements);
+    void RemoveClip(int strip, int clip);
+
+    /// <summary>Waits until every sound asked for is on its track.</summary>
+    void SettleClips();
+
+    /// <summary>How many seconds a track's sound lasts as it is heard;
+    /// null where the track has none by that number, or not yet.</summary>
+    double? ClipSeconds(int strip, int clip);
+
+    /// <summary>Writes a track's sound as it is heard to a WAV file.
+    /// Null, or why it could not.</summary>
+    string? WriteClip(int strip, int clip, string path);
     void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points);
     void SetBars(IReadOnlyList<(double Start, double Length)> bars);
     /// <summary>The metronome's clicks, each its beat and its kind: 0 a
@@ -180,6 +205,13 @@ public sealed unsafe class CalmDawEngine : IEngine
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct CStatement
+    {
+        public double At, Value;
+        public int Kind, Shape;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct CKey
     {
         public double Beat;
@@ -216,6 +248,12 @@ public sealed unsafe class CalmDawEngine : IEngine
     [DllImport(Lib)] private static extern int calmdaw_param_parse(IntPtr daw, int strip, int slot, uint id, byte* text, double* value);
     [DllImport(Lib)] private static extern int calmdaw_param_value(IntPtr daw, int strip, int slot, uint id, double* value);
     [DllImport(Lib)] private static extern int calmdaw_set_notes(IntPtr daw, int strip, CNote* notes, nuint count);
+    [DllImport(Lib)] private static extern int calmdaw_sound_load(IntPtr daw, byte* path, double* seconds);
+    [DllImport(Lib)] private static extern int calmdaw_clip_set(IntPtr daw, int strip, uint clip, int sound, double beat, CStatement* statements, nuint count);
+    [DllImport(Lib)] private static extern int calmdaw_clip_remove(IntPtr daw, int strip, uint clip);
+    [DllImport(Lib)] private static extern void calmdaw_clips_settle(IntPtr daw);
+    [DllImport(Lib)] private static extern double calmdaw_clip_seconds(IntPtr daw, int strip, uint clip);
+    [DllImport(Lib)] private static extern int calmdaw_clip_write(IntPtr daw, int strip, uint clip, byte* path);
     [DllImport(Lib)] private static extern void calmdaw_set_tempo(IntPtr daw, CPair* points, nuint count);
     [DllImport(Lib)] private static extern void calmdaw_set_bars(IntPtr daw, CPair* bars, nuint count);
     [DllImport(Lib)] private static extern void calmdaw_set_clicks(IntPtr daw, CClick* clicks, nuint count);
@@ -402,6 +440,36 @@ public sealed unsafe class CalmDawEngine : IEngine
             calmdaw_set_notes(_daw, strip, n, (nuint)raw.Length);
     }
 
+    public (int Sound, double Seconds)? LoadSound(string path, out string? problem)
+    {
+        double seconds;
+        int sound;
+        fixed (byte* p = Utf8(path))
+            sound = calmdaw_sound_load(_daw, p, &seconds);
+        problem = sound < 0 ? Error() : null;
+        return sound < 0 ? null : (sound, seconds);
+    }
+
+    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape)> statements)
+    {
+        var raw = statements.Select(s => new CStatement { At = s.At, Kind = s.Kind, Value = s.Value, Shape = s.Shape }).ToArray();
+        fixed (CStatement* s = raw)
+            calmdaw_clip_set(_daw, strip, (uint)clip, sound, beat, s, (nuint)raw.Length);
+    }
+
+    public void RemoveClip(int strip, int clip) => calmdaw_clip_remove(_daw, strip, (uint)clip);
+
+    public void SettleClips() => calmdaw_clips_settle(_daw);
+
+    public double? ClipSeconds(int strip, int clip) =>
+        calmdaw_clip_seconds(_daw, strip, (uint)clip) is >= 0 and var seconds ? seconds : null;
+
+    public string? WriteClip(int strip, int clip, string path)
+    {
+        fixed (byte* p = Utf8(path))
+            return Done(calmdaw_clip_write(_daw, strip, (uint)clip, p));
+    }
+
     public void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points)
     {
         var raw = points.Select(p => new CPair { First = p.Beat, Second = p.Bpm }).ToArray();
@@ -529,6 +597,17 @@ public sealed class SilentEngine : IEngine
     public double? ParseParam(int strip, bool effect, uint id, string text) => null;
     public double? ParamValue(int strip, bool effect, uint id) => null;
     public void SetNotes(int strip, IReadOnlyList<EngineNote> notes) { }
+    public (int Sound, double Seconds)? LoadSound(string path, out string? problem)
+    {
+        problem = "No sound engine";
+        return null;
+    }
+
+    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape)> statements) { }
+    public void RemoveClip(int strip, int clip) { }
+    public void SettleClips() { }
+    public double? ClipSeconds(int strip, int clip) => null;
+    public string? WriteClip(int strip, int clip, string path) => "No sound engine";
     public void SetTempo(IReadOnlyList<(double Beat, double Bpm)> points) { }
     public void SetBars(IReadOnlyList<(double Start, double Length)> bars) { }
     public void SetClicks(IReadOnlyList<(double Beat, int Kind)> clicks) { }

@@ -1,0 +1,263 @@
+using Lightspeed.MusicEditor;
+using Srui;
+using Xunit;
+
+namespace MusicEditor.Tests;
+
+/// <summary>Audio on a track, and the statements it is edited by: what is
+/// heard of them key by key, what the engine is asked for, and once the
+/// whole way through CalmDAW's library to a file.</summary>
+public sealed class AudioTests : IDisposable
+{
+    private readonly RecordingEngine _engine = new();
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "musiceditor-audio-" + Guid.NewGuid().ToString("N"));
+
+    /// <summary>The file Insert Audio is given, in place of its dialog.</summary>
+    private string? _pick;
+
+    public AudioTests() => Directory.CreateDirectory(_folder);
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private ShellTestUi Start()
+    {
+        var ui = new ShellTestUi(MusicEditorProgram.Create(_engine.For, asks: false, audio: () => _pick));
+        var plugin = Path.Combine(_folder, "CalmSynth.clap");
+        File.WriteAllText(plugin, "");
+        ui.Shell.Settings.Get("musiceditor", MusicEditorJsonContext.Default.MusicEditorSettings).PluginPath = plugin;
+        ui.Spawn(MusicEditorProgram.ProgramName, null);
+        return ui;
+    }
+
+    private static void Keys(ShellTestUi ui, params string[] combos)
+    {
+        foreach (var combo in combos)
+            ui.Press(combo);
+    }
+
+    /// <summary>A sound file for the tests' engine, to which a file lasts
+    /// as many seconds as it has bytes.</summary>
+    private string Sound(string name, int seconds)
+    {
+        var path = Path.Combine(_folder, name);
+        File.WriteAllBytes(path, new byte[seconds]);
+        return path;
+    }
+
+    [Fact]
+    public void AudioGoesOnTheTrackFromWhereTheCursorIsAndIsInTheAudioList()
+    {
+        _pick = Sound("kick.wav", 3);
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "1", "c", "c", "ctrl+home", "pagedown");
+        ui.Spoken();
+        ui.Press("ctrl+shift+a");
+        ui.Expect("kick, 3 s");
+        ui.Wait(10);
+        // The second bar starts four beats in, and nothing is done to the sound.
+        var clip = _engine.Clips.Single();
+        Assert.Equal((strip, 4.0, 0), (clip.Key.Strip, clip.Value.Beat, clip.Value.Statements.Count));
+        // The list is there once there is audio, and Alt+A goes to it.
+        ui.Press("alt+a");
+        ui.Expect("Audio list kick, Track 1, bar 2 alt a");
+        // Undo takes the audio off the track, and the list goes with it.
+        ui.Press("ctrl+z");
+        ui.Wait(10);
+        Assert.Empty(_engine.Clips);
+    }
+
+    [Fact]
+    public void StatementsSayWhatIsDoneToAudioAndWhere()
+    {
+        _pick = Sound("loop.wav", 8);
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "1", "c", "c", "ctrl+home", "ctrl+shift+a", "alt+a");
+        ui.Spoken();
+        // Enter in the list is the audio editor, on where the audio starts.
+        ui.Press("enter");
+        ui.Expect("loop audio bar 1 beat 1, no statements");
+        // Rory's: the sound slows to a stop over the last beat of the bar, and at the
+        // next bar is where it would have been. Up and Down are the grid's.
+        Keys(ui, "4", "down", "down", "down");
+        ui.Expect("bar 1 beat 4, no statements");
+        ui.Press("enter");
+        ui.Expect("Statement list Volume");
+        ui.Press("down");
+        ui.Expect("Rate");
+        ui.Press("enter");
+        ui.Expect("loop audio bar 1 beat 4, rate 1, linear");
+        ui.Press("down");
+        ui.Expect("bar 2 beat 1, no statement");
+        // The next statement starts as the kind the last was, and its value is typed.
+        Keys(ui, "enter", "tab");
+        ui.Expect("Value edit selected 1");
+        ui.Type("0");
+        ui.Press("enter");
+        ui.Expect("loop audio bar 2 beat 1, rate 0, linear");
+        // Shift with Enter puts another statement at the same place, done after the first.
+        Keys(ui, "shift+enter", "end");
+        ui.Expect("Resync");
+        ui.Press("enter");
+        ui.Expect("loop audio bar 2 beat 1, resync");
+        ui.Wait(10);
+        // At 120, a beat is half a second: the last beat of the bar is a second and a half in.
+        Assert.Equal(new[] { (1.5, AudioStatement.Rate, 1.0), (2.0, AudioStatement.Rate, 0.0), (2.0, AudioStatement.Resync, 0.0) },
+            _engine.Clips[(strip, 1)].Statements.Select(s => (s.At, s.Kind, s.Value)));
+        // Left and Right go from statement to statement, those at one place in their order.
+        ui.Press("left");
+        ui.Expect("bar 2 beat 1, rate 0, linear");
+        ui.Press("left");
+        ui.Expect("bar 1 beat 4, rate 1, linear");
+        ui.Press("left");
+        ui.Expect("First statement");
+        // Control with Up and Down nudge a value, Shift with them turn the curve.
+        ui.Press("ctrl+down");
+        ui.Expect("rate 0.95, linear");
+        ui.Press("shift+down");
+        ui.Expect("slow start");
+        // A selection is copied, and pasted where the cursor is.
+        Keys(ui, "ctrl+a");
+        ui.Expect("3 statements selected");
+        ui.Press("ctrl+c");
+        ui.Expect("Copied 3 statements");
+        ui.Press("delete");
+        ui.Expect("3 statements deleted");
+        ui.Wait(10);
+        Assert.Empty(_engine.Clips[(strip, 1)].Statements);
+        Keys(ui, "home", "ctrl+z");
+        ui.Wait(10);
+        Assert.Equal(3, _engine.Clips[(strip, 1)].Statements.Count);
+        // Escape closes the editor, back to the list it was opened from.
+        ui.Spoken();
+        ui.Press("escape");
+        ui.Expect("Audio list loop, Track 1, bar 1 alt a");
+    }
+
+    [Fact]
+    public void AVolumeIsTypedInDecibelsAndARepeatInTimes()
+    {
+        _pick = Sound("pad.wav", 8);
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "1", "c", "ctrl+home", "ctrl+shift+a", "alt+a", "enter", "enter", "tab");
+        ui.Spoken();
+        ui.Type("minus 6");
+        ui.Press("tab");
+        ui.Expect("Curve to the next list linear");
+        Keys(ui, "up", "enter");
+        ui.Expect("pad audio bar 1 beat 1, volume minus 6 dB, hold");
+        // A repeat has a value and no curve; an end has neither.
+        Keys(ui, "shift+enter", "down", "down", "down");
+        ui.Expect("Repeat");
+        ui.Press("tab");
+        ui.Expect("Value edit selected 2");
+        ui.Type("4");
+        ui.Press("tab");
+        ui.Expect("OK button");
+        ui.Press("enter");
+        ui.Expect("pad audio bar 1 beat 1, repeat 4");
+        ui.Wait(10);
+        Assert.Equal(new[] { (0.0, AudioStatement.Volume, 0.501, 0), (0.0, AudioStatement.Repeat, 4.0, 1) },
+            _engine.Clips[(strip, 1)].Statements.Select(s => (s.At, s.Kind, Math.Round(s.Value, 3), s.Shape)));
+        // What the statements make is kept as a file of its own, and the first is left alone.
+        Keys(ui, "tab");
+        ui.Expect("Keep as a new file button");
+        ui.Press("enter");
+        ui.Expect("Kept as pad edit 1.wav");
+        ui.Wait(10);
+        Assert.True(File.Exists(Path.Combine(_folder, "pad edit 1.wav")));
+        Assert.Equal(8, new FileInfo(Path.Combine(_folder, "pad.wav")).Length);
+        Assert.Empty(_engine.Clips[(strip, 1)].Statements);
+        Assert.EndsWith("pad edit 1.wav", _engine.Sounds.Last());
+    }
+
+    [Fact]
+    public void AudioIsKeptWithTheMixInTheFile()
+    {
+        var score = Score.New();
+        var mixer = new Mixer(_engine, () => "");
+        mixer.Reconcile(score);
+        mixer.Setting(StripRef.Part(score.Tracks[0].Part)).Audio.Add(new AudioSetting
+        {
+            Id = 1, Name = "kick", File = Sound("kick.wav", 2), Bar = 0, Num = 1, Den = 4,
+            Statements = { new AudioStatement { Kind = AudioStatement.Rate, Value = 0.5, Bar = 0, Num = 1, Den = 2, Shape = 0 } },
+        });
+        var read = Mixer.Read(mixer.Save(score));
+        var audio = Assert.Single(read.Parts[0].Audio);
+        Assert.Equal(("kick", new Fraction(1, 4), 0.5, 0), (audio.Name, audio.Offset, audio.Statements[0].Value, audio.Statements[0].Shape));
+    }
+
+    /// <summary>A second of sound at a level, one channel of 16 bits.</summary>
+    private string Wav(string name, double level, int rate = 48000)
+    {
+        var path = Path.Combine(_folder, name);
+        using var writer = new BinaryWriter(File.Create(path));
+        writer.Write("RIFF"u8);
+        writer.Write(36 + rate * 2);
+        writer.Write("WAVEfmt "u8);
+        writer.Write(16);
+        writer.Write((short)1);
+        writer.Write((short)1);
+        writer.Write(rate);
+        writer.Write(rate * 2);
+        writer.Write((short)2);
+        writer.Write((short)16);
+        writer.Write("data"u8);
+        writer.Write(rate * 2);
+        for (var i = 0; i < rate; i++)
+            writer.Write((short)(level * 32767));
+        return path;
+    }
+
+    /// <summary>The whole way through CalmDAW itself, with no device: a
+    /// sound file is read, read again through its statements, and heard
+    /// in what is rendered. Passes having done nothing on a machine
+    /// where the library has not been built.</summary>
+    [Fact]
+    public void TheNativeEngineReadsAudioThroughItsStatements()
+    {
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "calmdaw.dll")))
+            return;
+        var score = Score.New();
+        using var engine = new CalmDawEngine(48000.0);
+        var mixer = new Mixer(engine, () => "");
+        mixer.Reconcile(score);
+        var playback = new Playback(engine, () => 0);
+        playback.Sync(score, mixer.StripOfPart);
+        var part = score.Tracks[0].Part;
+        // A second of sound from the second beat, off from the third: half a second of it.
+        var audio = new AudioSetting
+        {
+            Id = 1, Name = "tone", File = Wav("tone.wav", 0.5), Bar = 0, Num = 1, Den = 4,
+            Statements = { new AudioStatement { Kind = AudioStatement.Volume, Value = -90, Bar = 0, Num = 1, Den = 2, Shape = 0 } },
+        };
+        mixer.Setting(StripRef.Part(part)).Audio.Add(audio);
+        mixer.SyncAudio(playback.Performance, score);
+        engine.SettleClips();
+        Assert.Equal(1.0, mixer.Seconds(audio)!.Value, 3);
+        Assert.Equal(1.0, mixer.Heard(part, audio)!.Value, 2);
+        // It ends a second after the second beat, which at 120 is the fourth.
+        Assert.Equal(3.0, mixer.AudioEnd(), 2);
+
+        var path = Path.Combine(_folder, "out.wav");
+        Assert.Null(engine.Bounce(path, 0, playback.Performance.Length, 0));
+        var bytes = File.ReadAllBytes(path);
+        var samples = new float[(bytes.Length - 44) / 4];
+        Buffer.BlockCopy(bytes, 44, samples, 0, samples.Length * 4);
+        float Loudest(int fromFrame, int toFrame) => samples.Skip(fromFrame * 2).Take((toFrame - fromFrame) * 2).Max(Math.Abs);
+        Assert.True(Loudest(0, 23_900) < 1e-4f, "silent before the audio");
+        Assert.InRange(Loudest(24_100, 47_900), 0.49f, 0.51f);
+        Assert.True(Loudest(48_500, 96_000) < 1e-4f, "silent from the volume statement");
+
+        // What the statements make can be written as a file of its own.
+        var kept = Path.Combine(_folder, "kept.wav");
+        Assert.Null(engine.WriteClip(mixer.StripOfPart(part)!.Value, 1, kept));
+        Assert.Equal(44 + 48_000 * 8, new FileInfo(kept).Length);
+        // A file that is no sound says so, once.
+        File.WriteAllText(Path.Combine(_folder, "notes.wav"), "not a sound");
+        Assert.Null(mixer.Seconds(new AudioSetting { File = Path.Combine(_folder, "notes.wav") }));
+        Assert.Contains(mixer.Problems, p => p.StartsWith("Couldn't read notes.wav"));
+    }
+}
