@@ -17,10 +17,15 @@ public sealed class AudioBinding
     /// <summary>Called after a change: the engine works the sound out again.</summary>
     public required Action Changed { get; init; }
 
-    /// <summary>Asks what a statement is to be: one that is there, to
-    /// change it, or null for a new one. What it is handed takes the
-    /// kind, the value and the shape.</summary>
-    public required Action<AudioStatement?, Action<int, double, int>> Ask { get; init; }
+    /// <summary>Asks which statements to put in, and what each is:
+    /// what it is handed takes them in the order they are to be done,
+    /// each as it is to be but for where it is, and gives back null, or
+    /// why they cannot be, which is said and leaves the asking open.</summary>
+    public required Action<Func<List<AudioStatement>, string?>> AskNew { get; init; }
+
+    /// <summary>Asks what a statement that is there is to be: what it
+    /// is handed takes it as it is to be, and gives back null or why not.</summary>
+    public required Action<AudioStatement, Func<AudioStatement, string?>> AskChange { get; init; }
 }
 
 /// <summary>The audio editor (Rory, 11 December 2026): one audio item's
@@ -31,9 +36,11 @@ public sealed class AudioBinding
 ///
 /// Left and Right go to the statement before and after; Up and Down
 /// move the cursor a grid unit earlier and later. Enter changes the
-/// statement the cursor is on, or with none there puts one in; Shift
-/// with Enter puts another in at the same place, after those there,
-/// since statements at one place are done in their order. Control with
+/// statement the cursor is on, or with none there puts statements in,
+/// asking which; Shift with Enter puts more in at the same place, after
+/// those there. Statements at one place are done in their order, and
+/// are read with which they are, "2 of 3": Control and Shift with Up
+/// and Down move one earlier and later among them. Control with
 /// Up and Down nudge a value, Shift with them turn a curve's shape, P
 /// and Shift+P move a statement a grid unit later and earlier. Shift
 /// with Left and Right selects, and Control+A all; Delete, Control+C, X
@@ -57,7 +64,7 @@ public sealed class AudioView : Widget
     private Fraction? _anchor;
 
     /// <summary>Statements copied, each with how far after the first it is.</summary>
-    private static List<(Fraction After, int Kind, double Value, int Shape)>? _clipboard;
+    private static List<(Fraction After, AudioStatement Statement)>? _clipboard;
 
     public AudioView(IWidgetContainer parent, Session session, TimelineView timeline, AudioBinding binding)
         : base(parent, binding.Audio()?.Name ?? "", AudioRole)
@@ -122,9 +129,18 @@ public sealed class AudioView : Widget
         if (statements.Count == 0)
             return $"{where}{before}, no statements";
         if (Here(statements) is >= 0 and var at)
-            return $"{where}, {statements[at].Said()}"
+            return $"{where}, {statements[at].Said(Where)}{Among(statements, at)}"
                 + (_anchor is not null && Selected(statements).Count > 1 ? ", selected" : "");
         return $"{where}{before}, no statement";
+    }
+
+    /// <summary>Which of the statements at its place one is, where
+    /// there are several: ", 2 of 3".</summary>
+    private string Among(List<AudioStatement> statements, int at)
+    {
+        var place = At(statements[at]);
+        var count = statements.Count(s => At(s) == place);
+        return count < 2 ? "" : $", {at - statements.FindIndex(s => At(s) == place) + 1} of {count}";
     }
 
     private string Where(Pos pos) => $"bar {pos.Bar + 1} {Words.Beat(pos.Offset, Score.TimeAt(Math.Min(pos.Bar, Score.Bars.Count - 1)))}";
@@ -167,7 +183,9 @@ public sealed class AudioView : Widget
     {
         if (_binding.Audio() is null)
             return base.OnInput(input);
-        if (input.Is(KeyCombo.WithCtrl(Key.Up)) || input.Is(KeyCombo.WithCtrl(Key.Down)))
+        if (input.Is(KeyCombo.CtrlShift(Key.Up)) || input.Is(KeyCombo.CtrlShift(Key.Down)))
+            Reorder(input.Is(KeyCombo.CtrlShift(Key.Down)) ? 1 : -1);
+        else if (input.Is(KeyCombo.WithCtrl(Key.Up)) || input.Is(KeyCombo.WithCtrl(Key.Down)))
             Nudge(input.Is(KeyCombo.WithCtrl(Key.Up)) ? 1 : -1);
         else if (input.Is(KeyCombo.WithShift(Key.Up)) || input.Is(KeyCombo.WithShift(Key.Down)))
             Turn(input.Is(KeyCombo.WithShift(Key.Down)) ? 1 : -1);
@@ -277,36 +295,87 @@ public sealed class AudioView : Widget
         Say($"{statements.Count} {(statements.Count == 1 ? "statement" : "statements")} selected");
     }
 
-    /// <summary>Changes the statement the cursor is on, or puts one in
-    /// where there is none; with <paramref name="another"/>, puts one in
-    /// after those that are there.</summary>
+    /// <summary>Changes the statement the cursor is on, or puts
+    /// statements in where there is none; with <paramref name="another"/>,
+    /// puts more in after those that are there.</summary>
     private void Enter(bool another)
     {
         var statements = Statements();
         var here = another ? -1 : Here(statements);
-        var existing = here >= 0 ? statements[here] : null;
         var (cursor, pos) = (Cursor, _session.Pos);
-        Post(() => _binding.Ask(existing, (kind, value, shape) =>
+        if (here < 0)
         {
-            _binding.Remember(existing is null ? "audio statement" : "change audio statement");
-            // The item and its statements as they are after the keeping.
-            if (_binding.Audio() is not { } audio)
-                return;
-            var now = Statements();
-            if (existing is not null && here < now.Count)
-                (now[here].Kind, now[here].Value, now[here].Shape) = (kind, value, shape);
-            else
+            Post(() => _binding.AskNew(made =>
             {
-                var after = now.FindLastIndex(s => At(s) <= cursor) + 1;
-                audio.Statements.Insert(after, new AudioStatement
-                {
-                    Kind = kind, Value = value, Shape = shape, Bar = pos.Bar, Num = pos.Offset.Num, Den = pos.Offset.Den,
-                });
-                _among = audio.Statements.Count(s => At(s) == cursor) - 1;
-            }
+                if (_binding.Audio() is not { } audio || made.Count == 0)
+                    return null;
+                foreach (var statement in made)
+                    (statement.Bar, statement.Num, statement.Den) = (pos.Bar, pos.Offset.Num, pos.Offset.Den);
+                var after = Statements().FindLastIndex(s => At(s) <= cursor) + 1;
+                var with = audio.Statements.ToList();
+                with.InsertRange(after, made);
+                if (AudioStatement.PlaysItself(with, Score.Absolute))
+                    return "That would play itself";
+                _binding.Remember(made.Count == 1 ? "audio statement" : "audio statements");
+                if (_binding.Audio() is not { } now)
+                    return null;
+                now.Statements.InsertRange(after, made);
+                _among = now.Statements.Count(s => At(s) == cursor) - 1;
+                _binding.Changed();
+                Refresh();
+                return null;
+            }));
+            return;
+        }
+        var existing = statements[here];
+        if (!existing.Valued)
+        {
+            Say("Nothing to change");
+            return;
+        }
+        Post(() => _binding.AskChange(existing.Clone(), changed =>
+        {
+            if (_binding.Audio() is not { } audio || here >= audio.Statements.Count)
+                return null;
+            var with = audio.Statements.Select(s => s.Clone()).ToList();
+            with[here].Take(changed);
+            if (AudioStatement.PlaysItself(with, Score.Absolute))
+                return "That would play itself";
+            _binding.Remember("change audio statement");
+            if (_binding.Audio() is not { } now || here >= now.Statements.Count)
+                return null;
+            now.Statements[here].Take(changed);
             _binding.Changed();
             Refresh();
+            return null;
         }));
+    }
+
+    /// <summary>Moves the statement the cursor is on earlier or later
+    /// among those at its place, and says which it now is.</summary>
+    private void Reorder(int direction)
+    {
+        var statements = Statements();
+        var here = Here(statements);
+        if (here < 0)
+        {
+            Say("No statement here");
+            return;
+        }
+        var to = here + direction;
+        if (to < 0 || to >= statements.Count || At(statements[to]) != At(statements[here]))
+        {
+            _session.Moved();
+            Say(Among(statements, here) is { Length: > 0 } among ? among[2..] : "Only statement here");
+            return;
+        }
+        _binding.Remember("reorder audio statements");
+        var now = Statements();
+        (now[here], now[to]) = (now[to], now[here]);
+        _among += direction;
+        _binding.Changed();
+        Refresh();
+        Say(Among(now, to)[2..]);
     }
 
     private void Nudge(int direction)
@@ -329,7 +398,7 @@ public sealed class AudioView : Widget
         Refresh();
         var statements = Statements();
         if (Here(statements) is >= 0 and var at)
-            Say(statements[at].Said());
+            Say(statements[at].Said(Where));
     }
 
     private void Turn(int direction)
@@ -414,7 +483,7 @@ public sealed class AudioView : Widget
             return;
         }
         var first = At(statements[0]);
-        _clipboard = statements.Select(s => (At(s) - first, s.Kind, s.Value, s.Shape)).ToList();
+        _clipboard = statements.Select(s => (At(s) - first, s.Clone())).ToList();
         if (cut)
         {
             _binding.Remember("cut audio statement");
@@ -442,13 +511,12 @@ public sealed class AudioView : Widget
         _binding.Remember("paste audio statement");
         if (_binding.Audio() is not { } audio)
             return;
-        foreach (var (after, kind, value, shape) in clip)
+        foreach (var (after, statement) in clip)
         {
             var pos = Score.Locate(cursor + after);
-            audio.Statements.Add(new AudioStatement
-            {
-                Kind = kind, Value = value, Shape = shape, Bar = pos.Bar, Num = pos.Offset.Num, Den = pos.Offset.Den,
-            });
+            var pasted = statement.Clone();
+            (pasted.Bar, pasted.Num, pasted.Den) = (pos.Bar, pos.Offset.Num, pos.Offset.Den);
+            audio.Statements.Add(pasted);
         }
         _anchor = null;
         _binding.Changed();

@@ -75,39 +75,48 @@ public sealed class AudioTests : IDisposable
         var strip = _engine.Strips.Keys.Single();
         Keys(ui, "1", "c", "c", "ctrl+home", "ctrl+shift+a", "alt+a");
         ui.Spoken();
-        // Enter in the list is the audio editor, on where the audio starts.
+        // Enter in the list is the audio editor, on where the audio starts, and no more than that.
         ui.Press("enter");
         ui.Expect("loop audio bar 1 beat 1, no statements");
         // Rory's: the sound slows to a stop over the last beat of the bar, and at the
         // next bar is where it would have been. Up and Down are the grid's.
         Keys(ui, "4", "down", "down", "down");
         ui.Expect("bar 1 beat 4, no statements");
+        // Enter where there is no statement asks which to put in; with none checked, the one the list is on.
         ui.Press("enter");
-        ui.Expect("Statement list Volume");
+        ui.Expect("Statements multi select list Volume 1 of 6");
         ui.Press("down");
-        ui.Expect("Rate");
+        ui.Expect("Rate 2 of 6");
+        ui.Press("enter");
+        ui.Expect("Rate edit selected 1");
         ui.Press("enter");
         ui.Expect("loop audio bar 1 beat 4, rate 1, linear");
         ui.Press("down");
         ui.Expect("bar 2 beat 1, no statement");
-        // The next statement starts as the kind the last was, and its value is typed.
-        Keys(ui, "enter", "tab");
-        ui.Expect("Value edit selected 1");
+        // Several are checked with Space, and each that has anything to ask is asked in its turn.
+        Keys(ui, "enter", "down", "space");
+        ui.Expect("checked");
+        Keys(ui, "end", "space", "enter");
+        ui.Expect("Rate, 1 of 2 edit selected 1");
         ui.Type("0");
         ui.Press("enter");
-        ui.Expect("loop audio bar 2 beat 1, rate 0, linear");
-        // Shift with Enter puts another statement at the same place, done after the first.
-        Keys(ui, "shift+enter", "end");
-        ui.Expect("Resync");
-        ui.Press("enter");
-        ui.Expect("loop audio bar 2 beat 1, resync");
+        ui.Expect("loop audio bar 2 beat 1, resync, 2 of 2");
         ui.Wait(10);
         // At 120, a beat is half a second: the last beat of the bar is a second and a half in.
-        Assert.Equal(new[] { (1.5, AudioStatement.Rate, 1.0), (2.0, AudioStatement.Rate, 0.0), (2.0, AudioStatement.Resync, 0.0) },
+        Assert.Equal(new[] { (1.5, AudioStatement.Rate, 1.0), (2.0, AudioStatement.Rate, 0.0), (2.0, AudioStatement.Resync, 1.0) },
             _engine.Clips[(strip, 1)].Statements.Select(s => (s.At, s.Kind, s.Value)));
-        // Left and Right go from statement to statement, those at one place in their order.
+        // Left and Right go from statement to statement, those at one place in their order,
+        // which Control and Shift with Up and Down change.
         ui.Press("left");
-        ui.Expect("bar 2 beat 1, rate 0, linear");
+        ui.Expect("bar 2 beat 1, rate 0, linear, 1 of 2");
+        ui.Press("ctrl+shift+down");
+        ui.Expect("2 of 2");
+        ui.Wait(10);
+        Assert.Equal(new[] { AudioStatement.Rate, AudioStatement.Resync, AudioStatement.Rate }, _engine.Clips[(strip, 1)].Statements.Select(s => s.Kind));
+        ui.Press("ctrl+shift+up");
+        ui.Expect("1 of 2");
+        ui.Press("ctrl+shift+up");
+        ui.Expect("1 of 2");
         ui.Press("left");
         ui.Expect("bar 1 beat 4, rate 1, linear");
         ui.Press("left");
@@ -117,6 +126,9 @@ public sealed class AudioTests : IDisposable
         ui.Expect("rate 0.95, linear");
         ui.Press("shift+down");
         ui.Expect("slow start");
+        // A statement with nothing to ask has nothing to change.
+        Keys(ui, "end", "enter");
+        ui.Expect("Nothing to change");
         // A selection is copied, and pasted where the cursor is.
         Keys(ui, "ctrl+a");
         ui.Expect("3 statements selected");
@@ -136,31 +148,50 @@ public sealed class AudioTests : IDisposable
     }
 
     [Fact]
-    public void AVolumeIsTypedInDecibelsAndARepeatInTimes()
+    public void APlayPlaysAStretchFromSomewhereElseAndTheListOfKindsIsPutInOrder()
     {
         _pick = Sound("pad.wav", 8);
         using var ui = Start();
         var strip = _engine.Strips.Keys.Single();
-        Keys(ui, "1", "c", "ctrl+home", "ctrl+shift+a", "alt+a", "enter", "enter", "tab");
+        Keys(ui, "1", "c", "ctrl+home", "ctrl+shift+a", "alt+a", "enter", "enter", "enter");
         ui.Spoken();
         ui.Type("minus 6");
         ui.Press("tab");
         ui.Expect("Curve to the next list linear");
         Keys(ui, "up", "enter");
         ui.Expect("pad audio bar 1 beat 1, volume minus 6 dB, hold");
-        // A repeat has a value and no curve; an end has neither.
-        Keys(ui, "shift+enter", "down", "down", "down");
-        ui.Expect("Repeat");
-        ui.Press("tab");
-        ui.Expect("Value edit selected 2");
-        ui.Type("4");
-        ui.Press("tab");
-        ui.Expect("OK button");
+        // Rory's stutter: a sixteenth in, the sixteenth before is played three times more.
+        Keys(ui, "6", "down");
+        ui.Expect("bar 1 beat 1 25%, no statement");
+        Keys(ui, "enter", "down", "down", "down");
+        ui.Expect("Play 4 of 6");
         ui.Press("enter");
-        ui.Expect("pad audio bar 1 beat 1, repeat 4");
+        ui.Expect("Play, from edit selected 1.1");
+        ui.Press("tab");
+        ui.Expect("To edit selected 1 1.25");
+        ui.Press("tab");
+        ui.Expect("Times edit selected 1");
+        ui.Type("3");
+        ui.Press("enter");
+        ui.Expect("pad audio bar 1 beat 1 25%, play bar 1 beat 1 to bar 1 beat 1 25%, 3 times");
         ui.Wait(10);
-        Assert.Equal(new[] { (0.0, AudioStatement.Volume, 0.501, 0), (0.0, AudioStatement.Repeat, 4.0, 1) },
-            _engine.Clips[(strip, 1)].Statements.Select(s => (s.At, s.Kind, Math.Round(s.Value, 3), s.Shape)));
+        // An eighth of a second at 120: where it is, what it plays, and how many times.
+        var play = _engine.Clips[(strip, 1)].Statements[1];
+        Assert.Equal((0.125, AudioStatement.Play, 3.0, 0.0, 0.125, 0), (play.At, play.Kind, play.Value, play.From, play.To, play.Flags));
+        // A stretch that takes in where it is itself heard is refused.
+        Keys(ui, "enter", "tab");
+        ui.Type("2");
+        ui.Press("enter");
+        ui.Expect("That would play itself");
+        // Which leaves it being asked; Escape leaves the statement as it was.
+        ui.Press("escape");
+        ui.Expect("pad audio bar 1 beat 1 25%, play bar 1 beat 1 to bar 1 beat 1 25%, 3 times");
+        // Shift with Up and Down move a kind in the list, saying where it now is.
+        Keys(ui, "shift+enter", "shift+down");
+        ui.Expect("Volume 2 of 6");
+        ui.Press("shift+up");
+        ui.Expect("Volume 1 of 6");
+        ui.Press("escape");
         // What the statements make is kept as a file of its own, and the first is left alone.
         Keys(ui, "tab");
         ui.Expect("Keep as a new file button");
@@ -187,6 +218,24 @@ public sealed class AudioTests : IDisposable
         var read = Mixer.Read(mixer.Save(score));
         var audio = Assert.Single(read.Parts[0].Audio);
         Assert.Equal(("kick", new Fraction(1, 4), 0.5, 0), (audio.Name, audio.Offset, audio.Statements[0].Value, audio.Statements[0].Shape));
+    }
+
+    [Fact]
+    public void AStretchThatWouldPlayItselfIsKnownByWhateverWayRound()
+    {
+        var score = Score.New();
+        AudioStatement Play(int at, int from, int to, bool original = false) => new()
+        {
+            Kind = AudioStatement.Play, Value = 1, Bar = at, From = new Pos(from, Fraction.Zero), To = new Pos(to, Fraction.Zero),
+            Original = original,
+        };
+        // What came before, and what is to come, are no trouble.
+        Assert.False(AudioStatement.PlaysItself(new[] { Play(2, 0, 2), Play(4, 0, 4) }, score.Absolute));
+        Assert.False(AudioStatement.PlaysItself(new[] { Play(0, 4, 6) }, score.Absolute));
+        // Its own place, and two that play each other, are; the file as it is never is.
+        Assert.True(AudioStatement.PlaysItself(new[] { Play(1, 0, 2) }, score.Absolute));
+        Assert.True(AudioStatement.PlaysItself(new[] { Play(0, 4, 5), Play(4, 0, 1) }, score.Absolute));
+        Assert.False(AudioStatement.PlaysItself(new[] { Play(1, 0, 2, original: true) }, score.Absolute));
     }
 
     /// <summary>A second of sound at a level, one channel of 16 bits.</summary>
@@ -255,6 +304,11 @@ public sealed class AudioTests : IDisposable
         var kept = Path.Combine(_folder, "kept.wav");
         Assert.Null(engine.WriteClip(mixer.StripOfPart(part)!.Value, 1, kept));
         Assert.Equal(44 + 48_000 * 8, new FileInfo(kept).Length);
+        // A file the engine does not read is read by the program's decoder, and its frames handed over.
+        mixer.Decode = _ => (new float[2 * 24_000], 2, 48_000.0);
+        File.WriteAllText(Path.Combine(_folder, "song.ogg"), "ogg, were it one");
+        Assert.Equal(0.5, mixer.Seconds(new AudioSetting { File = Path.Combine(_folder, "song.ogg") })!.Value, 3);
+        mixer.Decode = null;
         // A file that is no sound says so, once.
         File.WriteAllText(Path.Combine(_folder, "notes.wav"), "not a sound");
         Assert.Null(mixer.Seconds(new AudioSetting { File = Path.Combine(_folder, "notes.wav") }));

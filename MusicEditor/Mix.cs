@@ -84,54 +84,103 @@ public sealed class LaneSetting
 /// changing its samples. A statement is at a place in the timeline, as
 /// a lane's point is, and is heard there. A volume, in dB, and a rate,
 /// 1 being the sound as it is, are points of curves, each getting to
-/// the next of its kind by its shape; a reverse and a repeat, of so
-/// many times, last until the end that follows them; a resync puts the
-/// sound where it would have been had nothing been done. CalmDAW's
-/// engine\src\audio.rs says exactly what each does.</summary>
+/// the next of its kind by its shape. A play plays a stretch from
+/// somewhere else, so many times: what is heard between two places, or
+/// the file as it is there. A reverse lasts until the end that follows
+/// it. A resync puts the sound where it would have been had nothing
+/// been done. CalmDAW's engine\src\audio.rs says exactly what each does.</summary>
 public sealed class AudioStatement
 {
-    public const int Volume = 0, Rate = 1, Reverse = 2, Repeat = 3, End = 4, Resync = 5;
-    public static readonly string[] Kinds = { "Volume", "Rate", "Reverse", "Repeat", "End", "Resync" };
+    public const int Volume = 0, Rate = 1, Reverse = 2, Play = 3, End = 4, Resync = 5;
+    public static readonly string[] Kinds = { "Volume", "Rate", "Reverse", "Play", "End", "Resync" };
 
     public int Kind { get; set; }
     public int Bar { get; set; }
     public long Num { get; set; }
     public long Den { get; set; } = 1;
+
+    /// <summary>A volume's dB, a rate, or how many times a play is played.</summary>
     public double Value { get; set; }
     public int Shape { get; set; } = 1;
 
+    /// <summary>A play's stretch: where it starts and where it ends,
+    /// places in the timeline as the statement's own is.</summary>
+    public int FromBar { get; set; }
+    public long FromNum { get; set; }
+    public long FromDen { get; set; } = 1;
+    public int ToBar { get; set; }
+    public long ToNum { get; set; }
+    public long ToDen { get; set; } = 1;
+
+    /// <summary>A play of the file with no end: the sound goes on from there.</summary>
+    public bool Open { get; set; }
+    public bool Backwards { get; set; }
+
+    /// <summary>A play of the file as it is, and not as it is heard.</summary>
+    public bool Original { get; set; }
+
     [JsonIgnore]
     public Fraction Offset => new(Num, Den);
+
+    [JsonIgnore]
+    public Pos At => new(Bar, Offset);
+
+    [JsonIgnore]
+    public Pos From
+    {
+        get => new(FromBar, new Fraction(FromNum, FromDen));
+        set => (FromBar, FromNum, FromDen) = (value.Bar, value.Offset.Num, value.Offset.Den);
+    }
+
+    [JsonIgnore]
+    public Pos To
+    {
+        get => new(ToBar, new Fraction(ToNum, ToDen));
+        set => (ToBar, ToNum, ToDen) = (value.Bar, value.Offset.Num, value.Offset.Den);
+    }
 
     /// <summary>Whether it is a point of a curve, and so has a shape.</summary>
     [JsonIgnore]
     public bool Curved => Kind is Volume or Rate;
 
-    /// <summary>Whether it has a value: an end, a reverse and a resync have none.</summary>
+    /// <summary>Whether there is anything of it to ask: an end, a
+    /// reverse and a resync are only where they are.</summary>
     [JsonIgnore]
-    public bool Valued => Kind is Volume or Rate or Repeat;
+    public bool Valued => Kind is Volume or Rate or Play;
 
-    public AudioStatement Clone() => new() { Kind = Kind, Bar = Bar, Num = Num, Den = Den, Value = Value, Shape = Shape };
+    public AudioStatement Clone() => (AudioStatement)MemberwiseClone();
+
+    /// <summary>Takes what another statement is, and stays where it is.</summary>
+    public void Take(AudioStatement other)
+    {
+        (Kind, Value, Shape, Open, Backwards, Original) = (other.Kind, other.Value, other.Shape, other.Open, other.Backwards, other.Original);
+        (From, To) = (other.From, other.To);
+    }
 
     public bool SameAs(AudioStatement other) =>
-        Kind == other.Kind && Bar == other.Bar && Offset == other.Offset && Value == other.Value && Shape == other.Shape;
+        Kind == other.Kind && Bar == other.Bar && Offset == other.Offset && Value == other.Value && Shape == other.Shape
+        && From == other.From && To == other.To && Open == other.Open && Backwards == other.Backwards && Original == other.Original;
 
     /// <summary>A rate as it is said and typed: "1", "0.5".</summary>
     public static string RateText(double rate) => rate.ToString("0.###", CultureInfo.InvariantCulture);
 
     /// <summary>The statement in words: "volume minus 6 dB, linear",
-    /// "rate 0.5, hold", "repeat 4", "resync".</summary>
-    public string Said() => Kind switch
+    /// "rate 0.5, hold", "play bar 1 beat 1 to bar 1 beat 2, 3 times",
+    /// "resync".</summary>
+    /// <param name="where">A place in words.</param>
+    public string Said(Func<Pos, string> where) => Kind switch
     {
         Volume => $"volume {Mixer.Db(Value)}, {EnvelopeView.Shapes[Math.Clamp(Shape, 0, 3)]}",
         Rate => $"rate {RateText(Value)}, {EnvelopeView.Shapes[Math.Clamp(Shape, 0, 3)]}",
-        Repeat => $"repeat {Value.ToString("0", CultureInfo.InvariantCulture)}",
+        Play when Open => $"play the file from {where(From)}",
+        Play => $"play {(Original ? "the file from " : "")}{where(From)} to {where(To)}"
+            + (Value > 1 ? $", {Value.ToString("0", CultureInfo.InvariantCulture)} times" : "") + (Backwards ? ", backwards" : ""),
         _ => Kinds[Math.Clamp(Kind, 0, Kinds.Length - 1)].ToLowerInvariant(),
     };
 
     /// <summary>A value typed for a kind of statement, or null. A volume
     /// is dB, "minus 6", "-6 dB", "off"; a rate is "0.5", "50%", or a
-    /// pitch in semitones, "-12 st"; a repeat is how many times.</summary>
+    /// pitch in semitones, "-12 st"; a play's is how many times.</summary>
     public static double? Parse(int kind, string text)
     {
         text = text.Trim().ToLowerInvariant();
@@ -159,11 +208,40 @@ public sealed class AudioStatement
                 else if (text.Contains('%'))
                     rate /= 100;
                 return rate is >= 0 and <= 16 ? rate : null;
-            case Repeat:
+            case Play:
                 return Number(text) is { } times && times >= 1 && times <= 4096 ? Math.Round(times) : null;
             default:
                 return 0;
         }
+    }
+
+    /// <summary>Whether, among these statements, a stretch would play
+    /// itself, by whatever way round: a play of what is heard, whose
+    /// stretch takes in where it is itself heard, or where a play is
+    /// heard that plays it. Worked out as though every rate were 1, so
+    /// it may say so of statements the engine would manage; what the
+    /// engine cannot manage it plays as silence.</summary>
+    /// <param name="absolute">A place as time from the start.</param>
+    public static bool PlaysItself(IReadOnlyList<AudioStatement> statements, Func<Pos, Fraction> absolute)
+    {
+        var plays = statements.Where(s => s.Kind == Play && !s.Original && !s.Open)
+            .Select(s => (At: absolute(s.At), From: absolute(s.From), To: absolute(s.To), Times: (long)Math.Max(1, s.Value)))
+            .Where(p => p.To > p.From)
+            .Select(p => (p.From, p.To, Heard: p.At, Until: p.At + (p.To - p.From) * new Fraction(p.Times, 1))).ToList();
+        // 1 on the way, 2 done.
+        var seen = new int[plays.Count];
+        bool Round(int at)
+        {
+            if (seen[at] != 0)
+                return seen[at] == 1;
+            seen[at] = 1;
+            for (var other = 0; other < plays.Count; other++)
+                if (plays[at].From < plays[other].Until && plays[other].Heard < plays[at].To && Round(other))
+                    return true;
+            seen[at] = 2;
+            return false;
+        }
+        return Enumerable.Range(0, plays.Count).Any(Round);
     }
 }
 
@@ -790,11 +868,19 @@ public sealed class Mixer
     /// that only one that has changed is worked out again.</summary>
     private readonly Dictionary<(int Strip, int Clip), string> _clipsSent = new();
 
+    /// <summary>Reads a sound file the engine does not, which reads
+    /// only WAV: its samples, channels in turn, how many channels, and
+    /// its rate; null where it cannot. SRUI's decoder in the program.</summary>
+    public Func<string, (float[] Samples, int Channels, double Rate)?>? Decode { get; set; }
+
     private (int Sound, double Seconds)? Sound(string path)
     {
         if (!_sounds.TryGetValue(path, out var known))
         {
             var read = _engine.LoadSound(path, out var problem);
+            if (read is null && File.Exists(path) && Decode?.Invoke(path) is { Channels: > 0, Rate: > 0 } decoded
+                && _engine.NewSound(decoded.Samples, decoded.Channels, decoded.Rate) is { } sound)
+                read = (sound, decoded.Samples.Length / decoded.Channels / decoded.Rate);
             _sounds[path] = known = (read, problem);
             if (read is null)
                 Trouble($"Couldn't read {Path.GetFileName(path)}: {problem}");
@@ -869,22 +955,27 @@ public sealed class Mixer
                 var start = first >= 0 ? performance.Bars[first].Start + audio.Offset.ToDouble() * 4
                     : performance.Length + (host.Absolute(new Pos(audio.Bar, audio.Offset)) - end).ToDouble() * 4;
                 // A statement is heard the first time its bar comes up from where the audio starts.
-                double BeatOf(AudioStatement statement)
+                double BeatOf(Pos pos)
                 {
-                    var bar = first < 0 ? -1 : performance.Bars.FindIndex(first, b => b.Bar == statement.Bar);
+                    var bar = first < 0 ? -1 : performance.Bars.FindIndex(first, b => b.Bar == pos.Bar);
                     if (bar >= 0)
-                        return performance.Bars[bar].Start + statement.Offset.ToDouble() * 4;
-                    return statement.Bar >= host.Bars.Count
-                        ? performance.Length + (host.Absolute(new Pos(statement.Bar, statement.Offset)) - end).ToDouble() * 4
+                        return performance.Bars[bar].Start + pos.Offset.ToDouble() * 4;
+                    return pos.Bar >= host.Bars.Count
+                        ? performance.Length + (host.Absolute(pos) - end).ToDouble() * 4
                         : start;
                 }
+                // A place as seconds from where the audio starts: where it is heard, and for
+                // the file as it is, how far into it.
+                double After(Pos pos) => Math.Max(0, SecondsAt(BeatOf(pos)) - SecondsAt(start));
                 var statements = audio.Statements
-                    .Select(s => (At: Math.Max(0, SecondsAt(BeatOf(s)) - SecondsAt(start)), s.Kind,
-                        Value: s.Kind == AudioStatement.Volume ? Gain(s.Value) : s.Value, s.Shape))
+                    .Select(s => (At: After(s.At), s.Kind,
+                        Value: s.Kind == AudioStatement.Volume ? Gain(s.Value) : s.Value, s.Shape,
+                        From: After(s.From), To: s.Open ? double.NaN : After(s.To),
+                        Flags: (s.Backwards ? 1 : 0) | (s.Original || s.Open ? 2 : 0)))
                     .OrderBy(s => s.At).ToList();
                 wanted.Add((strip, audio.Id));
                 _placed.Add((strip, audio.Id, SecondsAt(start), sound.Seconds));
-                var asked = string.Join('|', statements.Select(s => FormattableString.Invariant($"{s.At:R} {s.Kind} {s.Value:R} {s.Shape}"))
+                var asked = string.Join('|', statements.Select(s => FormattableString.Invariant($"{s.At:R} {s.Kind} {s.Value:R} {s.Shape} {s.From:R} {s.To:R} {s.Flags}"))
                     .Prepend(FormattableString.Invariant($"{sound.Sound} {start:R}")));
                 if (_clipsSent.TryGetValue((strip, audio.Id), out var sent) && sent == asked)
                     continue;

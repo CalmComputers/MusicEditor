@@ -311,13 +311,29 @@ public static class MusicEditorProgram
             _sections.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteSection);
             // Every audio item of the project, there once there is one:
             // Enter opens the one it is on in the audio editor.
-            _audio = new ListBox(_app, "Audio", AudioNames()) { Hidden = true };
-            _audio.BindKey(KeyCombo.Plain(Key.Enter), KeyPhase.Press, () =>
+            // Enter is the list's own activating of its row, and is used up by
+            // it: bound as a key it was Enter again in the editor it opened, which
+            // took it for a statement to put in (Rory, 11 December 2026).
+            _audio = new ListBox(_app, "Audio", AudioNames(), activateItems: true) { Hidden = true };
+            _audio.Activated += () =>
             {
-                // Once the key is done with: the editor it opens takes Enter too.
-                if (_audio.SelectedIndex >= 0 && _audio.SelectedIndex < _audioRows.Count && _audioRows[_audio.SelectedIndex] is var id)
-                    _app.Post(() => OpenAudio(id));
-            });
+                if (_audio.SelectedIndex >= 0 && _audio.SelectedIndex < _audioRows.Count)
+                    OpenAudio(_audioRows[_audio.SelectedIndex]);
+            };
+            // Sound files the engine does not read are read by SRUI, as CalmSynth's sampler has them.
+            _mixer.Decode = path =>
+            {
+                try
+                {
+                    var decoded = Srui.Audio.Sound.Decode(path);
+                    return (decoded.Samples, decoded.Channels, decoded.SampleRate);
+                }
+                catch (Exception e) when (e is Srui.Audio.AudioException or IOException or DllNotFoundException
+                                              or EntryPointNotFoundException or UnauthorizedAccessException)
+                {
+                    return null;
+                }
+            };
             _audio.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteAudio);
             _audio.AddShortcut(KeyCombo.WithAlt(Key.Char('a')));
             // The three places of the window, by SRUI's shortcuts, which
@@ -591,7 +607,8 @@ public static class MusicEditorProgram
                 Audio = () => AudioOf(id)?.Audio,
                 Remember = what => _session.Remember(what, aside: true),
                 Changed = AudioChanged,
-                Ask = AskStatement,
+                AskNew = AskStatements,
+                AskChange = (statement, take) => AskStatement(statement, () => take(statement), null, last: true),
             });
             var keep = new Button(dialog, "Keep as a new file");
             keep.Activated += () => KeepAudio(id);
@@ -605,45 +622,138 @@ public static class MusicEditorProgram
             dialog.AnnounceOpened();
         }
 
-        /// <summary>What a statement was last made as, to start the next on.</summary>
-        private int _lastStatement;
+        /// <summary>The kinds of statement in the order the list of them
+        /// was last left in, which is the order those chosen together are
+        /// done in.</summary>
+        private readonly List<int> _statementOrder = Enumerable.Range(0, AudioStatement.Kinds.Length).ToList();
 
-        /// <summary>What a statement is to be: its kind, then its value
-        /// where it has one, then for a volume or a rate how the curve
-        /// gets from it to the next.</summary>
-        private void AskStatement(AudioStatement? existing, Action<int, double, int> take)
+        /// <summary>A place as it is typed: "5.3", or "5" for a bar's start.</summary>
+        private string PlaceText(Pos pos)
         {
-            static string Shown(int kind, double value) => kind switch
-            {
-                AudioStatement.Volume => Mixer.Db(value),
-                AudioStatement.Rate => AudioStatement.RateText(value),
-                AudioStatement.Repeat => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture),
-                _ => "",
-            };
-            static double Usual(int kind) => kind switch { AudioStatement.Volume => 0, AudioStatement.Rate => 1, _ => 2 };
+            var beat = pos.Offset / _session.Score.TimeAt(Math.Min(pos.Bar, _session.Score.Bars.Count - 1)).Beat + Fraction.One;
+            return beat.IsWhole ? $"{pos.Bar + 1}.{beat.Num}"
+                : $"{pos.Bar + 1} {beat.ToDouble().ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}";
+        }
+
+        /// <summary>The place typed as a bar, or a bar and a beat; null where it is neither.</summary>
+        private Pos? ParsePlace(string text)
+        {
+            text = text.Trim();
+            var split = text.IndexOfAny(new[] { ' ', '.', ':' });
+            var measureText = split < 0 ? text : text[..split];
+            var beatText = split < 0 ? "1" : text[(split + 1)..].Trim();
+            if (!int.TryParse(measureText, out var measure) || measure < 1 || ParseDecimal(beatText) is not { } beats
+                || beats < Fraction.One)
+                return null;
+            var bar = measure - 1;
+            return new Pos(bar, (beats - Fraction.One) * _session.Score.TimeAt(Math.Min(bar, _session.Score.Bars.Count - 1)).Beat);
+        }
+
+        /// <summary>Which statements to put in where the cursor is: a
+        /// list of the kinds, each checked with Space, and Shift with Up
+        /// and Down to move one earlier or later, since those chosen are
+        /// done in the list's order (Rory, 11 December 2026: a reverse
+        /// and a play at one place mean two things, by which is first).
+        /// With none checked it is the one the list is on. Each that has
+        /// anything to ask is then asked in its turn.</summary>
+        private void AskStatements(Func<List<AudioStatement>, string?> take)
+        {
             var dialog = _app.OpenDialog();
-            var kinds = new ListBox(dialog, "Statement", AudioStatement.Kinds);
-            kinds.SelectedIndex = existing?.Kind ?? _lastStatement;
-            var filled = existing is null ? Shown(kinds.SelectedIndex, Usual(kinds.SelectedIndex)) : Shown(existing.Kind, existing.Value);
-            var value = new EditBox(dialog, "Value") { Text = filled };
-            var shape = new ListBox(dialog, "Curve to the next", EnvelopeView.Shapes);
-            shape.SelectedIndex = Math.Clamp(existing?.Shape ?? 1, 0, 3);
-            // Only what the kind has: a reverse has no value, a repeat no curve.
-            void Show()
+            var order = _statementOrder;
+            var list = new ListBox(dialog, "Statements", order.Select(k => AudioStatement.Kinds[k]).ToList(),
+                numbered: true, multiSelect: true, toggleWithSpace: true);
+            list.SelectedIndex = 0;
+            void Move(int by)
             {
-                var kind = Math.Max(0, kinds.SelectedIndex);
-                value.Hidden = kind is not (AudioStatement.Volume or AudioStatement.Rate or AudioStatement.Repeat);
-                shape.Hidden = kind is not (AudioStatement.Volume or AudioStatement.Rate);
-                // What was put in the box for another kind gives way; what was typed stays.
-                if (value.Text == filled)
-                    value.Text = filled = Shown(kind, existing?.Kind == kind ? existing.Value : Usual(kind));
+                var (at, to) = (list.SelectedIndex, list.SelectedIndex + by);
+                if (at < 0 || to < 0 || to >= order.Count)
+                    return;
+                var were = Enumerable.Range(0, order.Count).Where(list.IsChecked).Select(i => order[i]).ToHashSet();
+                (order[at], order[to]) = (order[to], order[at]);
+                list.SetItems(order.Select(k => AudioStatement.Kinds[k]).ToList());
+                for (var i = 0; i < order.Count; i++)
+                    if (were.Contains(order[i]))
+                        list.SetChecked(i, true);
+                // Which the list reads, with where it now is: "Volume 2 of 6".
+                list.SelectedIndex = to;
             }
-            kinds.Changed += Show;
-            Show();
+            list.BindKey(KeyCombo.WithShift(Key.Up), KeyPhase.Press, () => Move(-1));
+            list.BindKey(KeyCombo.WithShift(Key.Down), KeyPhase.Press, () => Move(1));
             var ok = new Button(dialog, "OK");
             ok.Activated += () =>
             {
-                var kind = Math.Max(0, kinds.SelectedIndex);
+                var chosen = Enumerable.Range(0, order.Count).Where(list.IsChecked).Select(i => order[i]).ToList();
+                if (chosen.Count == 0 && list.SelectedIndex >= 0)
+                    chosen.Add(order[list.SelectedIndex]);
+                dialog.Close();
+                var pos = _session.Pos;
+                // A play starts as the grid unit before the cursor, once: a stutter's first step.
+                var before = _session.Score.Locate(Fraction.Max(Fraction.Zero, _session.Score.Absolute(pos) - _timeline.CurrentDuration));
+                var made = chosen.Select(kind => new AudioStatement
+                {
+                    Kind = kind, Value = kind == AudioStatement.Volume ? 0 : 1, From = before, To = pos,
+                }).ToList();
+                // Each in its turn, and then all of them at once.
+                string? Next(int at)
+                {
+                    string? problem = null;
+                    if (at >= made.Count)
+                        FromDialog(() => problem = take(made));
+                    else
+                        problem = AskStatement(made[at], () => Next(at + 1), made.Count > 1 ? $"{at + 1} of {made.Count}" : null,
+                            last: !made.Skip(at + 1).Any(later => later.Valued));
+                    return problem;
+                }
+                Next(0);
+            };
+            var cancel = new Button(dialog, "Cancel");
+            cancel.Activated += dialog.Close;
+            _app.SetPrimary(ok);
+            _app.SetCancel(cancel);
+            list.Focus();
+            dialog.AnnounceOpened();
+        }
+
+        /// <summary>What one statement is to be, written into it: a
+        /// volume's level or a rate's and the curve to the next; a play's
+        /// stretch, how many times, and whether backwards or of the file
+        /// as it is. One with nothing to ask is passed straight on. What
+        /// comes after gives back null, or why the statement cannot be,
+        /// which is said and leaves it being asked.</summary>
+        /// <param name="which">Which of several being asked it is, "2 of 3".</param>
+        /// <param name="last">Nothing is asked after it: what comes after
+        /// is done while it is still open, and a refusal leaves it so.</param>
+        private string? AskStatement(AudioStatement statement, Func<string?> then, string? which, bool last)
+        {
+            if (!statement.Valued)
+                return then();
+            var kind = statement.Kind;
+            var name = AudioStatement.Kinds[kind] + (which is null ? "" : $", {which}");
+            var dialog = _app.OpenDialog();
+            EditBox? from = null, to = null;
+            CheckBox? backwards = null, original = null;
+            ListBox? shape = null;
+            EditBox value;
+            if (kind == AudioStatement.Play)
+            {
+                from = new EditBox(dialog, $"{name}, from") { Text = PlaceText(statement.From) };
+                to = new EditBox(dialog, "To") { Text = statement.Open ? "" : PlaceText(statement.To) };
+                value = new EditBox(dialog, "Times") { Text = statement.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) };
+                backwards = new CheckBox(dialog, "Backwards", statement.Backwards);
+                original = new CheckBox(dialog, "The file as it is, not as it is heard", statement.Original || statement.Open);
+            }
+            else
+            {
+                value = new EditBox(dialog, name)
+                {
+                    Text = kind == AudioStatement.Volume ? Mixer.Db(statement.Value) : AudioStatement.RateText(statement.Value),
+                };
+                shape = new ListBox(dialog, "Curve to the next", EnvelopeView.Shapes);
+                shape.SelectedIndex = Math.Clamp(statement.Shape, 0, 3);
+            }
+            var ok = new Button(dialog, "OK");
+            ok.Activated += () =>
+            {
                 if (AudioStatement.Parse(kind, value.Text) is not { } parsed)
                 {
                     _app.Announce(kind switch
@@ -654,16 +764,52 @@ public static class MusicEditorProgram
                     });
                     return;
                 }
-                _lastStatement = kind;
+                if (kind == AudioStatement.Play)
+                {
+                    var open = to!.Text.Trim().Length == 0;
+                    if (ParsePlace(from!.Text) is not { } start || (!open && ParsePlace(to.Text) is null))
+                    {
+                        _app.Announce("Type a bar, or a bar and a beat, like 5 or 5.3");
+                        return;
+                    }
+                    var end = open ? start : ParsePlace(to.Text)!.Value;
+                    if (open && !original!.Checked)
+                    {
+                        _app.Announce("Type where the stretch ends; only the file as it is can be played with no end");
+                        return;
+                    }
+                    if (!open && _session.Score.Absolute(end) <= _session.Score.Absolute(start))
+                    {
+                        _app.Announce("The stretch ends before it starts");
+                        return;
+                    }
+                    (statement.From, statement.To, statement.Open) = (start, end, open);
+                    (statement.Backwards, statement.Original) = (backwards!.Checked && !open, original!.Checked);
+                }
+                else
+                    statement.Shape = Math.Max(0, shape!.SelectedIndex);
+                statement.Value = parsed;
+                if (last)
+                {
+                    if (then() is { } problem)
+                    {
+                        _app.Announce(problem);
+                        return;
+                    }
+                    dialog.Close();
+                    return;
+                }
+                // Closed first, so that what is asked next is on top of the editor and not of this.
                 dialog.Close();
-                FromDialog(() => take(kind, parsed, Math.Max(0, shape.SelectedIndex)));
+                then();
             };
             var cancel = new Button(dialog, "Cancel");
             cancel.Activated += dialog.Close;
             _app.SetPrimary(ok);
             _app.SetCancel(cancel);
-            kinds.Focus();
+            (from ?? value).Focus();
             dialog.AnnounceOpened();
+            return null;
         }
 
         /// <summary>Keeps an audio item as its statements make it: what
@@ -1702,13 +1848,7 @@ public static class MusicEditorProgram
 
         private void AskJump()
         {
-            var pos = _session.Pos;
-            var time = _session.Score.TimeAt(pos.Bar);
-            var beat = pos.Offset / time.Beat + Fraction.One;
-            var current = beat.IsWhole
-                ? $"{pos.Bar + 1}.{beat.Num}"
-                : $"{pos.Bar + 1} {beat.ToDouble().ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}";
-            Ask(current, text =>
+            Ask(PlaceText(_session.Pos), text =>
             {
                 var split = text.IndexOfAny(new[] { ' ', '.', ':' });
                 var measureText = split < 0 ? text : text[..split];

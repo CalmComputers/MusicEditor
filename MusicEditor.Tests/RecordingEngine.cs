@@ -204,7 +204,7 @@ public sealed class RecordingEngine : IEngine
     /// lasts as many seconds as its file has bytes. And the sounds on
     /// the tracks, each as it was last asked for.</summary>
     public List<string> Sounds { get; } = new();
-    public Dictionary<(int Strip, int Clip), (int Sound, double Beat, List<(double At, int Kind, double Value, int Shape)> Statements)> Clips { get; } = new();
+    public Dictionary<(int Strip, int Clip), (int Sound, double Beat, List<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> Statements)> Clips { get; } = new();
 
     public (int Sound, double Seconds)? LoadSound(string path, out string? problem)
     {
@@ -215,8 +215,14 @@ public sealed class RecordingEngine : IEngine
         return (Sounds.Count, new FileInfo(path).Length);
     }
 
-    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape)> statements) =>
+    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) =>
         Clips[(strip, clip)] = (sound, beat, statements.ToList());
+
+    public int? NewSound(float[] samples, int channels, double rate)
+    {
+        Sounds.Add($"decoded {samples.Length / channels} frames");
+        return Sounds.Count;
+    }
 
     public void RemoveClip(int strip, int clip) => Clips.Remove((strip, clip));
     public void SettleClips() { }

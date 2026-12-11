@@ -94,14 +94,20 @@ public interface IEngine : IDisposable
     /// then known by and how many seconds it lasts, or null, with why.</summary>
     (int Sound, double Seconds)? LoadSound(string path, out string? problem);
 
+    /// <summary>A sound from frames read already, channels in turn, as
+    /// by a decoder of files the engine does not read. Its number, or null.</summary>
+    int? NewSound(float[] samples, int channels, double rate);
+
     /// <summary>A sound on a track, starting on a beat and read through
     /// its statements, in place of the one the track had by the number
     /// <paramref name="clip"/>. A statement is when it is, in seconds
     /// from the sound's start as it is heard; what it is, as
     /// <see cref="AudioStatement"/> numbers them; its value, a volume's
-    /// being a gain; and its shape, as a lane point's. The track has the
+    /// being a gain; its shape, as a lane point's; and for a play its
+    /// stretch, in seconds as its own place is, with no number for no
+    /// end, and 1 for backwards and 2 for the file as it is. The track has the
     /// sound it had until the new one is ready.</summary>
-    void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape)> statements);
+    void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements);
     void RemoveClip(int strip, int clip);
 
     /// <summary>Waits until every sound asked for is on its track.</summary>
@@ -207,8 +213,8 @@ public sealed unsafe class CalmDawEngine : IEngine
     [StructLayout(LayoutKind.Sequential)]
     private struct CStatement
     {
-        public double At, Value;
-        public int Kind, Shape;
+        public double At, Value, From, To;
+        public int Kind, Shape, Flags;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -249,6 +255,7 @@ public sealed unsafe class CalmDawEngine : IEngine
     [DllImport(Lib)] private static extern int calmdaw_param_value(IntPtr daw, int strip, int slot, uint id, double* value);
     [DllImport(Lib)] private static extern int calmdaw_set_notes(IntPtr daw, int strip, CNote* notes, nuint count);
     [DllImport(Lib)] private static extern int calmdaw_sound_load(IntPtr daw, byte* path, double* seconds);
+    [DllImport(Lib)] private static extern int calmdaw_sound_new(IntPtr daw, double rate, int channels, float* samples, nuint frames);
     [DllImport(Lib)] private static extern int calmdaw_clip_set(IntPtr daw, int strip, uint clip, int sound, double beat, CStatement* statements, nuint count);
     [DllImport(Lib)] private static extern int calmdaw_clip_remove(IntPtr daw, int strip, uint clip);
     [DllImport(Lib)] private static extern void calmdaw_clips_settle(IntPtr daw);
@@ -450,11 +457,19 @@ public sealed unsafe class CalmDawEngine : IEngine
         return sound < 0 ? null : (sound, seconds);
     }
 
-    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape)> statements)
+    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements)
     {
-        var raw = statements.Select(s => new CStatement { At = s.At, Kind = s.Kind, Value = s.Value, Shape = s.Shape }).ToArray();
+        var raw = statements.Select(s => new CStatement { At = s.At, Kind = s.Kind, Value = s.Value, Shape = s.Shape, From = s.From, To = s.To, Flags = s.Flags }).ToArray();
         fixed (CStatement* s = raw)
             calmdaw_clip_set(_daw, strip, (uint)clip, sound, beat, s, (nuint)raw.Length);
+    }
+
+    public int? NewSound(float[] samples, int channels, double rate)
+    {
+        if (channels < 1)
+            return null;
+        fixed (float* s = samples)
+            return calmdaw_sound_new(_daw, rate, channels, s, (nuint)(samples.Length / channels)) is >= 0 and var sound ? sound : null;
     }
 
     public void RemoveClip(int strip, int clip) => calmdaw_clip_remove(_daw, strip, (uint)clip);
@@ -603,7 +618,8 @@ public sealed class SilentEngine : IEngine
         return null;
     }
 
-    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape)> statements) { }
+    public void SetClip(int strip, int clip, int sound, double beat, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) { }
+    public int? NewSound(float[] samples, int channels, double rate) => null;
     public void RemoveClip(int strip, int clip) { }
     public void SettleClips() { }
     public double? ClipSeconds(int strip, int clip) => null;

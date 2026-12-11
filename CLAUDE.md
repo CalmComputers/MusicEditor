@@ -1104,8 +1104,11 @@ starts in a timeline, with its statements. It is in the mix, on a
 part's strip (`StripSetting.Audio`), so it is a step of undo, is saved
 in `mix.json`, and is heard beside the track's instrument through its
 effect, fader and sends. It runs at its own speed whatever the tempo.
-Insert Audio (Control+Shift+A) puts a WAV file on the current track
-from where the cursor is, saying its name and length. Audio that runs
+Insert Audio (Control+Shift+A) puts a sound file on the current track
+from where the cursor is, saying its name and length. CalmDAW reads
+WAV; any other file is read by SRUI's decoder, as CalmSynth's sampler
+has its samples, and its frames handed over (`Mixer.Decode`,
+`IEngine.NewSound`). Audio that runs
 past the last bar is played to its end (`Playback.AudioEnd`), and is
 something to play and to export where there are no notes.
 
@@ -1121,28 +1124,47 @@ plays; the file is not touched.
   shape, as a lane's points do. Before the first of a kind the sound
   is as it is. A rate is varispeed: 2 is twice as fast and an octave
   up, 0 stands still. It is typed as "0.5", "50%", or "-12 st".
-- Reverse to End: the stretch is heard backwards, and what follows is
-  where it was.
-- Repeat, of so many times, to End: the stretch is filled with its
-  start, that many times over, each a part of the stretch long (four
-  times over a bar is its first beat four times). What follows carries
-  on from where the last time through left off, so from there the
-  sound is later than it was.
-- End ends a reverse or a repeat. One with no end lasts until the
-  next reverse, repeat or resync, or until the sound runs out.
+- Play (Rory, 11 December 2026, in place of a repeat that filled its
+  own stretch) plays a stretch from somewhere else, so many times:
+  what is heard between two places of the timeline, forwards or
+  backwards, or the file as it is there. It is a reference and no
+  copy: the stretch is played with its volume, its rates, and
+  whatever it plays in its turn, so plays nest, and a change to the
+  stretch is a change wherever it is played. It is the audio
+  clipboard, and, played once, a paste that stays the thing it was
+  copied from. The sound waits meanwhile, so what follows a play is
+  later by as long as it lasted, until a resync. Rory's stutter: a
+  sixteenth into a beat, play the sixteenth before three times, and
+  resync at the next beat. A volume or a rate where a play is heard
+  is on top of what it brings. A stretch that would play itself, by
+  whatever way round, is refused, "That would play itself"
+  (`AudioStatement.PlaysItself`, which takes every rate for 1; what
+  gets past it the engine plays as silence). A play of the file with
+  no end is the sound put there, to go on from.
+- Reverse to End: what would be heard of the stretch is heard
+  backwards, its volume, rates and plays with it, and what follows is
+  where it was. A reverse inside a reverse is forwards again.
+- End ends the reverse last begun and not ended; with none, it stops
+  a play. A reverse with no end lasts to the end of the sound.
 - Resync puts the sound where it would have been had nothing been
-  done, and the rate is 1 from it. Rory's example: rate 1 on the last
-  beat of a bar, rate 0 at the next bar, and a resync there, is a
-  tape stop over that beat, after which the sound is in time again.
-- Statements at one place are done in the order they are in.
-- Where the sound is put somewhere else, by any of these, what was
-  heard gives way to what is over 4 milliseconds, so nothing clicks.
+  done, stops a play, and the rate is 1 from it. The rate before it
+  does not make its way there: it stays what it was until the resync
+  (until Rory found it, a rate of 0 before a later resync climbed
+  back up to it). Rory's tape stop: rate 1 on the last beat of a bar,
+  rate 0, or 0.5 for a gentler one, at the next bar, and a resync
+  there or later.
+- Statements at one place are done in the order they are in, and each
+  is read with which it is, "resync, 2 of 2".
+- Where what is read changes, by any of these, what was heard gives
+  way to what is over 4 milliseconds, so nothing clicks.
 
 The Audio list is a Tab on from the sections list, there once the
 project has audio, and reached by Alt+A, its own shortcut: every
 audio item of the project, "kick, Track 1, bar 3", found by typing
 its name as in any list. Delete takes the item off its track and
-leaves its file. Enter opens the audio editor on it: a dialog of the
+leaves its file. Enter, which is the list's own activating of its
+row (bound as a key it was Enter again in the editor it opened),
+opens the audio editor on it: a dialog of the
 item's statements (`AudioView`, role "audio", named for the item) and
 one button, and Escape closes it. The cursor is the timeline's, and
 goes to where the audio starts, on its track and in its timeline.
@@ -1150,13 +1172,23 @@ goes to where the audio starts, on its track and in its timeline.
 - Left and Right go from statement to statement; Up and Down move the
   cursor a grid unit, with or without a statement there. Home and End
   are the first and last.
-- Enter changes the statement the cursor is on, or with none there
-  puts one in; Shift with Enter puts another in at the same place,
-  after those there. The dialog is the kind, then its value where it
-  has one, then for a volume or a rate the curve to the next; a new
-  statement starts as the kind the last one was.
+- Enter where there is no statement asks which to put in: a list of
+  the kinds, numbered, each checked with Space, and with none checked
+  the one it is on. Shift with Up and Down move a kind earlier and
+  later in it, read with where it now is, "Volume 2 of 6", since
+  those checked go in in the list's order; the order is kept for the
+  next time. Each that has anything to ask is then asked in its turn,
+  "Rate, 1 of 2", and all go in as one step of undo. Shift with Enter
+  does the same where there are statements already, after them.
+- Enter on a statement changes it: a volume's level or a rate's with
+  the curve to the next; a play's stretch, typed as places are in
+  Jump, "1.1" to "1 1.25", how many times, backwards, and "The file
+  as it is, not as it is heard", with which To may be left empty. A
+  new play starts as the grid unit before the cursor, once.
+- Control and Shift with Up and Down move a statement earlier and
+  later among those at its place, saying which it now is.
 - Control with Up and Down nudge a value (a dB, 0.05 of a rate, one
-  time), Shift with them turn a curve's shape, P and Shift+P move a
+  time of a play), Shift with them turn a curve's shape, P and Shift+P move a
   statement by the grid.
 - Shift with Left and Right selects, Control+A all; Delete, Control+C,
   X and V. The clipboard is every audio item's.
@@ -1171,7 +1203,9 @@ Not yet: the samples of a track's sampler in the list; audio in a
 bar that is repeated starting again each time (it starts the first
 time its bar comes up); a section's audio heard where the section is
 put (it is heard in the section's own timeline); audio moved when
-bars are put in before it; files other than WAV; the file carried
+bars are put in before it; a preview of the file under the cursor
+in Insert Audio's dialog, as the sampler's has; places read and typed
+as seconds; the file carried
 inside the `.mxl`, which names it by its path; a filter box on the
 list.
 
