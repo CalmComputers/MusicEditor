@@ -753,6 +753,7 @@ public static class MusicEditorProgram
                     ? _engine.Outline(sound, Mixer.Asked(now, seconds => Math.Max(0, AudioHeard(id, seconds)))) : null,
                 Audition = (from, raw) => AuditionAudio(id, from, raw),
                 StopAudition = _engine.StopAudition,
+                Jump = AskAudioJump,
             });
             // A sample's file is its sampler's to name; what is kept as a file is a track's audio.
             if (audio.Module is null)
@@ -941,7 +942,7 @@ public static class MusicEditorProgram
             EditBox? volume = null, rate = null, fileFrom = null, fileTo = null;
             ListBox? volumeCurve = null, rateCurve = null;
             CheckBox? resync = null, fileCrossfade = null;
-            Slider? plays = null;
+            Slider? plays = null, endings = null;
             var playBoxes = new List<PlayBoxes>();
             ListBox Curve(string name, int kind)
             {
@@ -976,6 +977,11 @@ public static class MusicEditorProgram
                                 new CheckBox(dialog, "The file as it is, not as it is heard", play.Original),
                                 new CheckBox(dialog, "Crossfade", !play.Sudden)));
                         }
+                        break;
+                    case AudioStatement.End:
+                        // An end ends one reverse, or stops a play: several end several.
+                        endings = new Slider(dialog, "Ends", Math.Clamp(here.Count(s => s.Kind == kind), 1, MostPlays), 1, MostPlays, 1, 1);
+                        boxes[kind] = new Widget[] { endings };
                         break;
                     case AudioStatement.Resync:
                         resync = new CheckBox(dialog, "Resync crossfade", Was(kind)?.Sudden != true);
@@ -1092,6 +1098,10 @@ public static class MusicEditorProgram
                         case AudioStatement.File:
                             if (Filed() is { } filed)
                                 made.Add(filed);
+                            break;
+                        case AudioStatement.End:
+                            for (var i = 0; i < (int)endings!.Number; i++)
+                                made.Add(new AudioStatement { Kind = kind, Value = 1 });
                             break;
                         default:
                             made.Add(new AudioStatement { Kind = kind, Value = 1, Sudden = kind == AudioStatement.Resync && !resync!.Checked });
@@ -2152,6 +2162,26 @@ public static class MusicEditorProgram
             _app.SetPrimary(ok);
             box.Focus();
             dialog.AnnounceOpened();
+        }
+
+        /// <summary>Jump in the audio editor: to a bar and beat where the
+        /// item's statements follow the tempo, else to so many seconds
+        /// from where the audio starts.</summary>
+        private void AskAudioJump()
+        {
+            if (AudioOf(_editing)?.Audio is not { Synced: false })
+            {
+                AskJump();
+                return;
+            }
+            AskFor("Seconds into the audio", SecondsTyped(AudioSeconds(_editing, _session.Score.Absolute(_session.Pos))), text =>
+            {
+                if (ParseSeconds(text) is not { } seconds)
+                    return "Type seconds, like 1.5";
+                var at = AudioPlace(_editing, seconds);
+                var pos = at < Fraction.Zero ? (Pos?)null : _session.Score.Locate(at);
+                return pos is { } to && _timeline.JumpTo(to.Bar, to.Offset) ? null : "No such place";
+            });
         }
 
         private void AskJump()

@@ -307,6 +307,42 @@ public sealed class AudioTests : IDisposable
     }
 
     [Fact]
+    public void JumpAndWhereAmIAreInTheAudioEditorAndAPlaceHasSeveralEnds()
+    {
+        _pick = Sound("hit.wav", 8);
+        using var ui = Start();
+        Keys(ui, "1", "c", "c", "c", "ctrl+home", "ctrl+shift+a", "alt+a", "enter");
+        ui.Spoken();
+        ui.Press("ctrl+j");
+        ui.Expect("edit selected 1.1");
+        ui.Type("2");
+        ui.Press("enter");
+        ui.Expect("hit audio bar 2 beat 1, no statement");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("bar 2 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
+        // An end ends one reverse, or stops a play: a slider says how many are here.
+        Keys(ui, "enter", "down", "down", "down", "down");
+        ui.Expect("End 5 of 7");
+        Keys(ui, "space", "tab");
+        ui.Expect("Ends slider 1");
+        Keys(ui, "right", "right", "enter");
+        ui.Expect("hit audio bar 2 beat 1, end, end, end");
+        // Opened on them again, the slider says three.
+        ui.Press("enter");
+        ui.Expect("Ends slider 3");
+        ui.Press("escape");
+        ui.Spoken();
+        // In seconds, Jump is to seconds into the audio.
+        Keys(ui, "t", "ctrl+j");
+        ui.Expect("Seconds into the audio edit selected 2");
+        ui.Type("1.5");
+        ui.Press("enter");
+        ui.Expect("hit audio 1.5 s, no statement");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("1.5 s, bar 1 beat 4");
+    }
+
+    [Fact]
     public void AudioIsKeptWithTheMixInTheFile()
     {
         var score = Score.New();

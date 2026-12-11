@@ -578,8 +578,17 @@ public sealed class TimelineView : Widget, ICommandOwner
         Leave();
         _session.Pos = new Pos(bar, offset);
         Refresh(landing: true, force: true);
+        // Another widget that asked for the jump shows where it now is
+        // before it is come back to and read.
+        var after = AfterJump;
+        AfterJump = null;
+        after?.Invoke();
         return true;
     }
+
+    /// <summary>Called once, after the next jump: set by a widget that
+    /// shares the timeline's cursor as it asks for one.</summary>
+    public Action? AfterJump { get; set; }
 
     /// <summary>Where playback has got to, while something is playing.</summary>
     public Func<(int Bar, int Beat, int Percent)?>? Playhead { get; init; }

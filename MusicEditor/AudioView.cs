@@ -65,6 +65,10 @@ public sealed class AudioBinding
 
     /// <summary>Stops that; whether anything was being heard.</summary>
     public required Func<bool> StopAudition { get; init; }
+
+    /// <summary>Asks where to go, and goes: a bar and beat, or seconds
+    /// into the audio where the item is kept in seconds.</summary>
+    public required Action Jump { get; init; }
 }
 
 /// <summary>The audio editor (Rory, 11 December 2026): one audio item's
@@ -88,7 +92,9 @@ public sealed class AudioBinding
 /// it. T turns the item between statements that follow the tempo, read
 /// as bars and beats, and statements that stay so many seconds in,
 /// read as seconds; in seconds the grid is one of seconds, which Equals
-/// and Dash make longer and shorter.
+/// and Dash make longer and shorter. Control+J jumps, to a bar and beat
+/// or to so many seconds into the audio, and Control+Shift+J says where
+/// the cursor is.
 ///
 /// I says what is heard at the cursor, since it cannot be seen: where
 /// in the file it is read from, how fast, how loud, and which time
@@ -230,13 +236,39 @@ public sealed class AudioView : Widget
         if (combo.Ctrl && !combo.Shift && (combo.Key == Key.Char('a') || combo.Key == Key.Char('c')
                                              || combo.Key == Key.Char('x') || combo.Key == Key.Char('v')))
             return true;
+        if (combo.Ctrl && combo.Key == Key.Char('j'))
+            return true;
         return base.ReservesKey(combo);
+    }
+
+    /// <summary>Where the cursor is, as Control+Shift+J says it in the
+    /// timeline; for an item kept in seconds, how far into the audio,
+    /// and the bar that is where it is in a timeline.</summary>
+    private string WhereAmI()
+    {
+        if (Synced || (_binding.InTimeline && _timeline.Playhead?.Invoke() is not null))
+            return _timeline.WhereAmI();
+        var seconds = SecondsText(_binding.Seconds(Cursor));
+        return _binding.InTimeline ? $"{seconds}, {Where(_session.Pos)}" : seconds;
     }
 
     protected override bool OnInput(in InputEvent input)
     {
         if (_binding.Audio() is null)
             return base.OnInput(input);
+        if (input.Is(KeyCombo.CtrlShift(Key.Char('j'))))
+        {
+            Say(WhereAmI());
+            return true;
+        }
+        if (input.Is(KeyCombo.WithCtrl(Key.Char('j'))))
+        {
+            // A jump is a move without Shift, and ends a selection.
+            _anchor = null;
+            _timeline.AfterJump = Refresh;
+            Post(_binding.Jump);
+            return true;
+        }
         if (input.Is(KeyCombo.WithCtrl(Key.Up)) || input.Is(KeyCombo.WithCtrl(Key.Down)))
             Nudge(input.Is(KeyCombo.WithCtrl(Key.Up)) ? 1 : -1);
         else if (input.Is(KeyCombo.WithShift(Key.Up)) || input.Is(KeyCombo.WithShift(Key.Down)))

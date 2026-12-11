@@ -2240,6 +2240,16 @@ public sealed class DawTests : IDisposable
         ui.Type("minus 12 dB");
         ui.Press("enter");
         ui.Expect("Volume automation bar 2 beat 1, minus 12 dB, linear");
+        // Jump and Where Am I are the timeline's, here too.
+        ui.Press("ctrl+j");
+        ui.Expect("edit selected 2.1");
+        ui.Type("1");
+        ui.Press("enter");
+        ui.Expect("Volume automation bar 1 beat 1, minus 6 dB, linear");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("bar 1 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
+        ui.Press("right");
+        ui.Spoken();
         ui.Wait(10);
         Assert.Equal(new[] { (0.0, 0.501, 1), (4.0, 0.251, 1) },
             _engine.Lanes[(strip, 0, 0u)].Select(p => (p.Beat, Math.Round(p.Value, 3), p.Shape)));

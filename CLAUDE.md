@@ -1003,7 +1003,9 @@ its value in the parameter's own words; Control with Up and Down
 nudge a value and Shift with them turn the shape; P and Shift+P move
 a point by the grid; Shift with Left and Right selects, Control+A all;
 Delete, Control+C, X, V. The digits set the grid and Backspace asks
-for it, as in the timeline, whose grid it is; Space plays.
+for it, as in the timeline, whose grid it is; Space plays. Control+J
+jumps and Control+Shift+J says where the cursor is, as in the
+timeline (Rory, 12 December 2026).
 
 In the window it is a Tab on from the patch trees, and is the lane of
 the line the cursor of the tree last in is on
@@ -1220,7 +1222,9 @@ goes to where the audio starts, on its track and in its timeline.
   the file's From and To in seconds, To empty for its end. Space
   checks a kind, and unchecks it, which takes its statement away. A
   place can have several plays: a slider, Plays, says how many, eight
-  at most, and each has its boxes. A new play starts as the grid unit
+  at most, and each has its boxes. It can have several ends too, each
+  ending one reverse or stopping a play: a slider, Ends, says how
+  many, and they are read "end, end". A new play starts as the grid unit
   before the cursor, once; a new file statement as what is being read
   there. Shift with Up and Down move a kind earlier and later in the
   list, read with where it now is, since those at one place are done
@@ -1240,6 +1244,11 @@ goes to where the audio starts, on its track and in its timeline.
   seconds has a grid of seconds, a tenth to begin with, which Equals
   and Dash make longer and shorter, from a millisecond to five
   seconds.
+- Control+J jumps, as in the timeline: to a bar and beat, or for an
+  item kept in seconds to so many seconds into the audio. Control+
+  Shift+J says where the cursor is as the timeline says it, or "1.5
+  s, bar 1 beat 4". The widget that asked for a jump is shown where
+  it now is before it is read (`TimelineView.AfterJump`).
 - I says what is heard at the cursor, since it cannot be seen: "file
   3.2 s, rate 0.5, backwards, minus 6 dB, play 2 of 3" - where in the
   file it is read from, by whatever plays and reverses it is come to,

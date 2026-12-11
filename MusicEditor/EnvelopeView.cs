@@ -53,7 +53,9 @@ public sealed class LaneBinding
 /// later and earlier. Shift with Left and Right selects points, and
 /// Control+A all of them; the changes then act on every one. Delete,
 /// Control+C, X and V do as they say. The digits set the grid and
-/// Backspace asks for it, as in the timeline; Space plays.</summary>
+/// Backspace asks for it, as in the timeline; Space plays. Control+J
+/// jumps to a bar and beat and Control+Shift+J says where the cursor
+/// is, as in the timeline.</summary>
 public sealed class EnvelopeView : Widget
 {
     public static readonly Role EnvelopeRole = new("automation");
@@ -178,6 +180,8 @@ public sealed class EnvelopeView : Widget
         if (combo.Ctrl && !combo.Shift && (combo.Key == Key.Char('a') || combo.Key == Key.Char('c')
                                              || combo.Key == Key.Char('x') || combo.Key == Key.Char('v')))
             return true;
+        if (combo.Ctrl && combo.Key == Key.Char('j'))
+            return true;
         return base.ReservesKey(combo);
     }
 
@@ -185,6 +189,19 @@ public sealed class EnvelopeView : Widget
     {
         if (_binding() is not { } binding)
             return base.OnInput(input);
+        // Jump and Where Am I, as the timeline has them, whose cursor this is.
+        if (input.Is(KeyCombo.CtrlShift(Key.Char('j'))))
+        {
+            Say(_timeline.WhereAmI());
+            return true;
+        }
+        if (input.Is(KeyCombo.WithCtrl(Key.Char('j'))))
+        {
+            _anchor = null;
+            _timeline.AfterJump = Refresh;
+            Post(() => _timeline.Jump?.Invoke());
+            return true;
+        }
         if (input.Is(KeyCombo.WithCtrl(Key.Up)) || input.Is(KeyCombo.WithCtrl(Key.Down)))
             Nudge(binding, input.Is(KeyCombo.WithCtrl(Key.Up)) ? 1 : -1);
         else if (input.Is(KeyCombo.WithShift(Key.Up)) || input.Is(KeyCombo.WithShift(Key.Down)))
