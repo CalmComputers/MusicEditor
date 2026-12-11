@@ -11,6 +11,17 @@ public sealed class AudioBinding
     /// <summary>The item as the mix has it now; null once it is gone.</summary>
     public required Func<AudioSetting?> Audio { get; init; }
 
+    /// <summary>Where in the timeline a statement so many seconds in
+    /// is heard, as time from the timeline's start, and a place of the
+    /// timeline as a statement's seconds (<see cref="AudioClock"/>).</summary>
+    public required Func<double, Fraction> Place { get; init; }
+    public required Func<Fraction, double> Seconds { get; init; }
+
+    /// <summary>Turns the item between statements that follow the tempo,
+    /// read as bars and beats, and statements that stay so many seconds
+    /// in, read as seconds.</summary>
+    public required Action Turn { get; init; }
+
     /// <summary>Called before a change, with its name, to keep what was.</summary>
     public required Action<string> Remember { get; init; }
 
@@ -45,7 +56,9 @@ public sealed class AudioBinding
 /// and Shift+P move a statement a grid unit later and earlier. Shift
 /// with Left and Right selects, and Control+A all; Delete, Control+C, X
 /// and V do as they say, and the clipboard is every audio item's. The
-/// digits set the grid and Backspace asks for it; Space plays.</summary>
+/// digits set the grid and Backspace asks for it; Space plays. T turns
+/// the item between statements that follow the tempo, read as bars and
+/// beats, and statements that stay so many seconds in, read as seconds.</summary>
 public sealed class AudioView : Widget
 {
     public static readonly Role AudioRole = new("audio");
@@ -79,7 +92,16 @@ public sealed class AudioView : Widget
 
     private Score Score => _session.Score;
 
-    private Fraction At(AudioStatement statement) => Score.Absolute(new Pos(statement.Bar, statement.Offset));
+    private Fraction At(AudioStatement statement) => _binding.Place(statement.Seconds);
+
+    private bool Synced => _binding.Audio()?.Synced != false;
+
+    /// <summary>A statement's seconds as a place is said: a bar and a
+    /// beat where the statements follow the tempo, else seconds.</summary>
+    private string Place(double seconds) => Synced ? Where(Score.Locate(_binding.Place(seconds))) : SecondsText(seconds);
+
+    public static string SecondsText(double seconds) =>
+        $"{Math.Round(seconds, 3).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} s";
 
     private Fraction Cursor => Score.Absolute(_session.Pos);
 
@@ -124,12 +146,13 @@ public sealed class AudioView : Widget
     private string Describe(AudioSetting audio)
     {
         var statements = Statements();
-        var where = Where(_session.Pos);
-        var before = Cursor < Score.Absolute(new Pos(audio.Bar, audio.Offset)) ? ", before the audio" : "";
+        var into = _binding.Seconds(Cursor);
+        var where = audio.Synced ? Where(_session.Pos) : SecondsText(into);
+        var before = into < -1e-9 && audio.Synced ? ", before the audio" : "";
         if (statements.Count == 0)
             return $"{where}{before}, no statements";
         if (Here(statements) is >= 0 and var at)
-            return $"{where}, {statements[at].Said(Where)}{Among(statements, at)}"
+            return $"{where}, {statements[at].Said(Place)}{Among(statements, at)}"
                 + (_anchor is not null && Selected(statements).Count > 1 ? ", selected" : "");
         return $"{where}{before}, no statement";
     }
@@ -170,7 +193,7 @@ public sealed class AudioView : Widget
             return true;
         if (!combo.Ctrl && (combo.Key == Key.Home || combo.Key == Key.End || combo.Key == Key.Delete
                             || combo.Key == Key.Enter || combo.Key == Key.Backspace || combo.Key == Key.Space
-                            || combo.Key == Key.Char('p')
+                            || combo.Key == Key.Char('p') || (combo.Key == Key.Char('t') && !combo.Shift)
                             || (combo.Key.IsChar(out var c) && c >= '1' && c <= '9' && !combo.Shift)))
             return true;
         if (combo.Ctrl && !combo.Shift && (combo.Key == Key.Char('a') || combo.Key == Key.Char('c')
@@ -205,6 +228,13 @@ public sealed class AudioView : Widget
             Delete();
         else if (input.Is(KeyCombo.WithShift(Key.Char('p'))) || input.Is(Key.Char('p')))
             Move(input.Is(Key.Char('p')) ? 1 : -1);
+        else if (input.Is(Key.Char('t')))
+        {
+            // What it now is, is said; the statement under the cursor is not read again for it.
+            _binding.Turn();
+            Refresh();
+            Suppress();
+        }
         else if (input.Is(KeyCombo.WithCtrl(Key.Char('a'))))
             SelectAll();
         else if (input.Is(KeyCombo.WithCtrl(Key.Char('c'))) || input.Is(KeyCombo.WithCtrl(Key.Char('x'))))
@@ -302,7 +332,7 @@ public sealed class AudioView : Widget
     {
         var statements = Statements();
         var here = another ? -1 : Here(statements);
-        var (cursor, pos) = (Cursor, _session.Pos);
+        var cursor = Cursor;
         if (here < 0)
         {
             Post(() => _binding.AskNew(made =>
@@ -310,11 +340,11 @@ public sealed class AudioView : Widget
                 if (_binding.Audio() is not { } audio || made.Count == 0)
                     return null;
                 foreach (var statement in made)
-                    (statement.Bar, statement.Num, statement.Den) = (pos.Bar, pos.Offset.Num, pos.Offset.Den);
+                    statement.Seconds = _binding.Seconds(cursor);
                 var after = Statements().FindLastIndex(s => At(s) <= cursor) + 1;
                 var with = audio.Statements.ToList();
                 with.InsertRange(after, made);
-                if (AudioStatement.PlaysItself(with, Score.Absolute))
+                if (AudioStatement.PlaysItself(with))
                     return "That would play itself";
                 _binding.Remember(made.Count == 1 ? "audio statement" : "audio statements");
                 if (_binding.Audio() is not { } now)
@@ -339,7 +369,7 @@ public sealed class AudioView : Widget
                 return null;
             var with = audio.Statements.Select(s => s.Clone()).ToList();
             with[here].Take(changed);
-            if (AudioStatement.PlaysItself(with, Score.Absolute))
+            if (AudioStatement.PlaysItself(with))
                 return "That would play itself";
             _binding.Remember("change audio statement");
             if (_binding.Audio() is not { } now || here >= now.Statements.Count)
@@ -398,7 +428,7 @@ public sealed class AudioView : Widget
         Refresh();
         var statements = Statements();
         if (Here(statements) is >= 0 and var at)
-            Say(statements[at].Said(Where));
+            Say(statements[at].Said(Place));
     }
 
     private void Turn(int direction)
@@ -458,10 +488,7 @@ public sealed class AudioView : Widget
         var again = Selected(Statements());
         var times = again.Select(s => At(s) + shift).ToList();
         for (var i = 0; i < again.Count; i++)
-        {
-            var pos = Score.Locate(times[i]);
-            (again[i].Bar, again[i].Num, again[i].Den) = (pos.Bar, pos.Offset.Num, pos.Offset.Den);
-        }
+            again[i].Seconds = _binding.Seconds(times[i]);
         var on = again.Count == 1 ? again[0] : null;
         _anchor = anchor;
         _session.Pos = Score.Locate(cursor);
@@ -471,7 +498,7 @@ public sealed class AudioView : Widget
         _timeline.CursorMoved();
         _binding.Changed();
         Refresh();
-        Say(Where(_session.Pos));
+        Say(Synced ? Where(_session.Pos) : SecondsText(_binding.Seconds(Cursor)));
     }
 
     private void Copy(bool cut)
@@ -513,9 +540,8 @@ public sealed class AudioView : Widget
             return;
         foreach (var (after, statement) in clip)
         {
-            var pos = Score.Locate(cursor + after);
             var pasted = statement.Clone();
-            (pasted.Bar, pasted.Num, pasted.Den) = (pos.Bar, pos.Offset.Num, pos.Offset.Den);
+            pasted.Seconds = _binding.Seconds(cursor + after);
             audio.Statements.Add(pasted);
         }
         _anchor = null;

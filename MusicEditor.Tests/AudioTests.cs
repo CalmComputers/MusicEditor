@@ -213,7 +213,7 @@ public sealed class AudioTests : IDisposable
         mixer.Setting(StripRef.Part(score.Tracks[0].Part)).Audio.Add(new AudioSetting
         {
             Id = 1, Name = "kick", File = Sound("kick.wav", 2), Bar = 0, Num = 1, Den = 4,
-            Statements = { new AudioStatement { Kind = AudioStatement.Rate, Value = 0.5, Bar = 0, Num = 1, Den = 2, Shape = 0 } },
+            Statements = { new AudioStatement { Kind = AudioStatement.Rate, Value = 0.5, Seconds = 1.5, Shape = 0 } },
         });
         var read = Mixer.Read(mixer.Save(score));
         var audio = Assert.Single(read.Parts[0].Audio);
@@ -223,19 +223,60 @@ public sealed class AudioTests : IDisposable
     [Fact]
     public void AStretchThatWouldPlayItselfIsKnownByWhateverWayRound()
     {
-        var score = Score.New();
-        AudioStatement Play(int at, int from, int to, bool original = false) => new()
+        AudioStatement Play(double at, double from, double to, bool original = false) => new()
         {
-            Kind = AudioStatement.Play, Value = 1, Bar = at, From = new Pos(from, Fraction.Zero), To = new Pos(to, Fraction.Zero),
-            Original = original,
+            Kind = AudioStatement.Play, Value = 1, Seconds = at, From = from, To = to, Original = original,
         };
         // What came before, and what is to come, are no trouble.
-        Assert.False(AudioStatement.PlaysItself(new[] { Play(2, 0, 2), Play(4, 0, 4) }, score.Absolute));
-        Assert.False(AudioStatement.PlaysItself(new[] { Play(0, 4, 6) }, score.Absolute));
+        Assert.False(AudioStatement.PlaysItself(new[] { Play(2, 0, 2), Play(4, 0, 4) }));
+        Assert.False(AudioStatement.PlaysItself(new[] { Play(0, 4, 6) }));
         // Its own place, and two that play each other, are; the file as it is never is.
-        Assert.True(AudioStatement.PlaysItself(new[] { Play(1, 0, 2) }, score.Absolute));
-        Assert.True(AudioStatement.PlaysItself(new[] { Play(0, 4, 5), Play(4, 0, 1) }, score.Absolute));
-        Assert.False(AudioStatement.PlaysItself(new[] { Play(1, 0, 2, original: true) }, score.Absolute));
+        Assert.True(AudioStatement.PlaysItself(new[] { Play(1, 0, 2) }));
+        Assert.True(AudioStatement.PlaysItself(new[] { Play(0, 4, 5), Play(4, 0, 1) }));
+        Assert.False(AudioStatement.PlaysItself(new[] { Play(1, 0, 2, original: true) }));
+    }
+
+    [Fact]
+    public void StatementsFollowTheTempoOrStaySoManySecondsIn()
+    {
+        _pick = Sound("loop.wav", 8);
+        using var ui = Start();
+        var strip = _engine.Strips.Keys.Single();
+        Keys(ui, "1", "c", "c", "ctrl+home", "ctrl+shift+a", "alt+a", "enter", "down", "enter", "enter", "enter");
+        ui.Spoken();
+        // A statement at the second bar: at 120, two seconds in.
+        ui.Wait(10);
+        Assert.Equal(2.0, _engine.Clips[(strip, 1)].Statements.Single().At, 6);
+        // T turns the item to seconds: it is where it was, and is read and typed in seconds.
+        ui.Press("t");
+        ui.Expect("Seconds: statements stay where they are whatever the tempo");
+        Keys(ui, "up", "down");
+        ui.Expect("2 s, volume 0 dB, linear");
+        ui.Wait(10);
+        Assert.Equal(2.0, _engine.Clips[(strip, 1)].Statements.Single().At, 6);
+        ui.Press("t");
+        ui.Expect("Bars: statements follow the tempo");
+        Keys(ui, "up", "down");
+        ui.Expect("bar 2 beat 1, volume 0 dB, linear");
+    }
+
+    [Fact]
+    public void AClockPlacesStatementsByTheTempoOfEachBar()
+    {
+        // Two bars at 120 and then 60: a statement that follows the tempo is at the bar
+        // it was put at, and one that does not is as many seconds in.
+        var score = Score.New();
+        score.EnsureBars(3);
+        score.Bars[1].Tempo = 60;
+        var clock = new AudioClock(score);
+        var bar = new Fraction(1, 1);
+        Assert.Equal(2.0, clock.SecondsAt(bar), 9);
+        Assert.Equal(6.0, clock.SecondsAt(bar + bar), 9);
+        Assert.Equal(bar + bar, clock.At(6.0));
+        Assert.Equal(bar + new Fraction(1, 4), clock.Place(synced: true, Fraction.Zero, 2.5));
+        Assert.Equal(bar + new Fraction(1, 4), clock.Place(synced: false, Fraction.Zero, 3.0));
+        Assert.Equal(3.0, clock.Seconds(synced: false, Fraction.Zero, bar + new Fraction(1, 4)), 9);
+        Assert.Equal(2.5, clock.Seconds(synced: true, Fraction.Zero, bar + new Fraction(1, 4)), 9);
     }
 
     /// <summary>A second of sound at a level, one channel of 16 bits.</summary>
@@ -280,7 +321,8 @@ public sealed class AudioTests : IDisposable
         var audio = new AudioSetting
         {
             Id = 1, Name = "tone", File = Wav("tone.wav", 0.5), Bar = 0, Num = 1, Den = 4,
-            Statements = { new AudioStatement { Kind = AudioStatement.Volume, Value = -90, Bar = 0, Num = 1, Den = 2, Shape = 0 } },
+            // Half a second after it starts, which with the tempo at 120 is half a second of its statements'.
+            Statements = { new AudioStatement { Kind = AudioStatement.Volume, Value = -90, Seconds = 0.5, Shape = 0 } },
         };
         mixer.Setting(StripRef.Part(part)).Audio.Add(audio);
         mixer.SyncAudio(playback.Performance, score);

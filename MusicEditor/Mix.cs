@@ -95,22 +95,23 @@ public sealed class AudioStatement
     public static readonly string[] Kinds = { "Volume", "Rate", "Reverse", "Play", "End", "Resync" };
 
     public int Kind { get; set; }
-    public int Bar { get; set; }
-    public long Num { get; set; }
-    public long Den { get; set; } = 1;
+
+    /// <summary>Where it is, in seconds from where its audio starts
+    /// (Rory, 11 December 2026). Where the audio's statements follow
+    /// the tempo (<see cref="AudioSetting.Synced"/>) they are seconds
+    /// at 120 quarter notes a minute, so half a beat each, and are
+    /// heard 120 / tempo times as far in; otherwise they are seconds
+    /// as heard, whatever the tempo.</summary>
+    public double Seconds { get; set; }
 
     /// <summary>A volume's dB, a rate, or how many times a play is played.</summary>
     public double Value { get; set; }
     public int Shape { get; set; } = 1;
 
     /// <summary>A play's stretch: where it starts and where it ends,
-    /// places in the timeline as the statement's own is.</summary>
-    public int FromBar { get; set; }
-    public long FromNum { get; set; }
-    public long FromDen { get; set; } = 1;
-    public int ToBar { get; set; }
-    public long ToNum { get; set; }
-    public long ToDen { get; set; } = 1;
+    /// in seconds as the statement's own place is.</summary>
+    public double From { get; set; }
+    public double To { get; set; }
 
     /// <summary>A play of the file with no end: the sound goes on from there.</summary>
     public bool Open { get; set; }
@@ -118,26 +119,6 @@ public sealed class AudioStatement
 
     /// <summary>A play of the file as it is, and not as it is heard.</summary>
     public bool Original { get; set; }
-
-    [JsonIgnore]
-    public Fraction Offset => new(Num, Den);
-
-    [JsonIgnore]
-    public Pos At => new(Bar, Offset);
-
-    [JsonIgnore]
-    public Pos From
-    {
-        get => new(FromBar, new Fraction(FromNum, FromDen));
-        set => (FromBar, FromNum, FromDen) = (value.Bar, value.Offset.Num, value.Offset.Den);
-    }
-
-    [JsonIgnore]
-    public Pos To
-    {
-        get => new(ToBar, new Fraction(ToNum, ToDen));
-        set => (ToBar, ToNum, ToDen) = (value.Bar, value.Offset.Num, value.Offset.Den);
-    }
 
     /// <summary>Whether it is a point of a curve, and so has a shape.</summary>
     [JsonIgnore]
@@ -158,7 +139,7 @@ public sealed class AudioStatement
     }
 
     public bool SameAs(AudioStatement other) =>
-        Kind == other.Kind && Bar == other.Bar && Offset == other.Offset && Value == other.Value && Shape == other.Shape
+        Kind == other.Kind && Seconds == other.Seconds && Value == other.Value && Shape == other.Shape
         && From == other.From && To == other.To && Open == other.Open && Backwards == other.Backwards && Original == other.Original;
 
     /// <summary>A rate as it is said and typed: "1", "0.5".</summary>
@@ -167,8 +148,8 @@ public sealed class AudioStatement
     /// <summary>The statement in words: "volume minus 6 dB, linear",
     /// "rate 0.5, hold", "play bar 1 beat 1 to bar 1 beat 2, 3 times",
     /// "resync".</summary>
-    /// <param name="where">A place in words.</param>
-    public string Said(Func<Pos, string> where) => Kind switch
+    /// <param name="where">A place, as seconds from the audio's start, in words.</param>
+    public string Said(Func<double, string> where) => Kind switch
     {
         Volume => $"volume {Mixer.Db(Value)}, {EnvelopeView.Shapes[Math.Clamp(Shape, 0, 3)]}",
         Rate => $"rate {RateText(Value)}, {EnvelopeView.Shapes[Math.Clamp(Shape, 0, 3)]}",
@@ -221,14 +202,11 @@ public sealed class AudioStatement
     /// heard that plays it. Worked out as though every rate were 1, so
     /// it may say so of statements the engine would manage; what the
     /// engine cannot manage it plays as silence.</summary>
-    /// <param name="absolute">A place as time from the start.</param>
-    public static bool PlaysItself(IReadOnlyList<AudioStatement> statements, Func<Pos, Fraction> absolute)
+    public static bool PlaysItself(IReadOnlyList<AudioStatement> statements)
     {
-        var plays = statements.Where(s => s.Kind == Play && !s.Original && !s.Open)
-            .Select(s => (At: absolute(s.At), From: absolute(s.From), To: absolute(s.To), Times: (long)Math.Max(1, s.Value)))
-            .Where(p => p.To > p.From)
-            .Select(p => (p.From, p.To, Heard: p.At, Until: p.At + (p.To - p.From) * new Fraction(p.Times, 1))).ToList();
-        // 1 on the way, 2 done.
+        var plays = statements.Where(s => s.Kind == Play && !s.Original && !s.Open && s.To > s.From)
+            .Select(s => (s.From, s.To, Heard: s.Seconds, Until: s.Seconds + (s.To - s.From) * Math.Max(1, s.Value))).ToList();
+        // 1 on the way, 2 done. Stretches that only touch do not play each other.
         var seen = new int[plays.Count];
         bool Round(int at)
         {
@@ -236,13 +214,70 @@ public sealed class AudioStatement
                 return seen[at] == 1;
             seen[at] = 1;
             for (var other = 0; other < plays.Count; other++)
-                if (plays[at].From < plays[other].Until && plays[other].Heard < plays[at].To && Round(other))
+                if (plays[at].From < plays[other].Until - 1e-9 && plays[other].Heard < plays[at].To - 1e-9 && Round(other))
                     return true;
             seen[at] = 2;
             return false;
         }
         return Enumerable.Range(0, plays.Count).Any(Round);
     }
+}
+
+/// <summary>The time of a timeline, for audio: how many seconds in a
+/// place is, by the tempo of each bar, taking no repeat; and where an
+/// audio item's statements are, which are kept in seconds.</summary>
+public sealed class AudioClock
+{
+    /// <summary>The finest a place worked out from seconds is: a
+    /// 5040th of a quarter note, which every tuplet to a septuplet and
+    /// every note value to a 64th divides.</summary>
+    public const long Finest = 20160;
+
+    private readonly List<(Fraction At, double Bpm)> _tempo = new();
+
+    public AudioClock(Score score)
+    {
+        _tempo.Add((Fraction.Zero, score.TempoAt(0)));
+        for (var bar = 1; bar < score.Bars.Count; bar++)
+            if (score.Bars[bar].Tempo is { } tempo)
+                _tempo.Add((score.Absolute(new Pos(bar, Fraction.Zero)), tempo));
+    }
+
+    public static Fraction Rounded(double whole) => new((long)Math.Round(whole * Finest), Finest);
+
+    /// <summary>How many seconds from the start a place is, as time in whole notes.</summary>
+    public double SecondsAt(Fraction at)
+    {
+        var seconds = 0.0;
+        for (var i = 0; i < _tempo.Count; i++)
+        {
+            var until = i + 1 < _tempo.Count && _tempo[i + 1].At < at ? _tempo[i + 1].At : at;
+            seconds += (until - _tempo[i].At).ToDouble() * 240 / _tempo[i].Bpm;
+            if (until == at)
+                break;
+        }
+        return seconds;
+    }
+
+    /// <summary>The place so many seconds from the start.</summary>
+    public Fraction At(double seconds)
+    {
+        var from = 0;
+        while (from + 1 < _tempo.Count && SecondsAt(_tempo[from + 1].At) <= seconds)
+            from++;
+        return _tempo[from].At + Rounded((seconds - SecondsAt(_tempo[from].At)) * _tempo[from].Bpm / 240);
+    }
+
+    /// <summary>Where in the timeline a statement of an audio item is
+    /// heard, the item starting at <paramref name="start"/>: with the
+    /// tempo, a whole note for every 2 of its seconds, as at 120; otherwise so
+    /// many seconds after the start as the tempo has them.</summary>
+    public Fraction Place(bool synced, Fraction start, double seconds) =>
+        synced ? start + Rounded(seconds / 2) : At(SecondsAt(start) + seconds);
+
+    /// <summary>A place of the timeline as a statement's seconds.</summary>
+    public double Seconds(bool synced, Fraction start, Fraction at) =>
+        synced ? (at - start).ToDouble() * 2 : SecondsAt(at) - SecondsAt(start);
 }
 
 /// <summary>Audio on a track: a sound file, where it starts in the
@@ -264,6 +299,11 @@ public sealed class AudioSetting
 
     /// <summary>The section whose timeline it is in, by its id; 0 is the piece's own.</summary>
     public int Section { get; set; }
+
+    /// <summary>Whether its statements follow the tempo, as notes do,
+    /// or stay so many seconds in whatever the tempo (Rory, 11 December
+    /// 2026). The audio itself runs at its own speed either way.</summary>
+    public bool Synced { get; set; } = true;
     public List<AudioStatement> Statements { get; set; } = new();
 
     [JsonIgnore]
@@ -271,13 +311,13 @@ public sealed class AudioSetting
 
     public AudioSetting Clone() => new()
     {
-        Id = Id, Name = Name, File = File, Bar = Bar, Num = Num, Den = Den, Section = Section,
+        Id = Id, Name = Name, File = File, Bar = Bar, Num = Num, Den = Den, Section = Section, Synced = Synced,
         Statements = Statements.Select(s => s.Clone()).ToList(),
     };
 
     public bool SameAs(AudioSetting other) =>
         Id == other.Id && Name == other.Name && File == other.File && Bar == other.Bar && Offset == other.Offset
-        && Section == other.Section && Statements.Count == other.Statements.Count
+        && Section == other.Section && Synced == other.Synced && Statements.Count == other.Statements.Count
         && Statements.Zip(other.Statements).All(s => s.First.SameAs(s.Second));
 }
 
@@ -954,21 +994,12 @@ public sealed class Mixer
                     continue;
                 var start = first >= 0 ? performance.Bars[first].Start + audio.Offset.ToDouble() * 4
                     : performance.Length + (host.Absolute(new Pos(audio.Bar, audio.Offset)) - end).ToDouble() * 4;
-                // A statement is heard the first time its bar comes up from where the audio starts.
-                double BeatOf(Pos pos)
-                {
-                    var bar = first < 0 ? -1 : performance.Bars.FindIndex(first, b => b.Bar == pos.Bar);
-                    if (bar >= 0)
-                        return performance.Bars[bar].Start + pos.Offset.ToDouble() * 4;
-                    return pos.Bar >= host.Bars.Count
-                        ? performance.Length + (host.Absolute(pos) - end).ToDouble() * 4
-                        : start;
-                }
-                // A place as seconds from where the audio starts: where it is heard, and for
-                // the file as it is, how far into it.
-                double After(Pos pos) => Math.Max(0, SecondsAt(BeatOf(pos)) - SecondsAt(start));
+                // A statement's seconds as seconds heard from where the audio starts: with
+                // the tempo, half a beat each from there, by the tempo as it is played.
+                double After(double seconds) => !audio.Synced ? Math.Max(0, seconds)
+                    : Math.Max(0, SecondsAt(Math.Max(0, start + seconds * 2)) - SecondsAt(start));
                 var statements = audio.Statements
-                    .Select(s => (At: After(s.At), s.Kind,
+                    .Select(s => (At: After(s.Seconds), s.Kind,
                         Value: s.Kind == AudioStatement.Volume ? Gain(s.Value) : s.Value, s.Shape,
                         From: After(s.From), To: s.Open ? double.NaN : After(s.To),
                         Flags: (s.Backwards ? 1 : 0) | (s.Original || s.Open ? 2 : 0)))

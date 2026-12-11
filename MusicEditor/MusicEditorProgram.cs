@@ -602,9 +602,13 @@ public static class MusicEditorProgram
             _session.Pos = new Pos(Math.Min(audio.Bar, _session.Score.Bars.Count), audio.Offset);
             _timeline.CursorMoved();
             var dialog = _app.OpenDialog();
+            _editing = id;
             var view = new AudioView(dialog, _session, _timeline, new AudioBinding
             {
                 Audio = () => AudioOf(id)?.Audio,
+                Place = seconds => AudioPlace(id, seconds),
+                Seconds = at => AudioSeconds(id, at),
+                Turn = () => TurnAudioTime(id),
                 Remember = what => _session.Remember(what, aside: true),
                 Changed = AudioChanged,
                 AskNew = AskStatements,
@@ -620,6 +624,52 @@ public static class MusicEditorProgram
             _audioView = view;
             view.Focus();
             dialog.AnnounceOpened();
+        }
+
+        /// <summary>The audio item the editor is open on, by its number.</summary>
+        private int _editing;
+
+        /// <summary>Where an audio item starts, as time from the start of its timeline.</summary>
+        private Fraction AudioStart(AudioSetting audio) => _session.Score.Absolute(new Pos(audio.Bar, audio.Offset));
+
+        private Fraction AudioPlace(int id, double seconds) => AudioOf(id)?.Audio is { } audio
+            ? new AudioClock(_session.Score).Place(audio.Synced, AudioStart(audio), seconds) : Fraction.Zero;
+
+        private double AudioSeconds(int id, Fraction at) => AudioOf(id)?.Audio is { } audio
+            ? new AudioClock(_session.Score).Seconds(audio.Synced, AudioStart(audio), at) : 0;
+
+        /// <summary>T in the audio editor: the item's statements follow
+        /// the tempo, or stay so many seconds in (Rory, 11 December
+        /// 2026). Each stays where it is now heard; what changes is where
+        /// it goes when the tempo does.</summary>
+        private void TurnAudioTime(int id)
+        {
+            if (AudioOf(id)?.Audio is null)
+                return;
+            _session.Remember("audio time", aside: true);
+            if (AudioOf(id)?.Audio is not { } audio)
+                return;
+            var (clock, start) = (new AudioClock(_session.Score), AudioStart(audio));
+            double Turned(double seconds) => clock.Seconds(!audio.Synced, start, clock.Place(audio.Synced, start, seconds));
+            foreach (var statement in audio.Statements)
+                (statement.Seconds, statement.From, statement.To) = (Turned(statement.Seconds), Turned(statement.From), Turned(statement.To));
+            audio.Synced = !audio.Synced;
+            AudioChanged();
+            _app.Announce(audio.Synced ? "Bars: statements follow the tempo" : "Seconds: statements stay where they are whatever the tempo");
+        }
+
+        /// <summary>A statement's place as it is typed in the editor that
+        /// is open: a bar and a beat as in Jump, or seconds.</summary>
+        private string StretchText(double seconds) => AudioOf(_editing)?.Audio is { Synced: false }
+            ? Math.Round(seconds, 3).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
+            : PlaceText(_session.Score.Locate(AudioPlace(_editing, seconds)));
+
+        private double? ParseStretch(string text)
+        {
+            if (AudioOf(_editing)?.Audio is { Synced: false })
+                return double.TryParse(text.Trim().TrimEnd('s', ' '), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var seconds) ? seconds : null;
+            return ParsePlace(text) is { } pos ? AudioSeconds(_editing, _session.Score.Absolute(pos)) : null;
         }
 
         /// <summary>The kinds of statement in the order the list of them
@@ -686,12 +736,13 @@ public static class MusicEditorProgram
                 if (chosen.Count == 0 && list.SelectedIndex >= 0)
                     chosen.Add(order[list.SelectedIndex]);
                 dialog.Close();
-                var pos = _session.Pos;
                 // A play starts as the grid unit before the cursor, once: a stutter's first step.
-                var before = _session.Score.Locate(Fraction.Max(Fraction.Zero, _session.Score.Absolute(pos) - _timeline.CurrentDuration));
+                var cursor = _session.Score.Absolute(_session.Pos);
+                var before = Fraction.Max(Fraction.Zero, cursor - _timeline.CurrentDuration);
                 var made = chosen.Select(kind => new AudioStatement
                 {
-                    Kind = kind, Value = kind == AudioStatement.Volume ? 0 : 1, From = before, To = pos,
+                    Kind = kind, Value = kind == AudioStatement.Volume ? 0 : 1,
+                    From = AudioSeconds(_editing, before), To = AudioSeconds(_editing, cursor),
                 }).ToList();
                 // Each in its turn, and then all of them at once.
                 string? Next(int at)
@@ -736,8 +787,8 @@ public static class MusicEditorProgram
             EditBox value;
             if (kind == AudioStatement.Play)
             {
-                from = new EditBox(dialog, $"{name}, from") { Text = PlaceText(statement.From) };
-                to = new EditBox(dialog, "To") { Text = statement.Open ? "" : PlaceText(statement.To) };
+                from = new EditBox(dialog, $"{name}, from") { Text = StretchText(statement.From) };
+                to = new EditBox(dialog, "To") { Text = statement.Open ? "" : StretchText(statement.To) };
                 value = new EditBox(dialog, "Times") { Text = statement.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) };
                 backwards = new CheckBox(dialog, "Backwards", statement.Backwards);
                 original = new CheckBox(dialog, "The file as it is, not as it is heard", statement.Original || statement.Open);
@@ -767,18 +818,19 @@ public static class MusicEditorProgram
                 if (kind == AudioStatement.Play)
                 {
                     var open = to!.Text.Trim().Length == 0;
-                    if (ParsePlace(from!.Text) is not { } start || (!open && ParsePlace(to.Text) is null))
+                    if (ParseStretch(from!.Text) is not { } start || (!open && ParseStretch(to.Text) is null))
                     {
-                        _app.Announce("Type a bar, or a bar and a beat, like 5 or 5.3");
+                        _app.Announce(AudioOf(_editing)?.Audio is { Synced: false } ? "Type seconds, like 1.5"
+                            : "Type a bar, or a bar and a beat, like 5 or 5.3");
                         return;
                     }
-                    var end = open ? start : ParsePlace(to.Text)!.Value;
+                    var end = open ? start : ParseStretch(to.Text)!.Value;
                     if (open && !original!.Checked)
                     {
                         _app.Announce("Type where the stretch ends; only the file as it is can be played with no end");
                         return;
                     }
-                    if (!open && _session.Score.Absolute(end) <= _session.Score.Absolute(start))
+                    if (!open && end <= start)
                     {
                         _app.Announce("The stretch ends before it starts");
                         return;
