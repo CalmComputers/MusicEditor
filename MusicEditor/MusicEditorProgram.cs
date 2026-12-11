@@ -765,8 +765,16 @@ public static class MusicEditorProgram
             {
                 _audioView = null;
                 _engine.StopAudition();
+                // The timeline has no place past its double barline.
+                _session.Beyond = false;
+                if (_session.Score.Absolute(_session.Pos) > _session.Score.Absolute(new Pos(_session.Score.Bars.Count, Fraction.Zero)))
+                {
+                    _session.Pos = new Pos(_session.Score.Bars.Count, Fraction.Zero);
+                    _timeline.CursorMoved();
+                }
                 dialog.Close();
             };
+            _session.Beyond = true;
             _audioView = view;
             view.Focus();
             dialog.AnnounceOpened();
@@ -818,7 +826,18 @@ public static class MusicEditorProgram
                 _app.Announce("Nothing to play from here");
                 return;
             }
-            _engine.Audition(skip <= 0 ? samples : samples[(int)skip..], rate);
+            // Played from part way in, the sound comes in over 5 milliseconds and goes out
+            // over as long at its end, so neither is a click.
+            var heard = skip <= 0 ? samples : samples[(int)skip..];
+            var fade = Math.Min((int)Math.Round(rate * 0.005), heard.Length / 4);
+            for (var i = 0; i < fade; i++)
+            {
+                var gain = (float)i / fade;
+                (heard[2 * i], heard[2 * i + 1]) = (heard[2 * i] * gain, heard[2 * i + 1] * gain);
+                var end = heard.Length / 2 - 1 - i;
+                (heard[2 * end], heard[2 * end + 1]) = (heard[2 * end] * gain, heard[2 * end + 1] * gain);
+            }
+            _engine.Audition(heard, rate);
         }
 
         /// <summary>T in the audio editor: the item's statements follow
@@ -2171,7 +2190,7 @@ public static class MusicEditorProgram
         {
             if (AudioOf(_editing)?.Audio is not { Synced: false })
             {
-                AskJump();
+                AskJump(beyond: true);
                 return;
             }
             AskFor("Seconds into the audio", SecondsTyped(AudioSeconds(_editing, _session.Score.Absolute(_session.Pos))), text =>
@@ -2180,11 +2199,16 @@ public static class MusicEditorProgram
                     return "Type seconds, like 1.5";
                 var at = AudioPlace(_editing, seconds);
                 var pos = at < Fraction.Zero ? (Pos?)null : _session.Score.Locate(at);
-                return pos is { } to && _timeline.JumpTo(to.Bar, to.Offset) ? null : "No such place";
+                return pos is { } to && _timeline.JumpTo(to.Bar, to.Offset, beyond: true) ? null : "No such place";
             });
         }
 
-        private void AskJump()
+        private void AskJump() => AskJump(beyond: false);
+
+        /// <summary>Jump: to a bar and beat. Past the end of the piece
+        /// the bars up to it are made; <paramref name="beyond"/>, in the
+        /// audio editor, the cursor goes there and none is.</summary>
+        private void AskJump(bool beyond)
         {
             Ask(PlaceText(_session.Pos), text =>
             {
@@ -2196,7 +2220,7 @@ public static class MusicEditorProgram
                     return "Type a bar, or a bar and a beat, like 5 or 5.3";
                 var bar = measure - 1;
                 var offset = (beats - Fraction.One) * _session.Score.TimeAt(bar).Beat;
-                return _timeline.JumpTo(bar, offset) ? null : "No such bar or beat";
+                return _timeline.JumpTo(bar, offset, beyond) ? null : "No such bar or beat";
             });
         }
 

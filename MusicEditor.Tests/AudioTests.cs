@@ -345,6 +345,24 @@ public sealed class AudioTests : IDisposable
         ui.Expect("hit audio 1.5 s, no statement");
         ui.Press("ctrl+shift+j");
         ui.Expect("1.5 s, bar 1 beat 4");
+        // The audio runs on past the last bar, and so does the cursor: no bar is made for it.
+        ui.Press("ctrl+j");
+        ui.Type("6");
+        ui.Press("enter");
+        ui.Expect("hit audio 6 s, no statement");
+        ui.Press("down");
+        ui.Expect("6.1 s, no statement");
+        Keys(ui, "t", "ctrl+j");
+        ui.Type("9");
+        ui.Press("enter");
+        ui.Expect("hit audio bar 9 beat 1, no statement");
+        ui.Press("escape");
+        ui.Spoken();
+        ui.Press("alt+l");
+        ui.Expect("timeline double barline alt l");
+        // Three bars still: the double barline is where bar 4 would be.
+        ui.Press("ctrl+shift+j");
+        ui.Expect("bar 4 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
     }
 
     [Fact]

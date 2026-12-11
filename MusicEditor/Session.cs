@@ -50,9 +50,14 @@ public sealed class Session
         Root.Mirror(Score);
         Root.Reflow();
         TrackIndex = Math.Clamp(TrackIndex, 0, Score.Tracks.Count - 1);
-        if (Pos.Bar > Score.Bars.Count)
+        if (Pos.Bar > Score.Bars.Count && !Beyond)
             Pos = new Pos(Score.Bars.Count, Fraction.Zero);
     }
+
+    /// <summary>Whether the cursor may be past the double barline, as it
+    /// may in the audio editor: audio runs on past the last bar, and a
+    /// place there is a place of the audio with no bars made for it.</summary>
+    public bool Beyond { get; set; }
 
     /// <summary>A section was put in or gone into at a bar of the
     /// timeline the user is in: the place Escape goes back to from it.</summary>

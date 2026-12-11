@@ -568,15 +568,37 @@ public sealed class TimelineView : Widget, ICommandOwner
         Refresh(landing: true, force: true);
     }
 
-    /// <summary>Goes exactly to a place. False when there is no such place.</summary>
-    public bool JumpTo(int bar, Fraction offset)
+    /// <summary>The furthest bar a jump makes bars up to.</summary>
+    public const int FurthestBar = 10000;
+
+    /// <summary>Goes exactly to a place. False when there is no such
+    /// place. A place past the double barline is one (Rory, 12 December
+    /// 2026): the empty bars up to it are made, in every track, as one
+    /// step of undo, the piece being that long once the cursor is put
+    /// there; <paramref name="beyond"/>, the cursor only goes there and
+    /// nothing is made, as in the audio editor, whose audio runs on past
+    /// the last bar. A section is as long as it is said to be, and has
+    /// no place past its end.</summary>
+    public bool JumpTo(int bar, Fraction offset, bool beyond = false)
     {
-        if (bar < 0 || bar > Score.Bars.Count || offset < Fraction.Zero)
+        if (bar < 0 || bar > FurthestBar || offset < Fraction.Zero || offset >= Score.BarLength(bar))
             return false;
-        if (bar == Score.Bars.Count ? !offset.IsZero : offset >= Score.BarLength(bar))
+        var needed = offset.IsZero ? bar : bar + 1;
+        var grows = needed > Score.Bars.Count && !beyond;
+        if (grows && _session.Scope is not null)
             return false;
         Leave();
+        if (grows)
+        {
+            _session.Remember("jump");
+            Score.EnsureBars(needed);
+        }
         _session.Pos = new Pos(bar, offset);
+        if (grows)
+        {
+            _session.Settle();
+            Edited();
+        }
         Refresh(landing: true, force: true);
         // Another widget that asked for the jump shows where it now is
         // before it is come back to and read.

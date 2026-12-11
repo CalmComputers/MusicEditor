@@ -421,6 +421,23 @@ public sealed class MusicEditorTests
         Keys(ui, "ctrl+j");
         ui.Type("2 3");
         ui.Press("enter");
+        ui.Expect("timeline bar 2, empty, 2 beats alt l");
+        // Past the end of the piece, the empty bars up to the place are made.
+        Keys(ui, "ctrl+j");
+        ui.Type("6");
+        ui.Press("enter");
+        ui.Expect("timeline double barline alt l");
+        ui.Press("ctrl+shift+j");
+        ui.Expect("bar 6 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
+        ui.Press("left");
+        ui.Expect("bar 1, empty, 1 beat and 4 bars");
+        ui.Press("ctrl+z");
+        // One step of undo takes the bars away again.
+        ui.Expect("Undid jump", "bar 2, empty, 2 beats");
+        Keys(ui, "ctrl+j");
+        ui.Type("3 9");
+        ui.Press("enter");
+        // A beat the bar has not is still no place.
         ui.Expect("No such bar or beat");
     }
 

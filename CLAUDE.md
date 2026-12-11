@@ -161,7 +161,11 @@ heard in place of the reading.
   going up. Page Up and Page Down move a measure and keep the beat.
   Home and End are the measure's ends; with Control, the piece's
   start and the place after its last element. Control+J jumps to a
-  measure and beat exactly, which can be inside a note; Control+
+  measure and beat exactly, which can be inside a note, and can be
+  past the end of the piece (Rory, 12 December 2026): the empty bars
+  up to the place are then made, in every track, as one step of
+  undo, "jump" (`TimelineView.JumpTo`; ten thousand bars at most,
+  and not in a section, which is as long as it is said to be); Control+
   Shift+J says where the cursor is.
 - A letter puts the note in for the current duration and moves on;
   Shift with a letter puts it in and stays, building a chord. A chord
@@ -1256,7 +1260,12 @@ goes to where the audio starts, on its track and in its timeline.
   and Dash make longer and shorter, from a millisecond to five
   seconds.
 - Control+J jumps, as in the timeline: to a bar and beat, or for an
-  item kept in seconds to so many seconds into the audio. Control+
+  item kept in seconds to so many seconds into the audio. Audio runs
+  on past the last bar, and so does the editor's cursor, by a jump,
+  by Up and Down, and by going to a statement there: no bar is made
+  for it (`Session.Beyond`, set while the editor is open; `JumpTo`'s
+  `beyond`), and the cursor is put back on the double barline when
+  the editor closes. Control+
   Shift+J says where the cursor is as the timeline says it, or "1.5
   s, bar 1 beat 4". The widget that asked for a jump is shown where
   it now is before it is read (`TimelineView.AfterJump`).
@@ -1277,7 +1286,9 @@ goes to where the audio starts, on its track and in its timeline.
   Control+Space its file as it is, from where in it is being read at
   the cursor (`AuditionAudio`, `IEngine.Audition`: the frames are
   made, written to a temporary file, and played by the shell's sound
-  device). Any of the three stops what is heard that way, and so
+  device). What is played comes in over 5 milliseconds and goes out
+  over as long at its end; stopped part way, it is cut, SRUI's sound
+  having no fade. Any of the three stops what is heard that way, and so
   does closing the editor.
 - "Keep as a new file" writes what the statements make to a file
   beside the one it was read from, "kick edit 1.wav", and the item is

@@ -441,16 +441,16 @@ public sealed class AudioView : Widget
         GoTo(At(statements[last ? ^1 : 0]));
     }
 
-    /// <summary>The cursor a grid unit later or earlier, as far as the
-    /// start of the timeline and the double barline.</summary>
+    /// <summary>The cursor a grid unit later or earlier, as far back
+    /// as the start of the timeline. It goes on past the double barline,
+    /// as the audio does, and no bar is made for it.</summary>
     private void Step(int direction)
     {
         var to = Stepped(Cursor, direction);
-        var end = Score.Absolute(new Pos(Score.Bars.Count, Fraction.Zero));
-        if (to < Fraction.Zero || to > end)
+        if (to < Fraction.Zero)
         {
             _session.Moved();
-            Say(direction < 0 ? "Start of the piece" : "End of the piece");
+            Say("Start of the piece");
             return;
         }
         _anchor = null;
