@@ -1191,7 +1191,10 @@ plays; the file is not touched.
   with (`AudioStatement.Sudden`): unchecked, the statement cuts,
   there, and is read "resync, no crossfade".
 
-The Audio list is a Tab on from the sections list, there once the
+The Audio list is the last thing in the window, a Tab on from the
+patch trees and their lane (Rory, 12 December 2026; it was before
+them: the trees are made in a group with no name, `_treeSlot`, that
+sits before the list), there once the
 project has audio, and reached by Alt+A, its own shortcut: every
 audio item of the project, "kick, Track 1, bar 3", found by typing
 its name as in any list. Delete takes the item off its track and

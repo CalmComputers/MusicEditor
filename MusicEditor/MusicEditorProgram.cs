@@ -184,6 +184,7 @@ public static class MusicEditorProgram
         private readonly ListBox _tracks;
         private readonly ListBox _sections;
         private readonly ListBox _audio;
+        private readonly Group _treeSlot;
         private readonly Func<string?>? _pickAudio;
         private string? _path;
         private long _savedVersion;
@@ -309,6 +310,10 @@ public static class MusicEditorProgram
                 _timeline.Reset();
             };
             _sections.BindKey(KeyCombo.Plain(Key.Delete), KeyPhase.Press, DeleteSection);
+            // Where the patch trees and their lane go in the window: before the
+            // audio list, which was before them (Rory, 12 December 2026). It has
+            // no name, so it is structure only and nothing is said of it.
+            _treeSlot = new Group(_app, null);
             // Every audio item of the project, there once there is one:
             // Enter opens the one it is on in the audio editor.
             // Enter is the list's own activating of its row, and is used up by
@@ -407,7 +412,7 @@ public static class MusicEditorProgram
             if (_controller is null)
                 return;
             var strip = Target();
-            var home = _treeHome ?? _app;
+            var home = _treeHome ?? (IWidgetContainer)_treeSlot;
             var wanted = new List<(string Tag, string Name)>();
             // A strip that has gone, as a bus deleted, has no trees.
             if (_mixer.StripOf(strip) is not null)
@@ -477,7 +482,7 @@ public static class MusicEditorProgram
             else if (automatable && (shown || _envelope is null) && !_app.HasOpenDialog)
             {
                 _envelope?.Remove();
-                _envelope = new EnvelopeView(_app, _session, _timeline, ParameterLane);
+                _envelope = new EnvelopeView(_treeSlot, _session, _timeline, ParameterLane);
             }
         }
 
