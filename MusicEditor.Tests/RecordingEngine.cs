@@ -224,6 +224,9 @@ public sealed class RecordingEngine : IEngine
         return Sounds.Count;
     }
 
+    public (float[] Samples, double Rate)? Compile(int sound, IReadOnlyList<(double At, int Kind, double Value, int Shape, double From, double To, int Flags)> statements) =>
+        (new float[4], 48000);
+
     public void RemoveClip(int strip, int clip) => Clips.Remove((strip, clip));
     public void SettleClips() { }
     public double? ClipSeconds(int strip, int clip) => Clips.ContainsKey((strip, clip)) ? 1 : null;

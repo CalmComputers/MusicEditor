@@ -355,6 +355,19 @@ public sealed class AudioTests : IDisposable
         var kept = Path.Combine(_folder, "kept.wav");
         Assert.Null(engine.WriteClip(mixer.StripOfPart(part)!.Value, 1, kept));
         Assert.Equal(44 + 48_000 * 8, new FileInfo(kept).Length);
+        // For a sampler's sample the frames themselves are wanted, at the sound's own rate:
+        // here its second half is silent, and the half before it is played again after it.
+        var tone = mixer.SoundOf(audio.File)!.Value;
+        var made = engine.Compile(tone, new[]
+        {
+            (0.5, AudioStatement.Volume, 0.0, 0, 0.0, 0.0, 0),
+            (1.0, AudioStatement.Volume, 1.0, 0, 0.0, 0.0, 0),
+            (1.0, AudioStatement.Play, 1.0, 1, 0.0, 0.5, 0),
+        })!.Value;
+        Assert.Equal((48_000.0, 2 * 72_000), (made.Rate, made.Samples.Length));
+        Assert.Equal(0.5f, made.Samples[2 * 12_000], 3);
+        Assert.Equal(0f, made.Samples[2 * 36_000], 3);
+        Assert.Equal(0.5f, made.Samples[2 * 60_000 + 1], 3);
         // A file the engine does not read is read by the program's decoder, and its frames handed over.
         mixer.Decode = _ => (new float[2 * 24_000], 2, 48_000.0);
         File.WriteAllText(Path.Combine(_folder, "song.ogg"), "ogg, were it one");

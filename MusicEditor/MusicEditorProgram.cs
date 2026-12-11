@@ -318,7 +318,7 @@ public static class MusicEditorProgram
             _audio.Activated += () =>
             {
                 if (_audio.SelectedIndex >= 0 && _audio.SelectedIndex < _audioRows.Count)
-                    OpenAudio(_audioRows[_audio.SelectedIndex]);
+                    OpenAudioRow(_audioRows[_audio.SelectedIndex]);
             };
             // Sound files the engine does not read are read by SRUI, as CalmSynth's sampler has them.
             _mixer.Decode = path =>
@@ -483,36 +483,153 @@ public static class MusicEditorProgram
 
         // -- Audio --
 
-        /// <summary>The audio items the list's rows are, by their numbers.</summary>
-        private List<int> _audioRows = new();
+        /// <summary>A row of the audio list: an audio item, by its
+        /// number, or a sample of a track's sampler that has no item yet,
+        /// which Enter makes one for.</summary>
+        private readonly record struct AudioRow(int? Id, int Part, uint Module, string Name, string? Path);
+
+        private List<AudioRow> _audioRows = new();
         private AudioView? _audioView;
+
+        /// <summary>The samples of the tracks' samplers, as CalmSynth's
+        /// controller last had them, looked at twice a second.</summary>
+        private List<AudioRow> _samplerRows = new();
+        private int _sinceSamplers;
 
         /// <summary>The first track of a part, which the part is named by.</summary>
         private string PartName(int part) =>
             _session.Root.Tracks.FirstOrDefault(t => t.Part == part) is { } track
                 ? track.PartName.Length > 0 ? track.PartName : track.Name : "no track";
 
-        /// <summary>The list's rows: "kick, Drums, bar 3", and for one in
-        /// a section's timeline the section after it.</summary>
-        private List<string> AudioNames() => _mixer.Audio().Select(a =>
-            $"{a.Audio.Name}, {PartName(a.Part)}, bar {a.Audio.Bar + 1}"
-            + (a.Audio.Section != 0 && _session.Root.Find(a.Audio.Section) is { } section ? $", in {section.Name}" : "")).ToList();
+        /// <summary>The list's rows: every audio item of the mix, then
+        /// each sample of a track's sampler that is not yet one.</summary>
+        private List<AudioRow> AudioRows()
+        {
+            var rows = _mixer.Audio().Select(a => new AudioRow(a.Audio.Id, a.Part, (uint)(a.Audio.Module ?? 0), a.Audio.Name, a.Audio.File)).ToList();
+            rows.AddRange(_samplerRows.Where(s => !_mixer.Audio().Any(a => a.Part == s.Part && a.Audio.Module == (int)s.Module)));
+            return rows;
+        }
 
-        /// <summary>Keeps the audio list that of the mix, and on the item
-        /// it was on, found again by which it is.</summary>
+        /// <summary>A row as it is read: "kick, Drums, bar 3", for one in
+        /// a section's timeline the section after it, and for a
+        /// sampler's sample "kick, Drums, sample".</summary>
+        private string AudioName(AudioRow row)
+        {
+            if (row.Id is not { } id || AudioOf(id)?.Audio is not { } audio || audio.Module is not null)
+                return $"{row.Name}, {PartName(row.Part)}, sample";
+            return $"{audio.Name}, {PartName(row.Part)}, bar {audio.Bar + 1}"
+                + (audio.Section != 0 && _session.Root.Find(audio.Section) is { } section ? $", in {section.Name}" : "");
+        }
+
+        private List<string> AudioNames() => AudioRows().Select(AudioName).ToList();
+
+        /// <summary>Keeps the audio list that of the mix and the tracks'
+        /// samplers, and on the row it was on, found again by which it is.</summary>
         private void SyncAudioList()
         {
-            var names = AudioNames();
-            var rows = _mixer.Audio().Select(a => a.Audio.Id).ToList();
+            if (_controller is not null && ++_sinceSamplers >= 100)
+            {
+                _sinceSamplers = 0;
+                _samplerRows = _session.Root.Tracks.Select(t => t.Part).Distinct()
+                    .SelectMany(part => _controller.SamplerSamples(Tag(StripRef.Part(part), false))
+                        .Where(s => s.Path is not null && File.Exists(s.Path))
+                        .Select(s => new AudioRow(null, part, s.Module, Path.GetFileNameWithoutExtension(s.Name), s.Path)))
+                    .ToList();
+            }
+            var rows = AudioRows();
+            var names = rows.Select(AudioName).ToList();
             if (_audio.Hidden != (names.Count == 0))
                 _audio.Hidden = names.Count == 0;
             if (names.SequenceEqual(_audio.Items.Select(i => i.Value ?? "")) && rows.SequenceEqual(_audioRows))
                 return;
-            var on = _audio.SelectedIndex >= 0 && _audio.SelectedIndex < _audioRows.Count ? _audioRows[_audio.SelectedIndex] : -1;
+            var on = _audio.SelectedIndex >= 0 && _audio.SelectedIndex < _audioRows.Count ? _audioRows[_audio.SelectedIndex] : default;
             _audioRows = rows;
             _audio.SetItems(names);
             if (names.Count > 0)
-                _audio.SelectedIndex = Math.Max(0, rows.IndexOf(on));
+                _audio.SelectedIndex = Math.Max(0, rows.FindIndex(r => r.Part == on.Part && r.Module == on.Module && (r.Id == on.Id || r.Id is null || on.Id is null)));
+        }
+
+        /// <summary>Enter in the audio list: the editor on the row's item,
+        /// made first for a sampler's sample that has none: its
+        /// statements are then kept in seconds, whatever the tempo.</summary>
+        private void OpenAudioRow(AudioRow row)
+        {
+            if (row.Id is { } id)
+            {
+                OpenAudio(id);
+                return;
+            }
+            if (row.Path is null)
+                return;
+            var audio = new AudioSetting
+            {
+                Id = _mixer.NextAudio(), Name = row.Name, File = row.Path, Module = (int)row.Module, Synced = false,
+            };
+            if (_mixer.Seconds(audio) is null)
+            {
+                _app.Announce(_mixer.Problems.LastOrDefault() ?? $"Couldn't read {row.Name}");
+                _mixer.Problems.Clear();
+                return;
+            }
+            _session.Remember("edit sample", aside: true);
+            _mixer.Setting(StripRef.Part(row.Part)).Audio.Add(audio);
+            AudioChanged();
+            OpenAudio(audio.Id);
+        }
+
+        /// <summary>What each sampler's sample was last given to its
+        /// sampler as, and by which connection: it is given again when
+        /// its statements change, and to an instance that has taken the
+        /// place of the one it was given to.</summary>
+        private readonly Dictionary<int, (string Key, int Part, uint Module, string File, bool Edited)> _samplesSent = new();
+
+        /// <summary>Gives each sampler the audio its sample's statements
+        /// make, in place of what it is playing, with no note cut
+        /// (CalmSynth's docs/engine/state.md, section 10): worked out by
+        /// CalmDAW at the sample's own rate, and sent by CalmSynth's
+        /// controller. A sample whose item has gone, or has no
+        /// statements left, is given as its file has it.</summary>
+        private void SyncSamples()
+        {
+            if (_controller is null)
+                return;
+            var clock = new AudioClock(_session.Root);
+            bool Give(int id, int part, uint module, string file, AudioSetting? audio)
+            {
+                var tag = Tag(StripRef.Part(part), false);
+                if (!_controller.Has(tag) || _mixer.SoundOf(file) is not { } sound)
+                    return false;
+                // With the tempo, a statement's seconds are where the piece's tempo has them from its start.
+                double After(double seconds) => audio is { Synced: true }
+                    ? clock.SecondsAt(clock.Place(true, Fraction.Zero, Math.Max(0, seconds))) : Math.Max(0, seconds);
+                var statements = (audio?.Statements ?? new List<AudioStatement>())
+                    .Select(s => (At: After(s.Seconds), s.Kind, Value: s.Kind == AudioStatement.Volume ? (double)Mixer.Gain(s.Value) : s.Value,
+                        s.Shape, From: After(s.From), To: s.Open ? double.NaN : After(s.To),
+                        Flags: (s.Backwards ? 1 : 0) | (s.Original || s.Open ? 2 : 0)))
+                    .OrderBy(s => s.At).ToList();
+                var key = FormattableString.Invariant($"{_controller.Connection(tag)}|{file}|")
+                    + string.Join('|', statements.Select(s => FormattableString.Invariant($"{s.At:R} {s.Kind} {s.Value:R} {s.Shape} {s.From:R} {s.To:R} {s.Flags}")));
+                var edited = statements.Count > 0;
+                if (_samplesSent.TryGetValue(id, out var sent) && sent.Key == key)
+                    return true;
+                // A sample nothing has been done to is the sampler's own already.
+                if (!edited && !sent.Edited)
+                {
+                    _samplesSent[id] = (key, part, module, file, false);
+                    return true;
+                }
+                if (_engine.Compile(sound, statements) is not var (samples, rate)
+                    || !_controller.SupplyPlaying(tag, module, file, new Srui.Audio.DecodedAudio(samples, 2, (int)Math.Round(rate))))
+                    return false;
+                _samplesSent[id] = (key, part, module, file, edited);
+                return true;
+            }
+            var items = _mixer.Audio().Where(a => a.Audio.Module is not null).ToList();
+            foreach (var (part, audio) in items)
+                Give(audio.Id, part, (uint)audio.Module!.Value, audio.File, audio);
+            foreach (var (id, sent) in _samplesSent.Where(s => items.All(i => i.Audio.Id != s.Key)).ToList())
+                if (!sent.Edited || Give(id, sent.Part, sent.Module, sent.File, null))
+                    _samplesSent.Remove(id);
         }
 
         private (int Part, AudioSetting Audio)? AudioOf(int id) =>
@@ -570,7 +687,7 @@ public static class MusicEditorProgram
         private void DeleteAudio()
         {
             if (_audio.SelectedIndex < 0 || _audio.SelectedIndex >= _audioRows.Count
-                || AudioOf(_audioRows[_audio.SelectedIndex]) is not var (part, audio))
+                || _audioRows[_audio.SelectedIndex].Id is not { } row || AudioOf(row) is not var (part, audio))
                 return;
             _session.Remember("delete audio", aside: true);
             _mixer.Setting(StripRef.Part(part)).Audio.RemoveAll(a => a.Id == audio.Id);
@@ -599,7 +716,9 @@ public static class MusicEditorProgram
                 _session.TrackIndex = track;
                 SyncTracks();
             }
-            _session.Pos = new Pos(Math.Min(audio.Bar, _session.Score.Bars.Count), audio.Offset);
+            // A sampler's sample is in no timeline: the cursor is a ruler from the piece's start.
+            _session.Pos = audio.Module is null ? new Pos(Math.Min(audio.Bar, _session.Score.Bars.Count), audio.Offset)
+                : new Pos(0, Fraction.Zero);
             _timeline.CursorMoved();
             var dialog = _app.OpenDialog();
             _editing = id;
@@ -614,8 +733,12 @@ public static class MusicEditorProgram
                 AskNew = AskStatements,
                 AskChange = (statement, take) => AskStatement(statement, () => take(statement), null, last: true),
             });
-            var keep = new Button(dialog, "Keep as a new file");
-            keep.Activated += () => KeepAudio(id);
+            // A sample's file is its sampler's to name; what is kept as a file is a track's audio.
+            if (audio.Module is null)
+            {
+                var keep = new Button(dialog, "Keep as a new file");
+                keep.Activated += () => KeepAudio(id);
+            }
             dialog.Dismissed += () =>
             {
                 _audioView = null;
@@ -630,7 +753,8 @@ public static class MusicEditorProgram
         private int _editing;
 
         /// <summary>Where an audio item starts, as time from the start of its timeline.</summary>
-        private Fraction AudioStart(AudioSetting audio) => _session.Score.Absolute(new Pos(audio.Bar, audio.Offset));
+        private Fraction AudioStart(AudioSetting audio) =>
+            audio.Module is null ? _session.Score.Absolute(new Pos(audio.Bar, audio.Offset)) : Fraction.Zero;
 
         private Fraction AudioPlace(int id, double seconds) => AudioOf(id)?.Audio is { } audio
             ? new AudioClock(_session.Score).Place(audio.Synced, AudioStart(audio), seconds) : Fraction.Zero;
@@ -1087,6 +1211,7 @@ public static class MusicEditorProgram
             PlaceTrees();
             _envelope?.Refresh();
             SyncAudioList();
+            SyncSamples();
             _audioView?.Refresh();
             // Audio may run on past the last bar, and is played to its end.
             _playback.AudioEnd = _session.Scope is null ? _mixer.AudioEnd() : 0;

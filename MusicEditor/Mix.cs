@@ -305,6 +305,14 @@ public sealed class AudioSetting
     /// <summary>The section whose timeline it is in, by its id; 0 is the piece's own.</summary>
     public int Section { get; set; }
 
+    /// <summary>For the sample of a sampler of the track's instrument
+    /// (Rory, 11 December 2026), the sampler's module, as CalmSynth
+    /// numbers it; null for audio on the track's timeline. A sample is
+    /// in no timeline: it is played by the track's notes, and its
+    /// statements are from its own start. What they make is given to
+    /// the sampler in place of what it plays, and its file is left.</summary>
+    public int? Module { get; set; }
+
     /// <summary>Whether its statements follow the tempo, as notes do,
     /// or stay so many seconds in whatever the tempo (Rory, 11 December
     /// 2026). The audio itself runs at its own speed either way.</summary>
@@ -316,13 +324,13 @@ public sealed class AudioSetting
 
     public AudioSetting Clone() => new()
     {
-        Id = Id, Name = Name, File = File, Kept = Kept, Bar = Bar, Num = Num, Den = Den, Section = Section, Synced = Synced,
+        Id = Id, Name = Name, File = File, Kept = Kept, Bar = Bar, Num = Num, Den = Den, Section = Section, Synced = Synced, Module = Module,
         Statements = Statements.Select(s => s.Clone()).ToList(),
     };
 
     public bool SameAs(AudioSetting other) =>
         Id == other.Id && Name == other.Name && File == other.File && Bar == other.Bar && Offset == other.Offset
-        && Section == other.Section && Synced == other.Synced && Statements.Count == other.Statements.Count
+        && Section == other.Section && Synced == other.Synced && Module == other.Module && Statements.Count == other.Statements.Count
         && Statements.Zip(other.Statements).All(s => s.First.SameAs(s.Second));
 }
 
@@ -933,6 +941,9 @@ public sealed class Mixer
         return known.Read;
     }
 
+    /// <summary>The sound an audio file is to the engine, read once.</summary>
+    public int? SoundOf(string path) => Sound(path)?.Sound;
+
     /// <summary>How many seconds an audio file lasts, as it is in its
     /// file; null where it cannot be read.</summary>
     public double? Seconds(AudioSetting audio) => Sound(audio.File)?.Seconds;
@@ -991,7 +1002,7 @@ public sealed class Mixer
         _beatAt = BeatAt;
         var wanted = new HashSet<(int, int)>();
         foreach (var (part, strip) in _partStrips)
-            foreach (var audio in Setting(StripRef.Part(part)).Audio.Where(a => a.Section == section))
+            foreach (var audio in Setting(StripRef.Part(part)).Audio.Where(a => a.Section == section && a.Module is null))
             {
                 var first = performance.Bars.FindIndex(b => b.Bar == audio.Bar);
                 // Audio put past the last bar, as at the double barline, starts that far after the end.

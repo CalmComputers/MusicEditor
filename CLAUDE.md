@@ -1112,8 +1112,21 @@ has its samples, and its frames handed over (`Mixer.Decode`,
 past the last bar is played to its end (`Playback.AudioEnd`), and is
 something to play and to export where there are no notes.
 
-An `AudioStatement` is at a place in the timeline, as a lane's point
-is, and is heard there. CalmDAW's `engine\src\audio.rs` says exactly
+An `AudioStatement` is kept in seconds from where its audio starts
+(Rory, 11 December 2026), and the item says whether its statements
+follow the tempo (`AudioSetting.Synced`). Following it, as a track's
+audio does to begin with, they are seconds at 120 quarter notes a
+minute, half a beat each, so a statement put at a bar stays at that
+bar when the tempo changes, and is heard 120 / tempo times as far in
+(by the tempo of each bar it passes, where that changes). Not
+following it, they are seconds as heard, and stay there. T in the
+editor turns an item between the two, each statement staying where it
+is now heard: "Bars: statements follow the tempo", read and typed as
+bars and beats, and "Seconds: statements stay where they are whatever
+the tempo", read and typed as seconds, "2 s". Being from the audio's
+start, statements go with their audio when it is moved. `AudioClock`
+is the timeline's time for this, taking no repeat. A statement is
+heard where it is. CalmDAW's `engine\src\audio.rs` says exactly
 what each does, and works the sound out again, on a thread of its
 own, whenever the statements change (`Mixer.SyncAudio`, which gives
 the engine only what has changed), so an edit is heard as the piece
@@ -1199,18 +1212,40 @@ goes to where the audio starts, on its track and in its timeline.
   back to the first file and its statements. The first file is never
   written over.
 
-Not yet: the samples of a track's sampler in the list, for which
-CalmSynth now takes a sample in place of the one a sampler is
-playing with no note cut (its docs/engine/state.md, section 10), and
-which wants statements at seconds or a grid of the sample's own, and
-the controller to send what they make; audio in a
+The samples of the tracks' samplers are in the Audio list too (Rory,
+11 December 2026), "kick, Drums, sample", each sampler of each
+track's instrument that has a sample whose file is there
+(`EmbeddedController.SamplerSamples`, looked at twice a second).
+Enter on one that has not been edited makes its item
+(`AudioSetting.Module`, the sampler's module as CalmSynth numbers it)
+and opens the editor on it. A sample is in no timeline: the
+editor's cursor is a ruler from the piece's start, its statements
+are from the sample's own start, and are seconds whatever the tempo
+until T is pressed. What they make is worked out by CalmDAW at the
+sample's own rate (`IEngine.Compile`) and given to the sampler in
+place of what it is playing by CalmSynth's controller
+(`SupplyPlaying`), which cuts no note (CalmSynth's
+docs/engine/state.md, section 10): on every change, and again to an
+instance that takes the place of the one it was given to, as when
+the project is opened (`SyncSamples`). The sampler's file is left
+alone, and is still the sample's as the patch has it; a sample whose
+item is deleted, or has no statements left, is given as its file has
+it. It has no "Keep as a new file". This has no test of its own: the
+tests' engine has no CalmSynth.
+
+A project carries its audio: saved as `.mxl`, each sound file is in
+the `calmdaw/` folder beside the mix (`AudioSetting.Kept`), once
+however many items are of it, and on a machine that has not the file
+where it was the audio is that one, written to a folder of the
+user's own (`Mixer.CarriedFolder`, by what it holds).
+
+Not yet: a sampler's sample that the patch carries with no file;
+audio in a
 bar that is repeated starting again each time (it starts the first
 time its bar comes up); a section's audio heard where the section is
 put (it is heard in the section's own timeline); audio moved when
 bars are put in before it; a preview of the file under the cursor
-in Insert Audio's dialog, as the sampler's has; places read and typed
-as seconds; the file carried
-inside the `.mxl`, which names it by its path; a filter box on the
+in Insert Audio's dialog, as the sampler's has; a filter box on the
 list.
 
 # 11. Build, Test, Publish
