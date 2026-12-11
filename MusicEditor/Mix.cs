@@ -293,6 +293,11 @@ public sealed class AudioSetting
 
     /// <summary>The sound file, by its whole path.</summary>
     public string File { get; set; } = "";
+
+    /// <summary>The name the sound file is kept by inside the project's
+    /// own file, beside the mix: a project carries its audio, so that it
+    /// opens on a machine that has not the file where it was.</summary>
+    public string Kept { get; set; } = "";
     public int Bar { get; set; }
     public long Num { get; set; }
     public long Den { get; set; } = 1;
@@ -311,7 +316,7 @@ public sealed class AudioSetting
 
     public AudioSetting Clone() => new()
     {
-        Id = Id, Name = Name, File = File, Bar = Bar, Num = Num, Den = Den, Section = Section, Synced = Synced,
+        Id = Id, Name = Name, File = File, Kept = Kept, Bar = Bar, Num = Num, Den = Den, Section = Section, Synced = Synced,
         Statements = Statements.Select(s => s.Clone()).ToList(),
     };
 
@@ -1345,6 +1350,26 @@ public sealed class Mixer
         {
             Capture(which);
             var setting = Setting(which);
+            // The audio itself goes in the file, each sound once however many items are of it.
+            foreach (var audio in setting.Audio)
+            {
+                var same = setting.Audio.Concat(Audio().Select(a => a.Audio))
+                    .FirstOrDefault(a => a.Kept.Length > 0 && files.ContainsKey(a.Kept) && Same(a.File, audio.File));
+                if (same is not null)
+                    audio.Kept = same.Kept;
+                else if (System.IO.File.Exists(audio.File))
+                {
+                    try
+                    {
+                        audio.Kept = $"audio{audio.Id}{Path.GetExtension(audio.File).ToLowerInvariant()}";
+                        files[audio.Kept] = System.IO.File.ReadAllBytes(audio.File);
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        audio.Kept = "";
+                    }
+                }
+            }
             foreach (var (plugin, slot) in new[] { (setting.Instrument, "instrument"), (setting.Effect, "effect") })
             {
                 if (plugin is null)
@@ -1371,6 +1396,14 @@ public sealed class Mixer
         files[MixFile] = JsonSerializer.SerializeToUtf8Bytes(saved, MixJsonContext.Default.Mix);
         return files;
     }
+
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Where audio a project carried is put on a machine that
+    /// has not its file where it was: a folder for each sound, named by
+    /// what it holds, so the same sound is written once.</summary>
+    public static string CarriedFolder => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CalmComputers", "MusicEditor", "audio");
 
     private static bool IsPlain(StripSetting s) =>
         s.Db == 0 && s.Pan == 0 && !s.Mute && !s.Solo && !s.Bypass && s.Instrument is null && s.Effect is null && s.Follows is null && s.Output == -1
@@ -1409,6 +1442,25 @@ public sealed class Mixer
                      .SelectMany(s => new[] { s.Instrument, s.Effect }))
             if (plugin is not null && files.TryGetValue(plugin.StateFile, out var state))
                 plugin.State = state;
+        // Audio whose file is not where it was on this machine is the audio the project carried.
+        foreach (var audio in mix.Parts.Values.SelectMany(s => s.Audio))
+        {
+            if (System.IO.File.Exists(audio.File) || !files.TryGetValue(audio.Kept, out var sound))
+                continue;
+            try
+            {
+                var folder = Path.Combine(CarriedFolder, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sound))[..16]);
+                var name = Path.GetFileName(audio.File) is { Length: > 0 } was ? was : audio.Kept;
+                Directory.CreateDirectory(folder);
+                var path = Path.Combine(folder, name);
+                if (!System.IO.File.Exists(path))
+                    System.IO.File.WriteAllBytes(path, sound);
+                audio.File = path;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+            }
+        }
         return mix;
     }
 

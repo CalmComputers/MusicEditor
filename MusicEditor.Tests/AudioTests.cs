@@ -218,6 +218,15 @@ public sealed class AudioTests : IDisposable
         var read = Mixer.Read(mixer.Save(score));
         var audio = Assert.Single(read.Parts[0].Audio);
         Assert.Equal(("kick", new Fraction(1, 4), 0.5, 0), (audio.Name, audio.Offset, audio.Statements[0].Value, audio.Statements[0].Shape));
+        // The sound itself is in the file: on a machine that has not the file where it
+        // was, the audio is the one the project carried.
+        var files = mixer.Save(score);
+        Assert.Equal(new byte[2], files["audio1.wav"]);
+        File.Delete(Path.Combine(_folder, "kick.wav"));
+        var carried = Assert.Single(Mixer.Read(files).Parts[0].Audio);
+        Assert.StartsWith(Mixer.CarriedFolder, carried.File);
+        Assert.Equal("kick.wav", Path.GetFileName(carried.File));
+        Assert.Equal(new byte[2], File.ReadAllBytes(carried.File));
     }
 
     [Fact]
