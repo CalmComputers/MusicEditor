@@ -326,7 +326,7 @@ public sealed class AudioTests : IDisposable
         Keys(ui, "space", "tab");
         ui.Expect("Ends slider 1");
         Keys(ui, "right", "right", "enter");
-        ui.Expect("hit audio bar 2 beat 1, end, end, end");
+        ui.Expect("hit audio bar 2 beat 1, 3 ends");
         // Opened on them again, the slider says three.
         ui.Press("enter");
         ui.Expect("Ends slider 3");

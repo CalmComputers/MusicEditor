@@ -1224,7 +1224,9 @@ goes to where the audio starts, on its track and in its timeline.
   place can have several plays: a slider, Plays, says how many, eight
   at most, and each has its boxes. It can have several ends too, each
   ending one reverse or stopping a play: a slider, Ends, says how
-  many, and they are read "end, end". A new play starts as the grid unit
+  many. Statements alike that follow one another at a place are
+  read once with how many, "3 ends", "2 of play bar 1 beat 1 to bar 1
+  beat 2" (`AudioStatement.SaidAll`). A new play starts as the grid unit
   before the cursor, once; a new file statement as what is being read
   there. Shift with Up and Down move a kind earlier and later in the
   list, read with where it now is, since those at one place are done

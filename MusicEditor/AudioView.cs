@@ -199,7 +199,7 @@ public sealed class AudioView : Widget
         var here = Here(Statements());
         if (here.Count == 0)
             return $"{where}{(into < -1e-9 && audio.Synced ? ", before the audio" : "")}, no statement";
-        return $"{where}, {string.Join(", ", here.Select(s => s.Said(Place)))}{(_anchor is not null ? " selected" : "")}";
+        return $"{where}, {AudioStatement.SaidAll(here, Place)}{(_anchor is not null ? " selected" : "")}";
     }
 
     private string Where(Pos pos) => $"bar {pos.Bar + 1} {Words.Beat(pos.Offset, Score.TimeAt(Math.Min(pos.Bar, Score.Bars.Count - 1)))}";

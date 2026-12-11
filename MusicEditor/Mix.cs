@@ -179,6 +179,24 @@ public sealed class AudioStatement
     /// <param name="where">A place, as seconds from the audio's start, in words.</param>
     public string Said(Func<double, string> where) => Words(where) + (Sudden && Joins ? ", no crossfade" : "");
 
+    /// <summary>Statements read one after another, those alike that
+    /// follow one another said once with how many (Rory, 12 December
+    /// 2026): "3 ends", "2 of play bar 1 beat 1 to bar 1 beat 2".</summary>
+    public static string SaidAll(IReadOnlyList<AudioStatement> statements, Func<double, string> where)
+    {
+        var said = new List<string>();
+        for (var i = 0; i < statements.Count;)
+        {
+            var text = statements[i].Said(where);
+            var count = 1;
+            while (i + count < statements.Count && statements[i + count].Said(where) == text)
+                count++;
+            said.Add(count == 1 ? text : statements[i].Kind == End && text == "end" ? $"{count} ends" : $"{count} of {text}");
+            i += count;
+        }
+        return string.Join(", ", said);
+    }
+
     private string Words(Func<double, string> where) => Kind switch
     {
         File => $"file from {AudioView.SecondsText(From)}" + (Open ? "" : $" to {AudioView.SecondsText(To)}"),
