@@ -124,7 +124,9 @@ public sealed class AudioView : Widget
     private static List<(Fraction After, AudioStatement Statement)>? _clipboard;
 
     public AudioView(IWidgetContainer parent, Session session, TimelineView timeline, AudioBinding binding)
-        : base(parent, binding.Audio()?.Name ?? "", AudioRole)
+        // No name: the list it was opened from has just said which audio it is
+        // (Rory, 12 December 2026).
+        : base(parent, "", AudioRole)
     {
         _session = session;
         _timeline = timeline;
