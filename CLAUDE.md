@@ -1184,7 +1184,15 @@ plays; the file is not touched.
   no end is the sound put there, to go on from.
 - Reverse to End: what would be heard of the stretch is heard
   backwards, its volume, rates and plays with it, and what follows is
-  where it was. A reverse inside a reverse is forwards again.
+  where it was. A reverse inside a reverse is forwards again. A rate
+  or a volume at the reverse's own place goes by the order (Rory, 12
+  December 2026): before the reverse, as it is to begin with, its
+  curve is reversed with the sound, a tape stop heard backwards;
+  after the reverse, the curve is on top of the reversed sound, the
+  way round it is written as far as the reverse's end, the sound
+  backwards slowing to a stop. Until then the order made no
+  difference. A reverse with no end takes its curves with it either
+  way.
 - End ends the reverse last begun and not ended; with none, it stops
   a play. A reverse with no end lasts to the end of the sound.
 - File (Rory, 12 December 2026) says where in the file the sound is
