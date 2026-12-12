@@ -2648,6 +2648,24 @@ public sealed class DawTests : IDisposable
         ui.Expect("timeline E 4, G 4 eighth");
         ui.Press("left");
         ui.Expect("C 4 quarter");
+        // There the keys are the timeline's own, as in the window: N a semitone up,
+        // V a little harder, a letter a note typed by its name.
+        ui.Press("n");
+        ui.Expect("C sharp 4");
+        ui.Press("shift+n");
+        ui.Expect("C 4");
+        ui.Press("v");
+        ui.Expect("velocity 81");
+        ui.Press("ctrl+z");
+        ui.Spoken();
+        ui.Press("ctrl+end");
+        ui.Spoken();
+        ui.Press("d");
+        ui.Expect("D 4");
+        ui.Press("ctrl+z");
+        ui.Spoken();
+        Keys(ui, "ctrl+home");
+        ui.Spoken();
         // Live again, it goes, and the keyboard is where the user is.
         ui.Press("f8");
         ui.Expect("Live", "Keyboard with help");
