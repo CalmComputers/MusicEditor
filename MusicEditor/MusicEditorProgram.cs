@@ -2945,10 +2945,17 @@ public static class MusicEditorProgram
                 // With Shift too, which in step entry holds a chord together;
                 // a key coming up is the one binding, whatever is held with it.
                 keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Press, Strike);
-                keys.BindKey(KeyCombo.WithShift(Key.Char(c)), KeyPhase.Press, Strike);
+                keys.BindKey(KeyCombo.WithShift(Key.Char(c)), KeyPhase.Press, () =>
+                {
+                    // Shift is down, however it was said to be.
+                    timeline.ShiftHeld(true);
+                    Strike();
+                });
                 keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Release, () => Release(c));
             }
             keys.BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Press, () => timeline.ShiftHeld(true));
+            // As a real keyboard sends it, with Shift among its own modifiers.
+            keys.BindKey(KeyCombo.WithShift(Key.Shift), KeyPhase.Press, () => timeline.ShiftHeld(true));
             keys.BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Release, () => timeline.ShiftHeld(false));
             // The grid, with Control, the digits and Equals and Dash being keys
             // of the piano, alone and with Shift (Rory, 12 December 2026).

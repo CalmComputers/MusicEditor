@@ -2593,7 +2593,7 @@ public sealed class DawTests : IDisposable
         ui.Wait(10);
         ui.Expect("C sharp 4");
         // With Shift held, the next keys join one chord.
-        ui.Down(KeyCombo.Plain(Key.Shift));
+        ui.Down(KeyCombo.WithShift(Key.Shift));
         _engine.Keys.Add(new KeyEvent(0, 64, 0.8f, false));
         ui.Wait(10);
         ui.Expect("E 4");
@@ -2632,8 +2632,9 @@ public sealed class DawTests : IDisposable
         ui.Expect("plain, quarter");
         ui.Press("ctrl+8");
         ui.Spoken();
-        // With Shift held the keys join one chord.
-        ui.Down(KeyCombo.Plain(Key.Shift));
+        // With Shift held the keys join one chord. Shift goes down as a real
+        // keyboard sends it, with Shift among its own modifiers.
+        ui.Down(KeyCombo.WithShift(Key.Shift));
         ui.Down(KeyCombo.WithShift(Key.Char('c')));
         ui.Wait(10);
         ui.Expect("E 4");

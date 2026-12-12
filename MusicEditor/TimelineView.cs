@@ -79,7 +79,11 @@ public sealed class TimelineView : Widget, ICommandOwner
         _session = session;
         Commands = new CommandSet(bindings, "Music");
         // A hold of Shift ends when Shift comes up: the next chord is new.
+        // Shift going down comes from a real keyboard with Shift already among its
+        // modifiers, and from a test's with none: until 12 December 2026 only the
+        // second was bound, so a MIDI key never found Shift held.
         BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Press, () => ShiftHeld(true));
+        BindKey(KeyCombo.WithShift(Key.Shift), KeyPhase.Press, () => ShiftHeld(true));
         BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Release, () => ShiftHeld(false));
         BuildCommands();
         Refresh(landing: true, force: true);
