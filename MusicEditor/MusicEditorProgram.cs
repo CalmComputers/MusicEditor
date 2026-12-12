@@ -180,7 +180,14 @@ public static class MusicEditorProgram
         private readonly IEngine _engine;
         private readonly Mixer _mixer;
         private readonly Playback _playback;
-        private readonly TimelineView _timeline;
+        /// <summary>The window's timeline, and the one the Keyboard dialog
+        /// has while it is open, which is then the timeline: a widget
+        /// stays where it was made, so the dialog has one of its own on
+        /// the same session, with the window's grid, given back as it
+        /// closes.</summary>
+        private readonly TimelineView _windowTimeline;
+        private TimelineView? _dialogTimeline;
+        private TimelineView _timeline => _dialogTimeline ?? _windowTimeline;
         private readonly ListBox _tracks;
         private readonly ListBox _sections;
         private readonly ListBox _audio;
@@ -245,34 +252,8 @@ public static class MusicEditorProgram
             _session.Chords = (ChordNaming)Math.Clamp(_settings.ChordNames, 0, 5);
             _savedVersion = _session.Version;
 
-            _timeline = new TimelineView(_app, _session, context.Shell.Bindings)
-            {
-                Sound = pitches => Audition(pitches),
-                SoundSlide = pitches => Audition(pitches, slide: true),
-                SoundElement = (bar, element, only) =>
-                {
-                    if (_session.Version + _session.View != _syncedVersion)
-                        Sync();
-                    _playback.Follow(_session.Score, _session.Pos);
-                    if (_mixer.StripOfPart(_session.Track.Part) is { } strip)
-                        _playback.Audition(Playback.Hearing(_session.Score, _session.Track, bar, element, only), strip);
-                },
-                SkipsSilence = _settings.SkipSilence,
-                SilenceTurned = skips => _settings.SkipSilence = skips,
-                SoundsMoves = () => _settings.SoundMoves,
-                TogglePlay = () => TogglePlay(fromStart: false),
-                Playhead = () => _playback.Playhead(_session.Score),
-                Jump = AskJump,
-                AskGrid = AskGrid,
-                AskReading = AskReading,
-                AskHumanize = AskHumanize,
-                AskQuantize = AskQuantize,
-                Mono = () => _mixer.Mono(_session.Track.Part),
-                MonoOf = part => _mixer.Mono(part),
-                ScoreChanged = OnScoreChanged,
-                AskSection = AskSection,
-                AskTimes = AskTimes,
-            };
+            _bindings = context.Shell.Bindings;
+            _windowTimeline = MakeTimeline(_app);
             _tracks = new ListBox(_app, "Tracks", TrackNames());
             _tracks.Changed += () =>
             {
@@ -282,7 +263,7 @@ public static class MusicEditorProgram
                 // leaves the timeline on its track.
                 _listStrip = RowStrip(_tracks.SelectedIndex);
                 // On a bus or the master there is no timeline: it is a track's.
-                _timeline.Hidden = _listStrip is not null;
+                _windowTimeline.Hidden = _listStrip is not null;
                 if (_listStrip is not null || _tracks.SelectedIndex == _session.TrackIndex)
                     return;
                 _session.TrackIndex = _tracks.SelectedIndex;
@@ -345,8 +326,8 @@ public static class MusicEditorProgram
             // each reads as its widget's own (Rory, 10 December 2026).
             _tracks.AddShortcut(KeyCombo.WithAlt(Key.Char('t')));
             _sections.AddShortcut(KeyCombo.WithAlt(Key.Char('s')));
-            _timeline.AddShortcut(KeyCombo.WithAlt(Key.Char('l')));
-            _timeline.Focus();
+            _windowTimeline.AddShortcut(KeyCombo.WithAlt(Key.Char('l')));
+            _windowTimeline.Focus();
 
             _app.StartTicker(5).Tick += Pulse;
             context.Hosted.Closed += () =>
@@ -367,6 +348,38 @@ public static class MusicEditorProgram
                 _app.Post(() => AskInstrument(InstrumentFor.NewProject));
             UpdateTaskName();
         }
+
+        private readonly CommandBindings? _bindings;
+
+        private TimelineView MakeTimeline(IWidgetContainer parent) =>
+            new(parent, _session, _bindings)
+            {
+                Sound = pitches => Audition(pitches),
+                SoundSlide = pitches => Audition(pitches, slide: true),
+                SoundElement = (bar, element, only) =>
+                {
+                    if (_session.Version + _session.View != _syncedVersion)
+                        Sync();
+                    _playback.Follow(_session.Score, _session.Pos);
+                    if (_mixer.StripOfPart(_session.Track.Part) is { } strip)
+                        _playback.Audition(Playback.Hearing(_session.Score, _session.Track, bar, element, only), strip);
+                },
+                SkipsSilence = _settings.SkipSilence,
+                SilenceTurned = skips => _settings.SkipSilence = skips,
+                SoundsMoves = () => _settings.SoundMoves,
+                TogglePlay = () => TogglePlay(fromStart: false),
+                Playhead = () => _playback.Playhead(_session.Score),
+                Jump = AskJump,
+                AskGrid = AskGrid,
+                AskReading = AskReading,
+                AskHumanize = AskHumanize,
+                AskQuantize = AskQuantize,
+                Mono = () => _mixer.Mono(_session.Track.Part),
+                MonoOf = part => _mixer.Mono(part),
+                ScoreChanged = OnScoreChanged,
+                AskSection = AskSection,
+                AskTimes = AskTimes,
+            };
 
         // -- CalmSynth's trees --
 
@@ -1295,12 +1308,12 @@ public static class MusicEditorProgram
         private void LandOffTrees(bool always)
         {
             var on = _app.FocusedWidget;
-            if (!always && (on == _timeline || on == _tracks))
+            if (!always && (on == _windowTimeline || on == _tracks))
                 return;
-            if (_timeline.Hidden)
+            if (_windowTimeline.Hidden)
                 _tracks.Focus();
             else
-                _timeline.Focus();
+                _windowTimeline.Focus();
         }
 
         private void OpenKeyboard()
@@ -1462,7 +1475,7 @@ public static class MusicEditorProgram
             };
             if (row < tracks)
                 _listStrip = null;
-            _timeline.Hidden = _listStrip is not null;
+            _windowTimeline.Hidden = _listStrip is not null;
             _syncingTracks = true;
             if (!names.SequenceEqual(_tracks.Items.Select(i => i.Value ?? "")))
                 _tracks.SetItems(names);
@@ -1775,7 +1788,8 @@ public static class MusicEditorProgram
                 _take.AddRange(keys.Where(k => k.Beat >= _recordFromBeat - 0.25));
                 return;
             }
-            if (!_settings.KeyboardSteps || _playback.Playing || !_timeline.IsFocused)
+            // Typed where the timeline is, or on the Keyboard dialog's keyboard, whose timeline it then is.
+            if (!_settings.KeyboardSteps || _playback.Playing || !(_timeline.IsFocused || _pianoKeys?.IsFocused == true))
                 return;
             foreach (var key in keys.Where(k => k.Velocity > 0))
                 _timeline.EnterKey(key.Key);
@@ -2891,11 +2905,21 @@ public static class MusicEditorProgram
             if (_session.Version + _session.View != _syncedVersion)
                 Sync();
             var dialog = _app.OpenDialog();
+            // The timeline, a Shift+Tab back from the keyboard, there in step
+            // entry, where the keys are notes typed into it (Rory, 12 December
+            // 2026). It is the timeline for as long as the dialog is open.
+            var timeline = MakeTimeline(dialog);
+            timeline.TakeGridOf(_windowTimeline);
+            timeline.Hidden = !_settings.KeyboardSteps;
+            _dialogTimeline = timeline;
+            var versionAtOpen = _session.Version;
             var keys = new CustomWidget(dialog, "Keyboard")
             {
                 KeyHelp = "Z plays the centre note, and Z to M the white keys up from it where it is a C, with the keys above "
                     + "the row its black keys, on to Slash; Q to the right bracket are the octave above and on. Left and Right move an octave, Up and Down set "
                     + "the velocity. Control with the right and left brackets are the instrument's next and previous patch. "
+                    + "Control with a digit sets the grid, Control with Equals and Dash step it, and with Shift too turn its type. "
+                    + "F8 turns step entry on, where each key is a note typed, with Shift held a chord. "
                     + "F9 records, Space plays, Escape closes.",
             };
             _pianoKeys = keys;
@@ -2909,7 +2933,7 @@ public static class MusicEditorProgram
             }
             foreach (var (c, semitone) in ComputerKeys)
             {
-                keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Press, () =>
+                void Strike()
                 {
                     var key = _centre + semitone;
                     if (key is < 0 or > 127 || sounding.ContainsKey(c))
@@ -2917,9 +2941,27 @@ public static class MusicEditorProgram
                     sounding[c] = key;
                     _engine.NoteOn(_liveStrip, 0x2000_0000 | (uint)key, key, _keyVelocity);
                     _computerKeys.Add(new KeyEvent(_engine.Beat, key, _keyVelocity, _playback.Playing));
-                });
+                }
+                // With Shift too, which in step entry holds a chord together;
+                // a key coming up is the one binding, whatever is held with it.
+                keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Press, Strike);
+                keys.BindKey(KeyCombo.WithShift(Key.Char(c)), KeyPhase.Press, Strike);
                 keys.BindKey(KeyCombo.Plain(Key.Char(c)), KeyPhase.Release, () => Release(c));
             }
+            keys.BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Press, () => timeline.ShiftHeld(true));
+            keys.BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Release, () => timeline.ShiftHeld(false));
+            // The grid, with Control, the digits and Equals and Dash being keys
+            // of the piano, alone and with Shift (Rory, 12 December 2026).
+            foreach (var digit in "123456789")
+                keys.BindKey(KeyCombo.WithCtrl(Key.Char(digit)), KeyPhase.Press, () =>
+                {
+                    if (timeline.TakeGridDigit(digit))
+                        _app.Announce(timeline.GridName);
+                });
+            keys.BindKey(KeyCombo.WithCtrl(Key.Char('=')), KeyPhase.Press, () => timeline.StepGrid(1));
+            keys.BindKey(KeyCombo.WithCtrl(Key.Char('-')), KeyPhase.Press, () => timeline.StepGrid(-1));
+            keys.BindKey(KeyCombo.CtrlShift(Key.Char('=')), KeyPhase.Press, () => timeline.TurnGridType(1));
+            keys.BindKey(KeyCombo.CtrlShift(Key.Char('-')), KeyPhase.Press, () => timeline.TurnGridType(-1));
             int Fifths() => _session.Score.KeyAt(Math.Min(_session.Pos.Bar, Math.Max(0, _session.Score.Bars.Count - 1))).Fifths;
             NoteSlider? centre = null;
             void Octave(int by)
@@ -2965,6 +3007,14 @@ public static class MusicEditorProgram
                     Release(c);
                 _computerKeyboard = false;
                 _pianoKeys = null;
+                // The window's timeline is the timeline again, on the grid
+                // this one came to, and reads where the cursor now is.
+                _dialogTimeline = null;
+                _windowTimeline.TakeGridOf(timeline);
+                if (_session.Version != versionAtOpen)
+                    _windowTimeline.Reread();
+                else
+                    _windowTimeline.Landing();
                 ReleaseTrees();
                 dialog.Close();
                 LandOffTrees(always: true);
@@ -3587,9 +3637,14 @@ public static class MusicEditorProgram
         private void ToggleKeyboardMode()
         {
             _settings.KeyboardSteps = !_settings.KeyboardSteps;
-            _app.Announce(_settings.KeyboardSteps
-                ? "Step entry: each key of the keyboard is a note typed"
-                : "Live: the keyboard plays, and Record writes down what it played");
+            // The Keyboard dialog has its timeline only in step entry.
+            if (_dialogTimeline is { } timeline)
+            {
+                if (!_settings.KeyboardSteps && timeline.IsFocused)
+                    _pianoKeys?.Focus();
+                timeline.Hidden = !_settings.KeyboardSteps;
+            }
+            _app.Announce(_settings.KeyboardSteps ? "Step entry" : "Live");
         }
 
         private void ToggleQuickMonitoring()

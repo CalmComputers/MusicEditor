@@ -2588,7 +2588,7 @@ public sealed class DawTests : IDisposable
         _engine.Keyboard = true;
         using var ui = Start();
         ui.Press("f8");
-        ui.Expect("Step entry: each key of the keyboard is a note typed");
+        ui.Expect("Step entry");
         _engine.Keys.Add(new KeyEvent(0, 61, 0.8f, false));
         ui.Wait(10);
         ui.Expect("C sharp 4");
@@ -2604,7 +2604,64 @@ public sealed class DawTests : IDisposable
         Keys(ui, "home", "right");
         ui.Expect("E 4, G 4 quarter");
         ui.Press("f8");
-        ui.Expect("Live: the keyboard plays, and Record writes down what it played");
+        ui.Expect("Live");
+    }
+
+    [Fact]
+    public void InStepModeTheKeyboardDialogTypesNotesAndHasTheTimeline()
+    {
+        using var ui = Start();
+        ui.Press("alt+b");
+        ui.Expect("Keyboard with help");
+        // Live, there is no timeline in the dialog: the keyboard is its first stop.
+        ui.Press("f8");
+        ui.Expect("Step entry");
+        // Z is middle C, typed for the grid.
+        ui.Down(KeyCombo.Plain(Key.Char('z')));
+        ui.Wait(10);
+        ui.Expect("C 4");
+        ui.Up(KeyCombo.Plain(Key.Char('z')));
+        // The grid, with Control: an eighth, then stepped and turned.
+        ui.Press("ctrl+8");
+        ui.Expect("eighth");
+        ui.Press("ctrl+=");
+        ui.Expect("quarter");
+        ui.Press("ctrl+shift+=");
+        ui.Expect("dotted quarter");
+        ui.Press("ctrl+shift+-");
+        ui.Expect("plain, quarter");
+        ui.Press("ctrl+8");
+        ui.Spoken();
+        // With Shift held the keys join one chord.
+        ui.Down(KeyCombo.Plain(Key.Shift));
+        ui.Down(KeyCombo.WithShift(Key.Char('c')));
+        ui.Wait(10);
+        ui.Expect("E 4");
+        ui.Up(KeyCombo.WithShift(Key.Char('c')));
+        ui.Down(KeyCombo.WithShift(Key.Char('b')));
+        ui.Wait(10);
+        ui.Expect("G 4");
+        ui.Up(KeyCombo.WithShift(Key.Char('b')));
+        ui.Up(KeyCombo.Plain(Key.Shift));
+        // The timeline is a Shift+Tab back, on the chord being built.
+        ui.Press("shift+tab");
+        ui.Expect("timeline E 4, G 4 eighth");
+        ui.Press("left");
+        ui.Expect("C 4 quarter");
+        // Live again, it goes, and the keyboard is where the user is.
+        ui.Press("f8");
+        ui.Expect("Live", "Keyboard with help");
+        ui.Press("shift+tab");
+        Assert.DoesNotContain("timeline", ui.Spoken());
+        // Closed, the window's timeline has the grid the dialog came to.
+        ui.Press("escape");
+        ui.Spoken();
+        ui.Press("end");
+        ui.Spoken();
+        ui.Press("d");
+        ui.Spoken();
+        ui.Press("left");
+        ui.Expect("D 4 eighth");
     }
 
     /// <summary>The whole way through CalmDAW itself, with no device: the

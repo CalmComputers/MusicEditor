@@ -79,14 +79,28 @@ public sealed class TimelineView : Widget, ICommandOwner
         _session = session;
         Commands = new CommandSet(bindings, "Music");
         // A hold of Shift ends when Shift comes up: the next chord is new.
-        BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Press, () => _shiftDown = true);
-        BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Release, () =>
-        {
-            _shiftDown = false;
-            _hold++;
-        });
+        BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Press, () => ShiftHeld(true));
+        BindKey(KeyCombo.Plain(Key.Shift), KeyPhase.Release, () => ShiftHeld(false));
         BuildCommands();
         Refresh(landing: true, force: true);
+    }
+
+    /// <summary>Shift went down, or came up, which ends a hold of it: the
+    /// widget's own keys say so, and so does the Keyboard dialog's
+    /// keyboard, whose keys are typed here in step entry.</summary>
+    public void ShiftHeld(bool down)
+    {
+        if (_shiftDown && !down)
+            _hold++;
+        _shiftDown = down;
+    }
+
+    /// <summary>The grid of another timeline of the same session, taken
+    /// as it is: nothing is written again, the other having done that.</summary>
+    public void TakeGridOf(TimelineView other)
+    {
+        (_value, _type, _custom, _regridded) = (other._value, other._type, other._custom, other._regridded);
+        SkipsSilence = other.SkipsSilence;
     }
 
     public CommandSet Commands { get; }
@@ -1573,7 +1587,7 @@ public sealed class TimelineView : Widget, ICommandOwner
 
     /// <summary>The grid a note value up or down, keeping its type. A
     /// typed length that has no type doubles or halves.</summary>
-    private void StepGrid(int direction)
+    public void StepGrid(int direction)
     {
         if (_custom is { } custom)
         {
@@ -1598,7 +1612,7 @@ public sealed class TimelineView : Widget, ICommandOwner
         Say(GridName);
     }
 
-    private void TurnGridType(int direction)
+    public void TurnGridType(int direction)
     {
         _custom = null;
         _type = (GridType)(((int)_type + direction + 3) % 3);

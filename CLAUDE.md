@@ -876,7 +876,8 @@ whatever the app's thread is doing, and from any tab of the shell.
 The input is one program's at a time: the first score opened has it
 until it closes.
 
-Keyboard Mode (F8) turns between two uses of it:
+Keyboard Mode (F8) turns between two uses of it, saying "Step entry"
+or "Live" and no more (Rory, 12 December 2026):
 
 - Live, the default: the keyboard plays. Record (F9) plays from the
   cursor after a bar counted in, and again, or Space, ends the take,
@@ -949,7 +950,10 @@ Keyboard Mode (F8) turns between two uses of it:
   as a note's `attack`, `release` and `dynamics`.
 - Step entry: each key is a note typed, for the current duration, as
   a letter is, named as the key signature names it; with Shift held
-  the keys join one chord (`TimelineView.EnterKey`).
+  the keys join one chord (`TimelineView.EnterKey`). Keys are typed
+  where the timeline is, or on the Keyboard dialog's keyboard, and
+  nowhere else (`HearKeys`); until 12 December 2026 only where the
+  timeline was, so in the dialog every key was dropped.
 
 Keyboard (Alt+B, as REAPER's virtual keyboard) is a keyboard played
 from the computer's, for as long as its dialog is open: Z plays the
@@ -962,7 +966,16 @@ of the octave above, and the upper through the left bracket, Equals
 and the right bracket to the G an octave and a half above Q. Left and Right move it an octave and Up and Down set how hard it
 strikes; Control with the right and left brackets are the
 instrument's next and previous patch, passed on to CalmSynth
-(`EmbeddedController.StepPatch`). Its dialog is the keyboard, the centre note, and the track's
+(`EmbeddedController.StepPatch`). Control with a digit sets the grid,
+Control with Equals and Dash step it, and Control+Shift with them
+turn its type (Rory, 12 December 2026), the keys themselves being
+keys of the piano, with Shift too, which in step entry holds a chord
+together. In step entry the dialog has the timeline, a Shift+Tab back
+from the keyboard: a widget stays where it was made, so it is a
+timeline of the dialog's own on the same session (`MakeTimeline`,
+`_dialogTimeline`), which is `_timeline` to the whole program while
+the dialog is open, with the window's grid (`TakeGridOf`), given back
+as it closes. F8 hides it and shows it. Its dialog is the keyboard, the centre note, and the track's
 Instrument tree and its Effect's. It has no Close button: Escape
 closes it (Rory, 11 December 2026), so the patch is one Tab nearer
 the keys coming back round. Closed, it leaves the
