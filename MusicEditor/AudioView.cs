@@ -105,7 +105,6 @@ public sealed class AudioBinding
 /// its file as it is, from what is being read there.</summary>
 public sealed class AudioView : Widget
 {
-    public static readonly Role AudioRole = new("audio");
 
     /// <summary>The grids of an item kept in seconds.</summary>
     private static readonly double[] Grids = { 0.001, 0.005, 0.01, 0.05, 0.1, 0.25, 0.5, 1, 5 };
@@ -124,9 +123,10 @@ public sealed class AudioView : Widget
     private static List<(Fraction After, AudioStatement Statement)>? _clipboard;
 
     public AudioView(IWidgetContainer parent, Session session, TimelineView timeline, AudioBinding binding)
-        // No name: the list it was opened from has just said which audio it is
-        // (Rory, 12 December 2026).
-        : base(parent, "", AudioRole)
+        // No name and no role: the list it was opened from has just said which
+        // audio it is, and its dialog has little else in it, so it is read as
+        // where it is and what is there (Rory, 12 December 2026).
+        : base(parent, "", Role.None)
     {
         _session = session;
         _timeline = timeline;

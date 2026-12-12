@@ -1237,8 +1237,9 @@ its name as in any list. Delete takes the item off its track and
 leaves its file. Enter, which is the list's own activating of its
 row (bound as a key it was Enter again in the editor it opened),
 opens the audio editor on it: a dialog of the
-item's statements (`AudioView`, role "audio", with no name, the list
-having just said which it is; Rory, 12 December 2026) and
+item's statements (`AudioView`, with no name and no role, the list
+having just said which it is, so it is read as the place and what is
+there; Rory, 12 December 2026) and
 one button, and Escape closes it. The cursor is the timeline's, and
 goes to where the audio starts, on its track and in its timeline.
 

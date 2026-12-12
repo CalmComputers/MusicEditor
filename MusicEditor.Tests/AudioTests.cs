@@ -77,7 +77,7 @@ public sealed class AudioTests : IDisposable
         ui.Spoken();
         // Enter in the list is the audio editor, on where the audio starts: every item says its file there.
         ui.Press("enter");
-        ui.Expect("audio bar 1 beat 1, file from 0 s");
+        ui.Expect("bar 1 beat 1, file from 0 s");
         // Rory's: the sound slows to a stop over the last beat of the bar, and at the
         // next bar is where it would have been. Up and Down are the grid's.
         Keys(ui, "4", "down", "down", "down");
@@ -88,7 +88,7 @@ public sealed class AudioTests : IDisposable
         ui.Press("down");
         ui.Expect("Rate 2 of 7");
         ui.Press("enter");
-        ui.Expect("audio bar 1 beat 4, rate 1, linear");
+        ui.Expect("bar 1 beat 4, rate 1, linear");
         ui.Press("down");
         ui.Expect("bar 2 beat 1, no statement");
         // Several are checked with Space, and the boxes of each that is checked are a Tab on.
@@ -105,7 +105,7 @@ public sealed class AudioTests : IDisposable
         ui.Expect("Resync crossfade check box checked");
         // A place is one stop, read as all that is done there, in the order it is done.
         ui.Press("enter");
-        ui.Expect("audio bar 2 beat 1, rate 0, linear, resync");
+        ui.Expect("bar 2 beat 1, rate 0, linear, resync");
         ui.Wait(10);
         // At 120, a beat is half a second: the last beat of the bar is a second and a half in.
         Assert.Equal(new[] { (0.0, AudioStatement.File, 0.0), (1.5, AudioStatement.Rate, 1.0), (2.0, AudioStatement.Rate, 0.0), (2.0, AudioStatement.Resync, 1.0) },
@@ -188,7 +188,7 @@ public sealed class AudioTests : IDisposable
         ui.Press("tab");
         ui.Expect("Volume curve to the next list linear");
         Keys(ui, "up", "enter");
-        ui.Expect("audio bar 1 beat 1, file from 0 s, volume minus 6 dB, hold");
+        ui.Expect("bar 1 beat 1, file from 0 s, volume minus 6 dB, hold");
         // Rory's stutter: a sixteenth in, the sixteenth before is played three times more.
         Keys(ui, "6", "down");
         ui.Expect("bar 1 beat 1 25%, no statement");
@@ -204,7 +204,7 @@ public sealed class AudioTests : IDisposable
         ui.Expect("Times edit selected 1");
         ui.Type("3");
         ui.Press("enter");
-        ui.Expect("audio bar 1 beat 1 25%, play bar 1 beat 1 to bar 1 beat 1 25%, 3 times");
+        ui.Expect("bar 1 beat 1 25%, play bar 1 beat 1 to bar 1 beat 1 25%, 3 times");
         ui.Wait(10);
         // An eighth of a second at 120: where it is, what it plays, and how many times.
         var play = _engine.Clips[(strip, 1)].Statements[2];
@@ -216,7 +216,7 @@ public sealed class AudioTests : IDisposable
         ui.Expect("That would play itself");
         // Which leaves it being asked; Escape leaves the statement as it was.
         ui.Press("escape");
-        ui.Expect("audio bar 1 beat 1 25%, play bar 1 beat 1 to bar 1 beat 1 25%, 3 times");
+        ui.Expect("bar 1 beat 1 25%, play bar 1 beat 1 to bar 1 beat 1 25%, 3 times");
         // A place can have several plays: the slider says how many, and each has its boxes.
         Keys(ui, "enter", "shift+tab");
         ui.Expect("Plays slider 1");
@@ -225,13 +225,13 @@ public sealed class AudioTests : IDisposable
         Keys(ui, "tab", "tab", "tab", "tab", "tab", "tab", "tab");
         ui.Expect("Play 2, from edit selected 1.1");
         ui.Press("enter");
-        ui.Expect("audio bar 1 beat 1 25%, play bar 1 beat 1 to bar 1 beat 1 25%, 3 times, play bar 1 beat 1 to bar 1 beat 1 25%");
+        ui.Expect("bar 1 beat 1 25%, play bar 1 beat 1 to bar 1 beat 1 25%, 3 times, play bar 1 beat 1 to bar 1 beat 1 25%");
         // A resync, a play and the file can cut, with nothing giving way.
         ui.Press("down");
         Keys(ui, "enter", "end", "up", "space", "tab");
         ui.Expect("Resync crossfade check box checked");
         Keys(ui, "space", "enter");
-        ui.Expect("audio bar 1 beat 1 50%, resync, no crossfade");
+        ui.Expect("bar 1 beat 1 50%, resync, no crossfade");
         ui.Wait(10);
         Assert.Equal((AudioStatement.Resync, 4), (_engine.Clips[(strip, 1)].Statements[^1].Kind, _engine.Clips[(strip, 1)].Statements[^1].Flags));
         // Shift with Up and Down move a kind in the list, saying where it now is.
@@ -262,14 +262,14 @@ public sealed class AudioTests : IDisposable
         ui.Spoken();
         // A volume on the third beat, which is a second in.
         Keys(ui, "enter", "enter");
-        ui.Expect("audio bar 1 beat 3, volume 0 dB, linear");
+        ui.Expect("bar 1 beat 3, volume 0 dB, linear");
         // The file from half a second in: its start is gone, and the volume is on the
         // sound it was on, which is now heard half a second sooner.
         Keys(ui, "home", "enter");
         ui.Expect("File, from second edit selected 0");
         ui.Type("0.5");
         ui.Press("enter");
-        ui.Expect("audio bar 1 beat 1, file from 0.5 s");
+        ui.Expect("bar 1 beat 1, file from 0.5 s");
         ui.Wait(10);
         Assert.Equal(new[] { (0.0, AudioStatement.File, 0.5), (0.5, AudioStatement.Volume, 0.0) },
             _engine.Clips[(strip, 1)].Statements.Select(s => (s.At, s.Kind, s.From)));
@@ -286,7 +286,7 @@ public sealed class AudioTests : IDisposable
         ui.Expect("To second, or empty for its end edit blank");
         ui.Type("6");
         ui.Press("enter");
-        ui.Expect("audio bar 2 beat 1, file from 4 s to 6 s");
+        ui.Expect("bar 2 beat 1, file from 4 s to 6 s");
         ui.Wait(10);
         var cut = _engine.Clips[(strip, 1)].Statements[^1];
         Assert.Equal((2.0, AudioStatement.File, 4.0, 6.0), (cut.At, cut.Kind, cut.From, cut.To));
@@ -322,7 +322,7 @@ public sealed class AudioTests : IDisposable
         ui.Expect("edit selected 1.1");
         ui.Type("2");
         ui.Press("enter");
-        ui.Expect("audio bar 2 beat 1, no statement");
+        ui.Expect("bar 2 beat 1, no statement");
         ui.Press("ctrl+shift+j");
         ui.Expect("bar 2 beat 1 0%. C major, eigh minor, 4 4 time, tempo 120");
         // An end ends one reverse, or stops a play: a slider says how many are here.
@@ -331,7 +331,7 @@ public sealed class AudioTests : IDisposable
         Keys(ui, "space", "tab");
         ui.Expect("Ends slider 1");
         Keys(ui, "right", "right", "enter");
-        ui.Expect("audio bar 2 beat 1, 3 ends");
+        ui.Expect("bar 2 beat 1, 3 ends");
         // Opened on them again, the slider says three.
         ui.Press("enter");
         ui.Expect("Ends slider 3");
@@ -342,20 +342,20 @@ public sealed class AudioTests : IDisposable
         ui.Expect("Seconds into the audio edit selected 2");
         ui.Type("1.5");
         ui.Press("enter");
-        ui.Expect("audio 1.5 s, no statement");
+        ui.Expect("1.5 s, no statement");
         ui.Press("ctrl+shift+j");
         ui.Expect("1.5 s, bar 1 beat 4");
         // The audio runs on past the last bar, and so does the cursor: no bar is made for it.
         ui.Press("ctrl+j");
         ui.Type("6");
         ui.Press("enter");
-        ui.Expect("audio 6 s, no statement");
+        ui.Expect("6 s, no statement");
         ui.Press("down");
         ui.Expect("6.1 s, no statement");
         Keys(ui, "t", "ctrl+j");
         ui.Type("9");
         ui.Press("enter");
-        ui.Expect("audio bar 9 beat 1, no statement");
+        ui.Expect("bar 9 beat 1, no statement");
         ui.Press("escape");
         ui.Spoken();
         ui.Press("alt+l");
